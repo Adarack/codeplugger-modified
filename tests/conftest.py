@@ -4,5 +4,6 @@ import tempfile
 
 _home = tempfile.mkdtemp(prefix="codeplugger-test-")
 os.environ["HOME"] = os.environ["USERPROFILE"] = _home
-os.environ.pop("BM_API_KEY", None)
-os.environ.pop("CODEPLUGGER_DATA", None)
+for _name in ("BM_API_KEY", "RADIOID_API_KEY", "REPEATERBOOK_API_TOKEN", "REPEATERBOOK_USER_AGENT",
+              "REPEATERBOOK_KEEP_HOURS", "CODEPLUGGER_DATA"):
+    os.environ.pop(_name, None)

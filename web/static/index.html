@@ -208,7 +208,7 @@
       font-size: .84rem;
       color: var(--text-dim);
     }
-    input[type="text"], input[type="number"], select {
+    input[type="text"], input[type="number"], input[type="password"], select {
       width: 100%;
       padding: .55rem .7rem;
       border: 1px solid var(--border-strong);
@@ -661,6 +661,53 @@
         </div>
       </section>
 
+      <!-- ONLINE SOURCES -->
+      <section class="step" id="sources">
+        <h2>Your API keys <span class="optional-tag">Optional</span></h2>
+        <p class="step-hint" style="margin-left:0">Use your own accounts to download the states from step 2 into this app's database.
+          Keys are stored on the server running this app and are never shown again. Everyone who can open this page can use them.</p>
+
+        <div class="source" data-service="radioid">
+          <label for="key-radioid">RadioID key <span class="key-state"></span></label>
+          <div class="row">
+            <div style="flex:2"><input type="password" id="key-radioid" autocomplete="off" spellcheck="false"></div>
+            <div class="btn-inline"><button class="secondary" data-act="save">Save key</button></div>
+            <div class="btn-inline"><button class="secondary hidden" data-act="remove">Remove</button></div>
+            <div class="btn-inline"><button data-act="fetch">Download DMR repeaters</button></div>
+          </div>
+          <p class="muted">From your <a href="https://radioid.net/data-access-guide">RadioID account</a>. RadioID says API access needs an
+            active subscription, but downloads still work without a key for now.</p>
+        </div>
+
+        <div class="source" data-service="repeaterbook">
+          <label for="key-repeaterbook">RepeaterBook token <span class="key-state"></span></label>
+          <div class="row">
+            <div style="flex:2"><input type="password" id="key-repeaterbook" autocomplete="off" spellcheck="false"></div>
+            <div class="btn-inline"><button class="secondary" data-act="save">Save key</button></div>
+            <div class="btn-inline"><button class="secondary hidden" data-act="remove">Remove</button></div>
+            <div class="btn-inline"><button data-act="fetch">Download analog repeaters</button></div>
+          </div>
+          <label for="rbUserAgent">User-Agent approved by RepeaterBook</label>
+          <input type="text" id="rbUserAgent" autocomplete="off" placeholder="AppName/1.0 (+https://example.org; you@example.org)">
+          <p class="muted">RepeaterBook must <a href="https://www.repeaterbook.com/wiki/doku.php?id=api">approve this app</a> before a token works.
+            Its rules don't allow keeping the results, so they are deleted after <span id="rbHours">24</span> hours.
+            Without a token, upload a RepeaterBook CSV below.</p>
+        </div>
+
+        <div class="source" data-service="brandmeister">
+          <label for="key-brandmeister">BrandMeister key <span class="key-state"></span></label>
+          <div class="row">
+            <div style="flex:2"><input type="password" id="key-brandmeister" autocomplete="off" spellcheck="false"></div>
+            <div class="btn-inline"><button class="secondary" data-act="save">Save key</button></div>
+            <div class="btn-inline"><button class="secondary hidden" data-act="remove">Remove</button></div>
+            <div class="btn-inline"><button data-act="fetch">Download talkgroups</button></div>
+          </div>
+          <p class="muted">From your <a href="https://help.brandmeister.network/hotspots/api-manager/">BrandMeister profile</a>. This key can also change
+            your hotspot's settings. This app only reads with it.</p>
+        </div>
+        <div id="sourceMessages" class="mt-1" role="status"></div>
+      </section>
+
       <!-- YOUR LISTS -->
       <section class="step" id="lists">
         <h2>Your repeater lists <span class="optional-tag">Optional</span></h2>
@@ -687,8 +734,8 @@
         </div>
 
         <div id="paneDigital" role="tabpanel" aria-labelledby="tabDigitalBtn">
-          <label><input type="checkbox" id="useUploaded" disabled> Use my uploaded RadioID list instead of searching RadioID live</label>
-          <p class="muted mb-1">The uploaded list has no network names, so step 3 is ignored for it. Repeaters without
+          <label><input type="checkbox" id="useUploaded" disabled> Use my saved RadioID data instead of searching RadioID live</label>
+          <p class="muted mb-1">Saved data includes every network, so step 3 is ignored for it. Repeaters without
             listed talkgroups start unticked, because they would get BrandMeister defaults.</p>
           <button onclick="searchRepeaters()" id="btnSearch">Search DMR repeaters</button>
           <div id="repeaterResults" class="hidden">
@@ -973,10 +1020,12 @@
     // -------------------------------------------------------------------------
     // Your repeater lists
     // -------------------------------------------------------------------------
-    const LIST_NAMES = { repeaterbook: 'RepeaterBook (analog)', radioid: 'RadioID (DMR)' };
+    const LIST_NAMES = { repeaterbook: 'RepeaterBook (analog)', radioid: 'RadioID (DMR)',
+      repeaterbook_api: 'RepeaterBook download (analog)' };
 
     async function loadLists() {
-      const { lists } = await api('/api/data');
+      const { lists, repeaterbook_keep_hours } = await api('/api/data');
+      qs('#rbHours').textContent = repeaterbook_keep_hours;
       const box = qs('#listSummary');
       box.replaceChildren(...lists.map(l => {
         const row = document.createElement('div');
@@ -1005,11 +1054,11 @@
       updateSummary();
     }
 
-    function listMessage(text, isError) {
+    function listMessage(text, isError, box = '#listMessages') {
       const p = document.createElement('p');
       p.className = isError ? 'error' : 'muted';
       p.textContent = text;
-      qs('#listMessages').append(p);
+      qs(box).append(p);
     }
 
     async function uploadLists(input) {
@@ -1037,6 +1086,52 @@
       try { await api('/api/data/' + kind, { method: 'DELETE' }); clearResults(); await loadLists(); }
       catch (e) { listMessage('Could not delete the list.', true); }
     }
+
+    // -------------------------------------------------------------------------
+    // Your API keys
+    // -------------------------------------------------------------------------
+    const KEY_STATES = { saved: '(saved)', environment: '(set by the server)', file: '(from an older settings file)' };
+
+    function showKeys(status) {
+      qsa('.source').forEach(el => {
+        const from = status[el.dataset.service];
+        el.querySelector('.key-state').textContent = KEY_STATES[from] || '(none)';
+        el.querySelector('[data-act=remove]').classList.toggle('hidden', from !== 'saved');
+      });
+    }
+
+    async function sourceAction(button) {
+      const service = button.closest('.source').dataset.service;
+      const act = button.dataset.act, label = button.textContent, input = qs('#key-' + service);
+      const say = (text, isError) => listMessage(text, isError, '#sourceMessages');
+      if (act === 'remove' && !confirm('Remove this key?')) return;
+      qs('#sourceMessages').replaceChildren();
+      busy(button, 'Working…');
+      try {
+        if (act === 'save') {
+          const body = JSON.stringify({ key: input.value, user_agent: service === 'repeaterbook' ? qs('#rbUserAgent').value : '' });
+          if (!input.value.trim()) throw 'Enter a key first.';
+          showKeys(await api('/api/keys/' + service, { method: 'PUT', body }));
+          input.value = '';
+          say('Key saved.');
+        } else if (act === 'remove') {
+          showKeys(await api('/api/keys/' + service, { method: 'DELETE' }));
+          say('Key removed.');
+        } else {
+          const body = JSON.stringify({ states: service === 'brandmeister' ? [] : getSelectedStates() });
+          const { messages } = await api('/api/fetch/' + service, { method: 'PUT', body });
+          messages.forEach(m => say(m.text, m.error));
+          clearResults();
+          await loadLists();
+          if (service === 'radioid' && messages.some(m => !m.error)) qs('#useUploaded').checked = true;
+          if (service === 'brandmeister') await loadTalkgroups();
+        }
+      } catch (e) {
+        say(typeof e === 'string' ? e : 'That did not work. Pick at most 10 states and try again.', true);
+      }
+      idle(button, label);
+    }
+    qsa('.source button').forEach(b => { b.onclick = () => sourceAction(b); });
 
     // -------------------------------------------------------------------------
     // Step 4: Tabs and filtering
@@ -1151,7 +1246,7 @@
       const tbody = qs('#analogTbody');
       tbody.innerHTML = '';
       if (!analogData.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">Your local database has no analog repeaters for those states. Add a RepeaterBook CSV under “Your repeater lists”.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">Your local database has no analog repeaters for those states. Download them with a RepeaterBook token, or add a RepeaterBook CSV under “Your repeater lists”.</td></tr>';
         return;
       }
       analogData.forEach((r, idx) => {
@@ -1195,7 +1290,7 @@
         tgData = data.groups || {};
         tgCategoryOrder = data.category_order || Object.keys(tgData);
         if (!Object.keys(tgData).length) {
-          qs('#tgContainer').innerHTML = '<p class="empty-note">No talkgroup list yet. Add talkgroups by hand below, or see the README for how to load the BrandMeister list.</p>';
+          qs('#tgContainer').innerHTML = '<p class="empty-note">No talkgroup list yet. Add talkgroups by hand below, or download the list with a BrandMeister key under “Your API keys”.</p>';
           return;
         }
         renderTalkgroups();
@@ -1490,6 +1585,7 @@
     });
 
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
+    api('/api/keys').then(showKeys).catch(() => {});
     loadTalkgroups();
     updateSummary();
   </script>

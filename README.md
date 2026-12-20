@@ -166,17 +166,25 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 
 ---
 
-## Optional: BrandMeister API Key
+## Optional: your own API keys
 
-If you have a BrandMeister account, you can add an API key to get a green ✓BM verification badge on repeaters that are confirmed on the BM network. **This is completely optional — the app works fine without it.**
+Enter keys under "Your API keys" on the page, then press the download button to fill the local database for the states
+you picked. Downloads run only when you press a button.
 
-1. Log in at https://brandmeister.network and go to your profile → API keys
-2. Generate a new API key
-3. Create a file at `C:\Users\YourName\.config\dmr-codeplug.json` with this content (replace the X's with your actual key):
-   ```json
-   {"brandmeister_api_key": "XXXXXXXXXXXXXXXXX"}
-   ```
-4. Restart the app
+| Site | What you need | What it adds |
+|---|---|---|
+| [RadioID](https://radioid.net/data-access-guide) | Optional for now. RadioID says API access needs an active subscription. | DMR repeaters with networks and talkgroups. Each download replaces that state. |
+| [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | A token, and the User-Agent RepeaterBook approved for this app | Analog repeaters, deleted after 24 hours |
+| [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | A key from your profile | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
+
+**RepeaterBook approves apps, not just people.** This app has not been approved, and approval of the original
+CODEPLUGGER or any other app does not cover it. Until it is approved, upload a CSV you exported instead. Its terms
+also need written permission to keep API results in a database. If you have that, set `REPEATERBOOK_KEEP_HOURS`.
+
+Keys are kept in `keys.json` in the data folder, readable only by the account that runs the app. They are never sent back
+to the page. There is no login, so anyone who can open the page can use, replace or remove them: keep the app on your own
+network. You can set keys in the environment instead, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN`
+with `REPEATERBOOK_USER_AGENT`, and `BM_API_KEY`.
 
 ---
 
@@ -209,7 +217,7 @@ In Docker that is `/home/codeplugger/.config/codeplugger`, inside the Compose vo
 | File you download | Used for |
 |---|---|
 | RepeaterBook, plain CSV export | Analog repeater search |
-| RadioID, repeater CSV | DMR repeater search, if you tick "Use my uploaded RadioID list" |
+| RadioID, repeater CSV | DMR repeater search, if you tick "Use my saved RadioID data" |
 
 A newer file updates the repeaters in it and keeps the rest. You can delete each list on the page. RepeaterBook's CHIRP
 export does not work here, because it does not say which state a repeater is in. RadioID's file does not name networks,
@@ -223,7 +231,7 @@ python import_data.py --pdf Iowa_RC.pdf
 python import_data.py --stats
 ```
 
-**Hotspot talkgroups** need a list. Either set a BrandMeister API key (above), or put your own
+**Hotspot talkgroups** need a list. Either download it with a BrandMeister key (above), or put your own
 `Talkgroups BrandMeister.csv` with the columns `Country`, `Talkgroup` and `Name` in the folder.
 Without a list you can still add talkgroups by hand.
 
