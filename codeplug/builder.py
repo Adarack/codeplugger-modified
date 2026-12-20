@@ -199,6 +199,17 @@ class CodeplugBuilder:
 
     # -----------------------------------------------------------------------
 
+    def _contact_name(self, prefix: str, tg_id: int, desc: str) -> str:
+        """
+        Contact name that always leads to tg_id. Different talkgroups can shorten
+        to the same name ("Region 1", "Region 2"); later ones are named by ID.
+        """
+        name = make_contact_name(prefix, tg_id, desc)
+        taken = self._contacts.get(name)
+        if taken is not None and taken.dmr_id != tg_id:
+            name = f"{prefix} {tg_id}"[:MAX_NAME_LEN]
+        return name
+
     def _process_repeater(self, rep: Repeater, use_freq: bool) -> None:
         """Build contacts, RX group, channels, and zone for one repeater."""
         prefix = network_prefix(rep.network)
@@ -215,7 +226,7 @@ class CodeplugBuilder:
             # Prefer official BM name over RadioID description
             bm_name = self.bm_talkgroups.get(tg.id, "")
             desc = bm_name or tg.description
-            cname = make_contact_name(prefix, tg.id, desc)
+            cname = self._contact_name(prefix, tg.id, desc)
             if cname not in self._contacts:
                 self._contacts[cname] = Contact(
                     name=cname,
@@ -245,7 +256,7 @@ class CodeplugBuilder:
         for tg in tgs:
             bm_name = self.bm_talkgroups.get(tg.id, "")
             desc = bm_name or tg.description
-            cname = make_contact_name(prefix, tg.id, desc)
+            cname = self._contact_name(prefix, tg.id, desc)
             ch_name = make_channel_name(rep.city, rep.rx_freq, tg.id, tg.timeslot, use_freq, desc)
 
             # Disambiguate duplicate channel names (shouldn't happen normally)
@@ -278,7 +289,7 @@ class CodeplugBuilder:
         # reflectors/talkgroups on both BrandMeister and DMR-MARC.
         DISCONNECT_TG = 4000
         if DISCONNECT_TG not in tg_ids_seen:
-            disc_cname = make_contact_name(prefix, DISCONNECT_TG, "Disconnect")
+            disc_cname = self._contact_name(prefix, DISCONNECT_TG, "Disconnect")
             if disc_cname not in self._contacts:
                 self._contacts[disc_cname] = Contact(
                     name=disc_cname,

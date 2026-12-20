@@ -661,6 +661,19 @@
         </div>
       </section>
 
+      <!-- YOUR LISTS -->
+      <section class="step" id="lists">
+        <h2>Your repeater lists <span class="optional-tag">Optional</span></h2>
+        <p class="step-hint" style="margin-left:0">Add CSV files you downloaded: RepeaterBook for analog repeaters, RadioID for DMR.
+          They are kept in this app's own database. Adding a newer file updates the repeaters in it and keeps the rest.</p>
+        <label for="listFiles">Choose CSV files</label>
+        <input type="file" id="listFiles" accept=".csv,text/csv" multiple onchange="uploadLists(this)">
+        <div id="listMessages" class="mt-1" role="status"></div>
+        <div id="listSummary"></div>
+        <p class="muted">Check that each site allows your use, and don't share the results. Data courtesy of
+          <a href="https://www.repeaterbook.com/">RepeaterBook.com</a> and <a href="https://radioid.net/">RadioID.net</a>.</p>
+      </section>
+
       <!-- STEP 4 -->
       <section class="step" id="step4">
         <h2><span class="step-number">4</span> Repeaters</h2>
@@ -674,6 +687,9 @@
         </div>
 
         <div id="paneDigital" role="tabpanel" aria-labelledby="tabDigitalBtn">
+          <label><input type="checkbox" id="useUploaded" disabled> Use my uploaded RadioID list instead of searching RadioID live</label>
+          <p class="muted mb-1">The uploaded list has no network names, so step 3 is ignored for it. Repeaters without
+            listed talkgroups start unticked, because they would get BrandMeister defaults.</p>
           <button onclick="searchRepeaters()" id="btnSearch">Search DMR repeaters</button>
           <div id="repeaterResults" class="hidden">
             <div class="table-toolbar">
@@ -871,6 +887,7 @@
     // -------------------------------------------------------------------------
     let userCallsign = '';
     let repeaterData = [];
+    let repeatersFromUpload = false;  // where repeaterData came from; generating must match
     let analogData = [];
     let tgData = {};
     let tgCategoryOrder = [];
@@ -954,6 +971,74 @@
     }
 
     // -------------------------------------------------------------------------
+    // Your repeater lists
+    // -------------------------------------------------------------------------
+    const LIST_NAMES = { repeaterbook: 'RepeaterBook (analog)', radioid: 'RadioID (DMR)' };
+
+    async function loadLists() {
+      const { lists } = await api('/api/data');
+      const box = qs('#listSummary');
+      box.replaceChildren(...lists.map(l => {
+        const row = document.createElement('div');
+        row.className = 'summary-row';
+        const text = document.createElement('span');
+        const states = l.states.length > 8 ? `${l.states.length} states or provinces` : l.states.join(', ');
+        text.textContent = `${LIST_NAMES[l.kind]}: ${l.count} repeaters, updated ${l.updated.slice(0, 10)}. ${states}`;
+        const del = document.createElement('button');
+        del.className = 'secondary';
+        del.textContent = 'Delete';
+        del.setAttribute('aria-label', `Delete ${LIST_NAMES[l.kind]} list`);
+        del.onclick = () => deleteList(l.kind);
+        row.append(text, del);
+        return row;
+      }));
+      const has = lists.some(l => l.kind === 'radioid');
+      qs('#useUploaded').disabled = !has;
+      if (!has) qs('#useUploaded').checked = false;
+    }
+
+    /** Results on screen may no longer match the database, so drop them. */
+    function clearResults() {
+      repeaterData = []; analogData = [];
+      qs('#repeaterTbody').innerHTML = qs('#analogTbody').innerHTML = '';
+      hide(qs('#repeaterResults')); hide(qs('#analogResults'));
+      updateSummary();
+    }
+
+    function listMessage(text, isError) {
+      const p = document.createElement('p');
+      p.className = isError ? 'error' : 'muted';
+      p.textContent = text;
+      qs('#listMessages').append(p);
+    }
+
+    async function uploadLists(input) {
+      const files = Array.from(input.files);
+      qs('#listMessages').replaceChildren();
+      input.disabled = true;
+      for (const f of files) {
+        try {
+          const r = await api('/api/data', { method: 'PUT', headers: { 'Content-Type': 'text/csv' }, body: f });
+          listMessage(`${f.name}: ${r.saved} repeaters saved.`
+            + (r.unusable ? ` Rows left out because details are missing or the radio cannot use them: ${r.unusable}.` : '')
+            + (r.repeated ? ` Rows that repeat another one: ${r.repeated}.` : ''));
+        } catch (e) {
+          listMessage(`${f.name}: ${typeof e === 'string' ? e : 'Upload failed'}`, true);
+        }
+      }
+      input.value = ''; input.disabled = false;
+      clearResults();
+      loadLists().catch(() => listMessage('Could not read the saved lists.', true));
+    }
+
+    async function deleteList(kind) {
+      if (!confirm(`Delete the saved ${LIST_NAMES[kind]} list?`)) return;
+      qs('#listMessages').replaceChildren();
+      try { await api('/api/data/' + kind, { method: 'DELETE' }); clearResults(); await loadLists(); }
+      catch (e) { listMessage('Could not delete the list.', true); }
+    }
+
+    // -------------------------------------------------------------------------
     // Step 4: Tabs and filtering
     // -------------------------------------------------------------------------
     function switchRepeaterTab(which) {
@@ -982,15 +1067,17 @@
       const locations = states.map(s => ({ city: '', state: s }));
 
       const networks = Array.from(qsa('.net-cb:checked')).map(cb => cb.value);
-      if (!networks.length) { setError('searchError', 'Select at least one network'); return; }
+      const useUploaded = qs('#useUploaded').checked;
+      if (!networks.length && !useUploaded) { setError('searchError', 'Select at least one network'); return; }
 
       busy(qs('#btnSearch'), 'Searching…');
       try {
         const data = await api('/api/search-repeaters', {
           method: 'POST',
-          body: JSON.stringify({ locations, networks })
+          body: JSON.stringify({ locations, networks, use_uploaded: useUploaded })
         });
         repeaterData = data.repeaters || [];
+        repeatersFromUpload = useUploaded;
         renderRepeaters();
         show(qs('#repeaterResults'));
       } catch (e) {
@@ -1011,7 +1098,7 @@
       repeaterData.forEach((r, idx) => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td><input type="checkbox" class="rep-cb" data-idx="${idx}" checked
+          <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${r.selected ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
           <td><strong>${escapeHtml(r.callsign)}</strong></td>
           <td>${escapeHtml(r.city)}</td>
@@ -1024,7 +1111,7 @@
         `;
         tbody.appendChild(tr);
       });
-      qs('#selectAll').checked = true;
+      qs('#selectAll').checked = repeaterData.every(r => r.selected);
     }
 
     function toggleAllRepeaters() {
@@ -1064,7 +1151,7 @@
       const tbody = qs('#analogTbody');
       tbody.innerHTML = '';
       if (!analogData.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">Your local database has no analog repeaters for those states. The README explains how to add some.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">Your local database has no analog repeaters for those states. Add a RepeaterBook CSV under “Your repeater lists”.</td></tr>';
         return;
       }
       analogData.forEach((r, idx) => {
@@ -1331,7 +1418,7 @@
 
       const selected = Array.from(qsa('.rep-cb:checked')).map(cb => {
         const r = repeaterData[cb.dataset.idx];
-        return r.callsign + ':' + r.rx_freq.toFixed(5);
+        return r.key;
       });
       const hotspotTgs = Array.from(qsa('.tg-cb:checked')).map(cb => parseInt(cb.value, 10));
 
@@ -1345,6 +1432,7 @@
           locations,
           networks,
           selected_repeaters: selected,
+          use_uploaded: repeatersFromUpload,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
           selected_analog: getSelectedAnalog(),
@@ -1401,6 +1489,7 @@
           || e.target.classList.contains('manual-tg-id')) updateSummary();
     });
 
+    loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     loadTalkgroups();
     updateSummary();
   </script>

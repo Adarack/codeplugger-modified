@@ -204,8 +204,18 @@ Other useful flags:
 Everything you add is kept in one folder, `~/.config/codeplugger` (or the folder named by `CODEPLUGGER_DATA`).
 In Docker that is `/home/codeplugger/.config/codeplugger`, inside the Compose volume.
 
-**Analog repeaters** are stored in `repeaters.db`, which is created empty. For now it can only be filled from PDF
-directories in the formats the program knows, run from source:
+**Repeaters** are stored in `repeaters.db`, which is created empty. Fill it under "Your repeater lists" on the page:
+
+| File you download | Used for |
+|---|---|
+| RepeaterBook, plain CSV export | Analog repeater search |
+| RadioID, repeater CSV | DMR repeater search, if you tick "Use my uploaded RadioID list" |
+
+A newer file updates the repeaters in it and keeps the rest. You can delete each list on the page. RepeaterBook's CHIRP
+export does not work here, because it does not say which state a repeater is in. RadioID's file does not name networks,
+so the network choice is ignored for it. DCS codes are assumed to be normal polarity.
+
+PDF directories in the formats the program knows can be added from source:
 
 ```bash
 pip install pdfplumber

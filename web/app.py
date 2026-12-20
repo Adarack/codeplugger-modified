@@ -22,11 +22,12 @@ from codeplug.paths import ROOT as _PKG_ROOT
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from typing import List
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import repeater_db
+from codeplug import repeater_db, user_lists
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import CodeplugBuilder
 from codeplug.defaults import NETWORK_ALIASES, expand_networks
@@ -66,9 +67,11 @@ class SearchRepeatersRequest(BaseModel):
     locations: List[Location]
     networks: List[str] = ["BrandMeister", "DMR-MARC"]
     country: str = "United States"
+    use_uploaded: bool = False  # use the uploaded RadioID list instead of going online
 
 
 class RepeaterInfo(BaseModel):
+    key: str  # sent back in selected_repeaters
     callsign: str
     city: str
     state: str
@@ -122,7 +125,7 @@ class GenerateRequest(BaseModel):
     state: str
     locations: List[Location]
     networks: List[str]
-    selected_repeaters: List[str]  # callsigns to include
+    selected_repeaters: List[str]  # RepeaterInfo.key values to include
     hotspot_tg_ids: List[int]
     manual_hotspot_tgs: List[ManualTG] = []
     selected_analog: List[AnalogRepeaterInput] = []
@@ -130,6 +133,7 @@ class GenerateRequest(BaseModel):
     power: str = "High"
     country: str = "United States"
     initials: str
+    use_uploaded: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -249,22 +253,85 @@ def search_analog(req: SearchAnalogRequest):
     return {"repeaters": results}
 
 
+# Uploads use PUT and DELETE: a browser will not let another website send those here.
+@app.get("/api/data")
+def list_data():
+    conn = repeater_db.get_connection()
+    try:
+        return {"lists": repeater_db.list_uploads(conn)}
+    finally:
+        conn.close()
+
+
+@app.put("/api/data")
+async def upload_data(request: Request):
+    """Add a RepeaterBook or RadioID CSV, sent as the request body, to the local database."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > user_lists.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="This file is larger than 12 MB.")
+
+    def work():
+        kind, rows, unusable = user_lists.parse(bytes(raw))
+        conn = repeater_db.get_connection()
+        try:
+            saved = repeater_db.save_upload(conn, kind, rows)
+            return {"kind": kind, "saved": saved, "unusable": unusable, "repeated": len(rows) - saved}
+        finally:
+            conn.close()
+    try:
+        return await run_in_threadpool(work)
+    except user_lists.ListError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/data/{kind}")
+def delete_data(kind: str):
+    if kind not in repeater_db.UPLOADS:
+        raise HTTPException(status_code=404, detail="No such list")
+    conn = repeater_db.get_connection()
+    try:
+        return {"removed": repeater_db.delete_upload(conn, kind)}
+    finally:
+        conn.close()
+
+
+def _repeater_key(r: Repeater, uploaded: bool) -> str:
+    """
+    "CALLSIGN:freq", e.g. "N9IAA:444.35000". One callsign can run several sites on
+    the same frequency, so uploaded repeaters are told apart by site as well.
+    """
+    key = f"{r.callsign}:{r.rx_freq:.5f}"
+    if uploaded:
+        key += f":{r.tx_freq:.5f}:{r.color_code}:{r.state}:{r.city}"
+    return key.upper()
+
+
+def _repeaters_in(state: str, req, api_networks: list[str]) -> list[Repeater]:
+    """DMR repeaters in one state, from the uploaded list or live from RadioID."""
+    if not req.use_uploaded:
+        return radioid.search_repeaters(state=state, country=req.country, networks=api_networks)
+    conn = repeater_db.get_connection()
+    try:
+        return repeater_db.search_uploaded_dmr(conn, state)
+    finally:
+        conn.close()
+
+
 @app.post("/api/search-repeaters")
 def search_repeaters(req: SearchRepeatersRequest):
     api_networks = _expand_networks(req.networks)
 
     # Search by state only — one query per unique state, user selects from results
     # Deduplicate by (callsign, rx_freq) — same trustee can have multiple repeaters
-    seen: set[tuple] = set()
+    seen: set[str] = set()
     all_repeaters: list[Repeater] = []
     unique_states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
 
     for state in unique_states:
-        found = radioid.search_repeaters(
-            state=state, country=req.country, networks=api_networks
-        )
-        for r in found:
-            key = (r.callsign.upper(), round(r.rx_freq, 4))
+        for r in _repeaters_in(state, req, api_networks):
+            key = _repeater_key(r, req.use_uploaded)
             if key not in seen:
                 all_repeaters.append(r)
                 seen.add(key)
@@ -290,6 +357,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             ts_summary = "defaults"
 
         result.append(RepeaterInfo(
+            key=_repeater_key(r, req.use_uploaded),
             callsign=r.callsign,
             city=r.city,
             state=r.state,
@@ -300,7 +368,9 @@ def search_repeaters(req: SearchRepeatersRequest):
             timeslot_summary=ts_summary,
             bm_verified=brandmeister.is_on_brandmeister(r.callsign, bm_index),
             talkgroup_count=len(r.talkgroups),
-            selected=True,
+            # Without talkgroups the builder falls back to BrandMeister defaults, which
+            # is a guess for an uploaded repeater. Leave those for the user to pick.
+            selected=bool(r.talkgroups) or not req.use_uploaded,
         ))
 
     return {"repeaters": result}
@@ -314,26 +384,22 @@ def generate(req: GenerateRequest):
     # Re-fetch repeaters by state only (mirrors search endpoint)
     api_networks = _expand_networks(req.networks)
 
-    seen: set[tuple] = set()
+    seen: set[str] = set()
     all_repeaters: list[Repeater] = []
     unique_states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
 
     for state in unique_states:
-        found = radioid.search_repeaters(
-            state=state, country=req.country, networks=api_networks
-        )
-        for r in found:
-            key = (r.callsign.upper(), round(r.rx_freq, 4))
+        for r in _repeaters_in(state, req, api_networks):
+            key = _repeater_key(r, req.use_uploaded)
             if key not in seen:
                 all_repeaters.append(r)
                 seen.add(key)
 
     # Filter to selected
-    # selected_repeaters is "CALLSIGN:freq" keys (e.g. "N9IAA:444.35000")
     selected_set = {s.upper() for s in req.selected_repeaters}
     repeaters = [
         r for r in all_repeaters
-        if f"{r.callsign.upper()}:{r.rx_freq:.5f}" in selected_set
+        if _repeater_key(r, req.use_uploaded) in selected_set
     ]
 
     if not repeaters and not req.selected_analog and not req.hotspot_tg_ids and not req.manual_hotspot_tgs:
