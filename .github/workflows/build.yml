@@ -15,14 +15,14 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact: CODEPLUGGER-windows
-            exe: dist/CODEPLUGGER/CODEPLUGGER.exe
+            artifact: CodePluggerModified-windows
+            exe: dist/CodePluggerModified/CodePluggerModified.exe
           - os: macos-latest
-            artifact: CODEPLUGGER-macos
-            exe: dist/CODEPLUGGER/CODEPLUGGER
+            artifact: CodePluggerModified-macos
+            exe: dist/CodePluggerModified/CodePluggerModified
           - os: ubuntu-latest
-            artifact: CODEPLUGGER-linux
-            exe: dist/CODEPLUGGER/CODEPLUGGER
+            artifact: CodePluggerModified-linux
+            exe: dist/CodePluggerModified/CodePluggerModified
 
     steps:
       - name: Checkout
@@ -39,7 +39,7 @@ jobs:
           pip install pyinstaller
 
       - name: Build with PyInstaller
-        run: pyinstaller CODEPLUGGER.spec
+        run: pyinstaller CodePluggerModified.spec
 
       - name: Verify executable exists
         shell: bash
@@ -49,11 +49,11 @@ jobs:
       - name: Package (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
-        run: Compress-Archive -Path dist/CODEPLUGGER -DestinationPath ${{ matrix.artifact }}.zip
+        run: Compress-Archive -Path dist/CodePluggerModified -DestinationPath ${{ matrix.artifact }}.zip
 
       - name: Package (macOS / Linux)
         if: matrix.os != 'windows-latest'
-        run: tar -czf ${{ matrix.artifact }}.tar.gz -C dist CODEPLUGGER
+        run: tar -czf ${{ matrix.artifact }}.tar.gz -C dist CodePluggerModified
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -81,22 +81,22 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          name: CODEPLUGGER ${{ github.ref_name }}
+          name: CodePlugger Modified ${{ github.ref_name }}
           body: |
-            ## CODEPLUGGER ${{ github.ref_name }}
+            ## CodePlugger Modified ${{ github.ref_name }}
 
             ### Download for your platform
 
             | Platform | File |
             |---|---|
-            | Windows | `CODEPLUGGER-windows.zip` |
-            | macOS | `CODEPLUGGER-macos.tar.gz` |
-            | Linux | `CODEPLUGGER-linux.tar.gz` |
+            | Windows | `CodePluggerModified-windows.zip` |
+            | macOS | `CodePluggerModified-macos.tar.gz` |
+            | Linux | `CodePluggerModified-linux.tar.gz` |
 
-            **Windows:** Download the ZIP, extract it anywhere, double-click `CODEPLUGGER.exe`.
+            **Windows:** Download the ZIP, extract it anywhere, double-click `CodePluggerModified.exe`.
             Your browser will open automatically to the app.
 
-            **macOS / Linux:** Download the tar.gz, extract it, run `./CODEPLUGGER` in a terminal.
+            **macOS / Linux:** Download the tar.gz, extract it, run `./CodePluggerModified` in a terminal.
 
             ### Or run it with Docker
 

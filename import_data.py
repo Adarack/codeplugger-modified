@@ -1,6 +1,6 @@
 #!/usr/bin/env python3.12
 """
-CODEPLUGGER — Repeater Database Import Tool
+CodePlugger Modified — Repeater Database Import Tool
 
 Adds repeaters from PDF directories you supply (Iowa, Minnesota, WPRC, Oregon,
 Rochester, etc.) to your local database. Check that the publisher allows your use.

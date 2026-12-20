@@ -2,7 +2,7 @@
 > This copy contains no repeater or talkgroup data: those files were removed, including from its Git history.
 > See [Your own data](#your-own-data). Please don't report problems with this copy to the original project.
 
-# CODEPLUGGER
+# CodePlugger Modified
 
 Automatic codeplug generation for the **Baofeng DM-32UV** DMR radio.
 
@@ -11,8 +11,6 @@ fill yourself. Produces
 CSV files ready to import into the DM-32UV CPS programming software.
 
 Runs as a **Docker container**, **from source**, or as a **command-line tool**.
-
-![CODEPLUGGER](web/static/logo.png)
 
 ---
 
@@ -46,7 +44,7 @@ That's it. No accounts, no API keys required.
 
 ### Step 1 — Install Python (one-time, about 5 minutes)
 
-CODEPLUGGER is written in Python, so you need to install Python first. Python is free.
+CodePlugger Modified is written in Python, so you need to install Python first. Python is free.
 
 1. Open your web browser and go to **https://www.python.org/downloads/**
 2. Click the big yellow **"Download Python 3.x"** button (any version 3.10 or newer works — at the time of writing that's 3.14)
@@ -65,21 +63,21 @@ Close that window when you're done.
 
 ---
 
-### Step 2 — Download CODEPLUGGER (one-time, about 1 minute)
+### Step 2 — Download CodePlugger Modified (one-time, about 1 minute)
 
-1. Go to **https://github.com/jimdawdy-hub/codeplugger**
+1. Go to this project's GitHub page
 2. Click the green **"Code"** button (top right of the file list)
 3. Click **"Download ZIP"** at the bottom of the menu that pops down
-4. Find the downloaded file `codeplugger-main.zip` (in your Downloads folder)
+4. Find the downloaded file `codeplugger-modified-main.zip` (in your Downloads folder)
 5. Right-click it → **"Extract All..."** → choose a place you'll remember (your Documents folder is a good choice) → click **"Extract"**
 
-You now have a folder like `Documents\codeplugger-main\` with the app inside it.
+You now have a folder like `Documents\codeplugger-modified-main\` with the app inside it.
 
 ---
 
 ### Step 3 — Install the app's dependencies (one-time, about 2 minutes)
 
-1. Open File Explorer and navigate **into** the `codeplugger-main` folder you just extracted
+1. Open File Explorer and navigate **into** the `codeplugger-modified-main` folder you just extracted
 2. Click on the address bar at the top of File Explorer (where it shows the folder path)
 3. Type `cmd` and press Enter — a black Command Prompt window opens, already pointing at the right folder
 4. In that window, type exactly:
@@ -114,7 +112,7 @@ INFO:     Uvicorn running on http://127.0.0.1:8000
 
 1. Open your web browser (Chrome, Edge, Firefox, whatever you normally use)
 2. In the address bar, type: **`http://localhost:8000`** and press Enter
-3. The CODEPLUGGER page loads — fill in the form, generate your codeplug, download the ZIP
+3. The CodePlugger Modified page loads — fill in the form, generate your codeplug, download the ZIP
 4. Unzip the downloaded codeplug and import the CSV files into the DM-32UV CPS software in this exact order:
    1. **DMR ID** (`dmr_id.csv`) — do not skip this one, see [Output](#output)
    2. **Talk Groups** (`talk_groups.csv`)
@@ -133,7 +131,7 @@ Click the Command Prompt window, then hold **Ctrl** and press **C** once. The se
 
 You only have to do Steps 1–3 *once*. To use the app again on another day:
 
-1. Open File Explorer, go to `Documents\codeplugger-main\`
+1. Open File Explorer, go to `Documents\codeplugger-modified-main\`
 2. Click the address bar, type `cmd`, press Enter
 3. Type `python -m uvicorn web.app:app --port 8000` and press Enter
 4. Open your browser to `http://localhost:8000`
@@ -328,7 +326,7 @@ MIT License — © 2026 James Dawdy, KQ9I. See [LICENSE](LICENSE) for full text.
 
 ## Credits and Data Sources
 
-CODEPLUGGER would not exist without the work of the amateur radio community:
+CODEPLUGGER, which this program is based on, would not exist without the work of the amateur radio community:
 
 - **[RepeaterBook](https://www.repeaterbook.com)** — A community-maintained repeater directory. No RepeaterBook data is included here, and this program does not access RepeaterBook.
 

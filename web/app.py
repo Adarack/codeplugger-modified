@@ -1,5 +1,5 @@
 """
-CODEPLUGGER Web UI — FastAPI backend
+CodePlugger Modified Web UI — FastAPI backend
 
 Serves the single-page UI and provides API endpoints for:
   - DMR ID lookup
@@ -32,7 +32,7 @@ from codeplug.builder import CodeplugBuilder
 from codeplug.defaults import NETWORK_ALIASES, expand_networks
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
-app = FastAPI(title="CODEPLUGGER")
+app = FastAPI(title="CodePlugger Modified")
 
 _expand_networks = expand_networks
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CODEPLUGGER launcher.
+CodePlugger Modified launcher.
 
 Starts the web server on localhost:8000, waits for it to be ready,
 then opens the default browser. Used as the PyInstaller entry point
@@ -41,7 +41,7 @@ def main():
     def run_server():
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
-    print(f"Starting CODEPLUGGER on http://localhost:{port} ...")
+    print(f"Starting CodePlugger Modified on http://localhost:{port} ...")
     t = threading.Thread(target=run_server, daemon=True)
     t.start()
 

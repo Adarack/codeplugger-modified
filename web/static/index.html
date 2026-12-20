@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <title>CODEPLUGGER — DM-32UV Codeplug Generator</title>
+  <title>CodePlugger Modified — DM-32UV Codeplug Generator</title>
   <style>
     :root {
       --bg:            #0b0d12;
@@ -74,10 +74,7 @@
       padding: 1.75rem 1rem 1.5rem;
       text-align: center;
     }
-    .site-header img {
-      max-width: 300px; width: 72%; height: auto;
-      filter: drop-shadow(0 4px 16px rgba(0,0,0,.55));
-    }
+    .site-header h1 { margin: 0 0 .35rem; font-size: 2rem; line-height: 1.2; }
     .site-header .tagline {
       margin: .6rem 0 0;
       color: var(--text-dim);
@@ -528,14 +525,7 @@
 
     /* ------------------------------------------------------------------ Misc */
 
-    .sponsor {
-      max-width: 1180px; margin: 0 auto;
-      padding: 0 1rem 2rem;
-      text-align: center;
-      color: var(--text-faint);
-      font-size: .82rem;
-    }
-    .sponsor a { color: var(--text-dim); }
+    footer a { color: inherit; }
 
     footer {
       text-align: center;
@@ -580,7 +570,7 @@
 <body>
 
   <header class="site-header">
-    <img src="/static/logo.png" alt="CODEPLUGGER">
+    <h1>CodePlugger Modified</h1>
     <p class="tagline">Build a DMR codeplug from live repeater data — no spreadsheets.</p>
     <span class="radio-badge">Baofeng DM-32UV</span>
   </header>
@@ -790,7 +780,7 @@
         <h2><span class="step-number">7</span> Terms of use</h2>
         <div class="disclaimer-box">
           <h3>Please read before generating</h3>
-          <p>By generating and downloading a codeplug from CODEPLUGGER, you acknowledge and agree to the following:</p>
+          <p>By generating and downloading a codeplug from CodePlugger Modified, you acknowledge and agree to the following:</p>
           <p><strong>Use at your own risk.</strong> This software generates codeplug files based on publicly available repeater data. The generated files are provided "as is" without warranty of any kind.</p>
           <p><strong>Review required.</strong> You are solely responsible for carefully reviewing the generated codeplug before importing it into your radio. Verify frequencies, offsets, color codes, talkgroups, and all other parameters.</p>
           <p><strong>No liability.</strong> You release James Dawdy (KQ9I), the website host, and any related entity from any and all liability, claims, damages, or losses arising from or related to the use of this software, the generated codeplug files, or any damage to your radio or other equipment.</p>
@@ -870,13 +860,9 @@
 
   </div>
 
-  <p class="sponsor">
-    Interested in sponsoring CODEPLUGGER? <a href="mailto:ads@codeplugger.radio">Get in touch</a>.
-  </p>
-
   <footer>
-    <p>© 2026 James Dawdy, KQ9I. All rights reserved.</p>
-    <p>CODEPLUGGER is not affiliated with Baofeng, BrandMeister, or RadioID.net.</p>
+    <p>Based on <a href="https://github.com/jimdawdy-hub/codeplugger">CODEPLUGGER</a>, © 2026 James Dawdy, KQ9I (MIT License). This is a modified copy, not the original.</p>
+    <p>CodePlugger Modified is not affiliated with Baofeng, BrandMeister, or RadioID.net.</p>
   </footer>
 
   <script>

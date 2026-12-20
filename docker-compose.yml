@@ -1,15 +1,15 @@
 services:
-  codeplugger:
+  codeplugger-modified:
     build: .
-    image: codeplugger:latest
-    container_name: codeplugger
+    image: codeplugger-modified:latest
+    container_name: codeplugger-modified
     ports:
       - "127.0.0.1:8000:8000"  # no login, so only this computer
     volumes:
       # The repeater database (codeplugger/repeaters.db) and the BrandMeister
       # caches live under $HOME/.config. Keep them in a volume.
-      - codeplugger-data:/home/codeplugger/.config
+      - codeplugger-modified-data:/home/codeplugger/.config
     restart: unless-stopped
 
 volumes:
-  codeplugger-data:
+  codeplugger-modified-data:

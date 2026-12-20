@@ -1,4 +1,4 @@
-# CODEPLUGGER — Onboarding Guide
+# CodePlugger Modified — Onboarding Guide
 
 ## What This Project Does
 
@@ -7,7 +7,7 @@ Pulls repeater data from multiple sources (RadioID, BrandMeister, RadioReference
 local SQLite database that the user fills), and produces a ZIP of CSV files
 importable into the DM-32UV CPS programming software.
 
-Both a **CLI tool** and a **web interface** (CODEPLUGGER) are fully working.
+Both a **CLI tool** and a **web interface** (CodePlugger Modified) are fully working.
 
 ---
 
@@ -44,8 +44,7 @@ dmr-codeplug/
 └── web/
     ├── app.py                   # FastAPI backend
     └── static/
-        ├── index.html           # Single-page dark-themed UI
-        └── logo.png             # CODEPLUGGER logo
+        └── index.html           # Single-page dark-themed UI
 ```
 
 ---
@@ -102,7 +101,7 @@ It is created empty and is never committed or packaged. One table, `repeaters`, 
 - `~/.config/dmr-codeplug-bm-devices.json` — all BM devices (~32K entries)
 - `~/.config/dmr-codeplug-bm-talkgroups.json` — BM talkgroup catalog (~1,750 entries)
 
-In Docker these live in the `bm-cache` volume mounted at
+In Docker these live in the `codeplugger-modified-data` volume mounted at
 `/home/codeplugger/.config`.
 
 Use `--refresh-bm` (CLI) to force refresh.

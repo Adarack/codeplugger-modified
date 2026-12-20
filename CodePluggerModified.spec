@@ -1,11 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-PyInstaller spec for CODEPLUGGER.
+PyInstaller spec for CodePlugger Modified.
 
 Build:
-    pyinstaller CODEPLUGGER.spec
+    pyinstaller CodePluggerModified.spec
 
-Output: dist/CODEPLUGGER/   (folder containing the executable + all data)
+Output: dist/CodePluggerModified/   (folder containing the executable + all data)
 """
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
@@ -68,7 +68,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="CODEPLUGGER",
+    name="CodePluggerModified",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -88,5 +88,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name="CODEPLUGGER",
+    name="CodePluggerModified",
 )
