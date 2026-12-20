@@ -82,15 +82,16 @@ def _allow_repeaterbook(state: str) -> None:
     now = time.time()
     conn = repeater_db.get_connection()
     try:
-        paused_until, used, fresh = repeater_db.repeaterbook_limits(conn, state, now)
+        paused_until, used, repeated = repeater_db.repeaterbook_limits(conn, state, now)
         if paused_until > now:
             raise FetchError(f"RepeaterBook asked for a pause. Try again in {_wait(paused_until - now)}.")
-        if fresh:
-            raise Skip("already downloaded in the last 24 hours, so the saved repeaters were kept.")
+        if repeated:  # even if it failed or the list was deleted: RepeaterBook's agreement allows one a day
+            raise Skip("already requested in the last 24 hours. RepeaterBook allows one request per state in 24 hours, "
+                       "so nothing was changed.")
         if used >= REPEATERBOOK_DAILY_REQUESTS:
             raise FetchError(f"the limit of {REPEATERBOOK_DAILY_REQUESTS} RepeaterBook requests in 24 hours is reached. "
                              "Try again later.")
-        repeater_db.log_repeaterbook_request(conn, now)
+        repeater_db.log_repeaterbook_request(conn, state, now)
     finally:
         conn.close()
 

@@ -9,7 +9,6 @@ Queried by state for analog repeater search.
 """
 
 import json
-import os
 import sqlite3
 import pathlib
 from dataclasses import dataclass
@@ -98,15 +97,14 @@ CREATE TABLE IF NOT EXISTS repeaterbook_pause (id INTEGER PRIMARY KEY CHECK (id 
 """
 
 
-def repeaterbook_keep_hours() -> int:
-    """
-    RepeaterBook lets apps hold API results only for the job at hand, unless it
-    has agreed in writing to longer. Raise this only with that permission.
-    """
-    try:
-        return max(1, int(os.environ.get("REPEATERBOOK_KEEP_HOURS", "")))
-    except ValueError:
-        return 24
+def _add_column(conn: sqlite3.Connection, table: str, column: str) -> None:
+    """Upgrade a database made by an earlier version."""
+    if column not in {c["name"] for c in conn.execute(f"PRAGMA table_info({table})")}:
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT DEFAULT ''")
+        except sqlite3.OperationalError as e:  # another request added it first
+            if "duplicate column" not in str(e):
+                raise
 
 
 def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
@@ -114,14 +112,10 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
-    if "network" not in {c["name"] for c in conn.execute("PRAGMA table_info(uploaded_dmr)")}:
-        try:
-            conn.execute("ALTER TABLE uploaded_dmr ADD COLUMN network TEXT DEFAULT ''")
-        except sqlite3.OperationalError as e:  # another request added it first
-            if "duplicate column" not in str(e):
-                raise
-    conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', ?)",
-                 (f"-{repeaterbook_keep_hours()} hours",))
+    _add_column(conn, "uploaded_dmr", "network")
+    _add_column(conn, "repeaterbook_requests", "state")
+    # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
+    conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', '-24 hours')")
     conn.commit()
     return conn
 
@@ -236,19 +230,16 @@ DAY = 24 * 3600
 
 
 def repeaterbook_limits(conn: sqlite3.Connection, state: str, now: float) -> tuple[float, int, bool]:
-    """Return (paused until, requests in the last 24 hours, whether this state was saved in the last 24 hours)."""
+    """Return (paused until, requests in the last 24 hours, whether one of them was for this state)."""
     pause = conn.execute("SELECT until FROM repeaterbook_pause").fetchone()
-    used = conn.execute("SELECT COUNT(*) FROM repeaterbook_requests WHERE requested_at > ?", (now - DAY,)).fetchone()[0]
-    fresh = conn.execute(
-        """SELECT 1 FROM fetched_analog WHERE LOWER(state) = LOWER(?)
-           AND CAST(strftime('%s', imported_at) AS REAL) > ? LIMIT 1""", (state, now - DAY)).fetchone()
-    return (pause[0] if pause else 0.0), used, fresh is not None
+    recent = [r[0] for r in conn.execute("SELECT state FROM repeaterbook_requests WHERE requested_at > ?", (now - DAY,))]
+    return (pause[0] if pause else 0.0), len(recent), state in recent
 
 
-def log_repeaterbook_request(conn: sqlite3.Connection, now: float) -> None:
+def log_repeaterbook_request(conn: sqlite3.Connection, state: str, now: float) -> None:
     with conn:
         conn.execute("DELETE FROM repeaterbook_requests WHERE requested_at <= ?", (now - DAY,))
-        conn.execute("INSERT INTO repeaterbook_requests VALUES (?)", (now,))
+        conn.execute("INSERT INTO repeaterbook_requests (requested_at, state) VALUES (?, ?)", (now, state))
 
 
 def pause_repeaterbook(conn: sqlite3.Connection, until: float) -> None:

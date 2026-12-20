@@ -163,10 +163,13 @@ async def index():
 
 
 @app.get("/api/health")
-async def health():
-    """Liveness probe for the container healthcheck, which also keeps the 24-hour file limit on time."""
+def health():
+    """Liveness probe for the container healthcheck, which also keeps both 24-hour limits on time."""
     radioid.delete_old_files()
-    return {"status": "ok", "repeater_db": repeater_db.DB_PATH.exists()}
+    has_db = repeater_db.DB_PATH.exists()
+    if has_db:
+        repeater_db.get_connection().close()  # opening it deletes expired RepeaterBook results
+    return {"status": "ok", "repeater_db": has_db}
 
 
 @app.get("/api/hotspot-talkgroups")
@@ -287,8 +290,7 @@ def search_analog(req: SearchAnalogRequest):
 def list_data():
     conn = repeater_db.get_connection()
     try:
-        return {"lists": repeater_db.list_uploads(conn),
-                "repeaterbook_keep_hours": repeater_db.repeaterbook_keep_hours()}
+        return {"lists": repeater_db.list_uploads(conn)}
     finally:
         conn.close()
 
