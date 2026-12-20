@@ -183,12 +183,14 @@ you picked. Downloads run only when you press a button.
 **RadioID files** are downloaded only when you press a button or look up a new DMR ID, reused for 24 hours and then deleted.
 Only the states you picked and the IDs you looked up are kept. The contact list is for your own radio: don't share it.
 
-**RepeaterBook approves apps, not just people.** This app has not been approved, and approval of the original
-CODEPLUGGER or any other app does not cover it. Until it is approved, upload a CSV you exported instead. Its terms
-also need written permission to keep API results in a database. If you have that, set `REPEATERBOOK_KEEP_HOURS`.
+**RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
+cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under
+[API Apps and Tokens](https://www.repeaterbook.com/user/api_apps.php), and don't share it. If this app is not listed there yet,
+upload a CSV you exported instead. Downloaded results are deleted after 24 hours, as RepeaterBook requires. Channels you
+put in your own codeplug can stay there.
 
-The app limits its own RepeaterBook requests: at most 10 in any 24 hours, one per state, and no repeat of a state that
-was saved in the last 24 hours. If RepeaterBook answers "too many requests", downloads are paused for as long as it
+The app limits its own RepeaterBook requests: at most 10 in any 24 hours, and only one for each state, even if it fails or you
+delete the results. If RepeaterBook answers "too many requests", downloads are paused for as long as it
 asks, or one hour if it does not say. Restarting the app does not reset these limits.
 
 A BrandMeister key can also change the settings of your own hotspots and repeaters, so it is safer not to save one. Without
@@ -362,7 +364,7 @@ MIT License — © 2026 James Dawdy, KQ9I. See [LICENSE](LICENSE) for full text.
 
 CODEPLUGGER, which this program is based on, would not exist without the work of the amateur radio community:
 
-- **[RepeaterBook](https://www.repeaterbook.com)** — A community-maintained repeater directory. No RepeaterBook data is included here, and this program does not access RepeaterBook.
+- **[RepeaterBook](https://www.repeaterbook.com)** — A community-maintained repeater directory. No RepeaterBook data is included here. The app contacts RepeaterBook only when you press the download button with your own token.
 
 - **[RadioID.net](https://radioid.net)** — DMR repeater and callsign data from their daily data files. RadioID is the global registry for DMR IDs. No RadioID data is included here.
 

@@ -185,10 +185,9 @@ def test_repeaterbook_results_expire(site, monkeypatch):
     conn = repeater_db.get_connection()
     with conn:
         conn.execute("UPDATE fetched_analog SET imported_at = datetime('now', '-25 hours')")
-    monkeypatch.setenv("REPEATERBOOK_KEEP_HOURS", "48")
-    assert client.get("/api/data").json()["lists"]
-    monkeypatch.delenv("REPEATERBOOK_KEEP_HOURS")
-    assert client.get("/api/data").json() == {"lists": [], "repeaterbook_keep_hours": 24}
+    monkeypatch.setenv("REPEATERBOOK_KEEP_HOURS", "48")  # an old setting that must no longer work
+    monkeypatch.setattr(repeater_db, "DB_PATH", repeater_db.get_connection.__defaults__[0])
+    assert client.get("/api/health").json()["repeater_db"]  # the container's own check is enough
     assert conn.execute("SELECT COUNT(*) FROM fetched_analog").fetchone()[0] == 0
     conn.close()
 
@@ -226,11 +225,14 @@ def test_database_from_the_previous_version_is_upgraded(tmp_path):
         rx_freq REAL NOT NULL, tx_freq REAL NOT NULL, color_code INTEGER NOT NULL, talkgroups TEXT NOT NULL,
         imported_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (callsign, rx_freq, tx_freq, color_code, state, city))""")
     old.execute("INSERT INTO uploaded_dmr VALUES ('W1EEE','Far','Vermont','',441,446,2,'[]','2026-01-01')")
+    old.execute("CREATE TABLE repeaterbook_requests (requested_at REAL NOT NULL)")
+    old.execute("INSERT INTO repeaterbook_requests VALUES (1000)")
     old.commit()
     old.close()
     for _ in range(2):
         conn = repeater_db.get_connection(path)
         assert [r.network for r in repeater_db.search_uploaded_dmr(conn, "Vermont")] == ["Not listed"]
+        assert repeater_db.repeaterbook_limits(conn, "Vermont", 1001)[1:] == (1, False)
         conn.close()
 
 
@@ -272,7 +274,7 @@ def test_daily_limit_counts_every_request_and_survives_delete(site, clock):
     assert len(site.seen) == 10
     client.delete("/api/data/repeaterbook_api")
     save("repeaterbook", "another-token", user_agent=UA)
-    for states in (["Vermont", "Maine"], ["Alabama"]):
+    for states in (["Vermont", "Maine"], ["Texas"]):
         assert "limit of 10" in texts(fetch("repeaterbook", {"states": states}))
     assert len(site.seen) == 10
     clock.offset = 24 * 3600 + 5
@@ -283,18 +285,29 @@ def test_daily_limit_counts_every_request_and_survives_delete(site, clock):
 def test_failed_requests_count_too(site):
     site.answer = lambda request: httpx.Response(500)
     save("repeaterbook", user_agent=UA)
-    for _ in range(12):
-        fetch("repeaterbook")
+    fetch("repeaterbook")
+    assert "already requested" in texts(fetch("repeaterbook"))
+    assert len(site.seen) == 1
+    for state in TEN:
+        fetch("repeaterbook", {"states": [state]})
     assert len(site.seen) == 10
 
 
-def test_fresh_state_is_skipped_and_the_others_continue(site, clock, monkeypatch):
-    monkeypatch.setenv("REPEATERBOOK_KEEP_HOURS", "2000")
+def test_deleting_results_does_not_allow_a_second_request(site):
+    site.answer = pages(book())
+    save("repeaterbook", user_agent=UA)
+    fetch("repeaterbook")
+    client.delete("/api/data/repeaterbook_api")
+    assert "already requested" in texts(fetch("repeaterbook"))
+    assert len(site.seen) == 1
+
+
+def test_repeated_state_is_skipped_and_the_others_continue(site, clock):
     site.answer = pages(book())
     save("repeaterbook", user_agent=UA)
     fetch("repeaterbook")
     r = fetch("repeaterbook", {"states": ["Vermont", "Maine"]}).json()["messages"]
-    assert "already downloaded" in r[0]["text"] and not r[0]["error"] and "Maine: 1 repeaters saved" in r[1]["text"]
+    assert "already requested" in r[0]["text"] and not r[0]["error"] and "Maine: 1 repeaters saved" in r[1]["text"]
     assert [s.url.params["state_id"] for s in site.seen] == ["50", "23"]
     clock.offset = 24 * 3600 + 5
     fetch("repeaterbook")
@@ -312,7 +325,7 @@ def test_pause_after_too_many_requests(site, clock, header, seconds):
     assert "asked for a pause" in texts(fetch("repeaterbook"))
     assert len(site.seen) == 1
     clock.offset = seconds + 10
-    assert "saved" in texts(fetch("repeaterbook"))
+    assert "saved" in texts(fetch("repeaterbook", {"states": ["Maine"]}))
 
 
 def test_retry_after_can_be_a_date():
