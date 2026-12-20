@@ -28,7 +28,7 @@ docker compose up -d --build
 Then open <http://localhost:8000>. There is no login, so it only listens on this computer.
 
 The image contains no repeater data. Your database is kept in the Compose volume.
-DMR repeater search needs internet access to reach RadioID.
+Downloading repeater lists needs internet access. Searching them does not.
 
 ---
 
@@ -161,7 +161,7 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 1. Enter your **DMR ID** — your callsign and name are filled in automatically
 2. Pick one or more **states** to search
 3. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate)
-4. The app searches RadioID and shows you every DMR repeater in those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
+4. Press **Download DMR repeaters**, then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
 5. Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog".
 6. Pick **hotspot talkgroups** from the catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox
 7. Set TX power and hotspot frequency
@@ -176,9 +176,12 @@ you picked. Downloads run only when you press a button.
 
 | Site | What you need | What it adds |
 |---|---|---|
-| [RadioID](https://radioid.net/data-access-guide) | Optional for now. RadioID says API access needs an active subscription. | DMR repeaters with networks and talkgroups. Each download replaces that state. |
+| [RadioID](https://radioid.net/data-access-guide) | A free personal key. Optional for now. | DMR repeaters with networks and talkgroups, your own DMR ID, and an optional contact list. Uses RadioID's daily files, not its API. |
 | [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | A token, and the User-Agent RepeaterBook approved for this app | Analog repeaters, deleted after 24 hours |
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
+
+**RadioID files** are downloaded only when you press a button or look up a new DMR ID, reused for 24 hours and then deleted.
+Only the states you picked and the IDs you looked up are kept. The contact list is for your own radio: don't share it.
 
 **RepeaterBook approves apps, not just people.** This app has not been approved, and approval of the original
 CODEPLUGGER or any other app does not cover it. Until it is approved, upload a CSV you exported instead. Its terms
@@ -227,12 +230,12 @@ In Docker that is `/home/codeplugger/.config/codeplugger`, inside the Compose vo
 | File you download | Used for |
 |---|---|
 | RepeaterBook, "CSV" under "Maps and data" (`RB_Plain_CSV_*.csv`) | Analog repeater search. Digital-only entries are left out, because the file has no talkgroups. |
-| RadioID, repeater CSV | DMR repeater search, if you tick "Use my saved RadioID data" |
+| RadioID, repeater CSV | DMR repeater search, if you would rather not use the download button |
 
 A newer file updates the repeaters in it and keeps the rest. You can delete each list on the page. RepeaterBook's
 Travel Plus CSV also works, but it does not say which repeaters are digital only, so some can end up saved as analog. Its CHIRP
-export does not work here, because it does not say which state a repeater is in. RadioID's file does not name networks,
-so the network choice is ignored for it. DCS codes are assumed to be normal polarity.
+export does not work here, because it does not say which state a repeater is in. RadioID's CSV does not name networks,
+so those repeaters count as "Other or not listed". DCS codes are assumed to be normal polarity.
 
 PDF directories in the formats the program knows can be added from source:
 
@@ -316,7 +319,7 @@ the only feedback loop there is.
 ```
 codeplug/
 ├── models.py          — Dataclasses: Repeater, Channel, Zone, Codeplug, etc.
-├── radioid.py         — RadioID.net API client
+├── radioid.py         — RadioID.net data files
 ├── brandmeister.py    — BrandMeister API client + caching
 ├── bm_talkgroups.py   — BM talkgroup catalog (your CSV or the API)
 ├── repeater_db.py     — Local SQLite repeater database
@@ -361,7 +364,7 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 
 - **[RepeaterBook](https://www.repeaterbook.com)** — A community-maintained repeater directory. No RepeaterBook data is included here, and this program does not access RepeaterBook.
 
-- **[RadioID.net](https://radioid.net)** — Live DMR repeater and user data via their free public API. RadioID is the global registry for DMR IDs.
+- **[RadioID.net](https://radioid.net)** — DMR repeater and callsign data from their daily data files. RadioID is the global registry for DMR IDs. No RadioID data is included here.
 
 - **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 

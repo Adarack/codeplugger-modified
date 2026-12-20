@@ -50,7 +50,7 @@ def test_web_generate_dmr_id_referential_integrity(client):
         "state": "Illinois",
         "locations": [{"city": "Chicago", "state": "Illinois"}],
         "networks": ["BrandMeister"],
-        "selected_repeaters": ["W9XYZ:442.06250"],
+        "selected_repeaters": ["W9XYZ:442.06250:447.06250:1:Illinois:Chicago"],
         "hotspot_tg_ids": [91, 93],
         "manual_hotspot_tgs": [{"tg_id": 12345, "name": "Custom TG"}],
         "selected_analog": [{
@@ -68,7 +68,7 @@ def test_web_generate_dmr_id_referential_integrity(client):
         "initials": "JD",
     }
 
-    with patch("codeplug.radioid.search_repeaters", return_value=mock_rep):
+    with patch("web.app._repeaters_in", return_value=mock_rep):
         resp = client.post("/api/generate", json=req_data)
 
     assert resp.status_code == 200, resp.text

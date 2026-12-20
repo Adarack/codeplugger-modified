@@ -52,7 +52,7 @@ def explain(site: str, error: Exception) -> str:
             return f"{site} says there were too many requests. Try again " + (
                 f"in {wait} seconds." if wait.isdigit() else "later.")
         if code in (401, 403):
-            return f"{site} refused the request (HTTP {code}). Check your key and that your account includes API access."
+            return f"{site} refused the request (HTTP {code}). Check your key and what your account allows."
         return f"{site} answered with HTTP {code}."
     if isinstance(error, httpx.HTTPError):
         return f"{site} could not be reached."
@@ -127,19 +127,15 @@ def _repeaterbook(state: str) -> list[dict]:
     return [r for r in rows if r]
 
 
-def _radioid(state: str) -> list[dict]:
-    results = radioid._paginate("/dmr/repeater/", {"country": "United States", "state": state})
-    rows = [user_lists.radioid_api_row(r) for r in results if str(r.get("status", "")).lower() == "on-air"]
-    return [r for r in rows if r and r["state"] == state]
-
-
-_SITES = {"radioid": ("RadioID", _radioid, "radioid"),
-          "repeaterbook": ("RepeaterBook", _repeaterbook, "repeaterbook_api")}
+# service -> (site, function, where it is stored, what it is)
+_SITES = {"radioid": ("RadioID", radioid.repeater_rows, "radioid", "repeaters"),
+          "radioid_contacts": ("RadioID", radioid.contact_rows, "radioid_contacts", "contacts"),
+          "repeaterbook": ("RepeaterBook", _repeaterbook, "repeaterbook_api", "repeaters")}
 
 
 def fetch_states(service: str, states: list[str]) -> list[dict]:
     """Replace what is stored for each state. Returns one message per state."""
-    site, fetch, kind = _SITES[service]
+    site, fetch, kind, things = _SITES[service]
     if service == "repeaterbook" and not (keys.get("repeaterbook") and keys.get("repeaterbook_user_agent")):
         raise FetchError("RepeaterBook needs your token and the User-Agent it approved for this app.")
     messages = []
@@ -149,18 +145,18 @@ def fetch_states(service: str, states: list[str]) -> list[dict]:
         except Skip as e:
             messages.append({"text": f"{state}: {e}", "error": False})
             continue
-        except (FetchError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as e:
+        except (FetchError, httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             text = str(e) if isinstance(e, FetchError) else explain(site, e)
             return messages + [{"text": f"{state}: {text}", "error": True}]
         if not rows:
-            messages.append({"text": f"{state}: {site} returned no usable repeaters, so nothing was changed.", "error": True})
+            messages.append({"text": f"{state}: {site} returned no usable {things}, so nothing was changed.", "error": True})
             continue
         conn = repeater_db.get_connection()
         try:
             saved = repeater_db.replace_state(conn, kind, state, rows)
         finally:
             conn.close()
-        messages.append({"text": f"{state}: {saved} repeaters saved from {site}.", "error": False})
+        messages.append({"text": f"{state}: {saved} {things} saved from {site}.", "error": False})
     return messages
 
 

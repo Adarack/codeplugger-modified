@@ -67,7 +67,7 @@ def test_second_upload_updates_and_keeps_the_rest():
 
 def test_radioid_upload_search_and_generate():
     assert (put(RID).json()["saved"], lists()["radioid"]["count"]) == (2, 2)
-    with patch("codeplug.radioid.search_repeaters", side_effect=AssertionError("went online")):
+    with patch("codeplug.radioid._file", side_effect=AssertionError("went online")):
         found = client.post("/api/search-repeaters", json={**VERMONT, "use_uploaded": True}).json()["repeaters"]
         assert {r["callsign"]: (r["tx_freq"], r["color_code"], r["talkgroup_count"], r["selected"]) for r in found} == {
             "W1EEE": (446.0, 2, 3, True), "W1FFF": (447.0, 1, 0, False)}
@@ -98,11 +98,10 @@ def test_sites_sharing_a_callsign_and_frequency_are_kept_apart():
     assert {c["Color Code"] for c in csv.DictReader(io.StringIO(channels))} == {"7"}
 
 
-def test_live_search_is_still_the_default():
+def test_search_names_states_with_nothing_saved():
     put(RID)
-    with patch("codeplug.radioid.search_repeaters", return_value=[]) as live:
-        assert client.post("/api/search-repeaters", json=VERMONT).json() == {"repeaters": []}
-    assert live.called
+    both = {"locations": [{"city": "", "state": "Vermont"}, {"city": "", "state": "Maine"}]}
+    assert client.post("/api/search-repeaters", json=both).json()["missing_states"] == ["Maine"]
 
 
 def test_delete_removes_only_that_list():

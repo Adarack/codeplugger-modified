@@ -33,12 +33,10 @@ from codeplug import radioid, csv_export, brandmeister
 from codeplug import fetchers, keys, repeater_db, user_lists
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import CodeplugBuilder
-from codeplug.defaults import NETWORK_ALIASES, expand_networks
+from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
 app = FastAPI(title="CodePlugger Modified")
-
-_expand_networks = expand_networks
 
 
 @app.exception_handler(httpx.HTTPError)
@@ -83,9 +81,7 @@ class Location(BaseModel):
 
 class SearchRepeatersRequest(BaseModel):
     locations: List[Location]
-    networks: List[str] = ["BrandMeister", "DMR-MARC"]
-    country: str = "United States"
-    use_uploaded: bool = False  # use the uploaded RadioID list instead of going online
+    networks: List[str] = []  # groups from defaults.network_groups; empty means every network
 
 
 class RepeaterInfo(BaseModel):
@@ -105,6 +101,7 @@ class RepeaterInfo(BaseModel):
 
 class SearchRepeatersResponse(BaseModel):
     repeaters: List[RepeaterInfo]
+    missing_states: List[str] = []  # nothing saved for these yet
 
 
 class ManualTG(BaseModel):
@@ -153,7 +150,7 @@ class GenerateRequest(BaseModel):
     power: str = "High"
     country: str = "United States"
     initials: str
-    use_uploaded: bool = False
+    include_contacts: bool = False  # add saved contacts for these states
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +164,8 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    """Liveness probe for the container healthcheck."""
+    """Liveness probe for the container healthcheck, which also keeps the 24-hour file limit on time."""
+    radioid.delete_old_files()
     return {"status": "ok", "repeater_db": repeater_db.DB_PATH.exists()}
 
 
@@ -182,16 +180,23 @@ def hotspot_talkgroups():
 
 @app.post("/api/lookup-user")
 def lookup_user(req: LookupUserRequest):
-    user = radioid.lookup_user(req.dmr_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="DMR ID not found")
-    return LookupUserResponse(
-        dmr_id=req.dmr_id,
-        callsign=user.get("callsign", ""),
-        name=f"{user.get('fname', '')} {user.get('name', '')}".strip(),
-        city=user.get("city", ""),
-        state=user.get("state", ""),
-    )
+    """Find a DMR ID. Only the first lookup of an ID needs RadioID's user list."""
+    conn = repeater_db.get_connection()
+    try:
+        person = repeater_db.find_own_id(conn, req.dmr_id)
+        if person is None:
+            try:
+                user = radioid.lookup_user(req.dmr_id)
+            except (OSError, ValueError) as e:
+                raise HTTPException(status_code=502, detail=fetchers.explain("RadioID", e))
+            if user is None:
+                raise HTTPException(status_code=404, detail="DMR ID not found")
+            person = {"radio_id": req.dmr_id, "callsign": user["callsign"],
+                      "name": f"{user['fname']} {user['surname']}".strip(), "city": user["city"], "state": user["state"]}
+            repeater_db.save_own_id(conn, person)
+    finally:
+        conn.close()
+    return LookupUserResponse(dmr_id=req.dmr_id, **{k: person[k] or "" for k in ("callsign", "name", "city", "state")})
 
 
 def _city_abbrev(city: str, max_len: int = 12) -> str:
@@ -333,6 +338,7 @@ class FetchInput(BaseModel):
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister")
+_DOWNLOADS = (*_SERVICES, "radioid_contacts")
 _fetching = threading.Lock()
 
 
@@ -376,7 +382,8 @@ def delete_key(service: str):
 @app.put("/api/fetch/{service}")
 def fetch_data(service: str, req: FetchInput):
     """Download from one site into the local database."""
-    _known_service(service)
+    if service not in _DOWNLOADS:
+        raise HTTPException(status_code=404, detail="No such service")
     states = list(dict.fromkeys(req.states))
     if service != "brandmeister" and not states:
         raise HTTPException(status_code=400, detail="Add at least one state in step 2 first.")
@@ -394,21 +401,13 @@ def fetch_data(service: str, req: FetchInput):
         _fetching.release()
 
 
-def _repeater_key(r: Repeater, uploaded: bool) -> str:
-    """
-    "CALLSIGN:freq", e.g. "N9IAA:444.35000". One callsign can run several sites on
-    the same frequency, so uploaded repeaters are told apart by site as well.
-    """
-    key = f"{r.callsign}:{r.rx_freq:.5f}"
-    if uploaded:
-        key += f":{r.tx_freq:.5f}:{r.color_code}:{r.state}:{r.city}"
-    return key.upper()
+def _repeater_key(r: Repeater) -> str:
+    """One callsign can run several sites on the same frequency, so the key includes the site."""
+    return f"{r.callsign}:{r.rx_freq:.5f}:{r.tx_freq:.5f}:{r.color_code}:{r.state}:{r.city}".upper()
 
 
-def _repeaters_in(state: str, req, api_networks: list[str]) -> list[Repeater]:
-    """DMR repeaters in one state, from the uploaded list or live from RadioID."""
-    if not req.use_uploaded:
-        return radioid.search_repeaters(state=state, country=req.country, networks=api_networks)
+def _repeaters_in(state: str) -> list[Repeater]:
+    """Saved DMR repeaters in one state. Searching never goes online."""
     conn = repeater_db.get_connection()
     try:
         return repeater_db.search_uploaded_dmr(conn, state)
@@ -418,17 +417,21 @@ def _repeaters_in(state: str, req, api_networks: list[str]) -> list[Repeater]:
 
 @app.post("/api/search-repeaters")
 def search_repeaters(req: SearchRepeatersRequest):
-    api_networks = _expand_networks(req.networks)
-
-    # Search by state only — one query per unique state, user selects from results
+    # Search by state only; the user selects from results
     # Deduplicate by (callsign, rx_freq) — same trustee can have multiple repeaters
     seen: set[str] = set()
     all_repeaters: list[Repeater] = []
     unique_states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
 
+    missing: list[str] = []
     for state in unique_states:
-        for r in _repeaters_in(state, req, api_networks):
-            key = _repeater_key(r, req.use_uploaded)
+        saved = _repeaters_in(state)
+        if not saved:
+            missing.append(state)
+        for r in saved:
+            if req.networks and not network_groups(r.network) & set(req.networks):
+                continue
+            key = _repeater_key(r)
             if key not in seen:
                 all_repeaters.append(r)
                 seen.add(key)
@@ -453,7 +456,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             ts_summary = "defaults"
 
         result.append(RepeaterInfo(
-            key=_repeater_key(r, req.use_uploaded),
+            key=_repeater_key(r),
             callsign=r.callsign,
             city=r.city,
             state=r.state,
@@ -465,11 +468,11 @@ def search_repeaters(req: SearchRepeatersRequest):
             bm_verified=brandmeister.is_on_brandmeister(r.callsign, bm_index),
             talkgroup_count=len(r.talkgroups),
             # Without talkgroups the builder falls back to BrandMeister defaults, which
-            # is a guess for an uploaded repeater. Leave those for the user to pick.
-            selected=bool(r.talkgroups) or not req.use_uploaded,
+            # is a guess. Leave those for the user to pick.
+            selected=bool(r.talkgroups),
         ))
 
-    return {"repeaters": result}
+    return {"repeaters": result, "missing_states": missing}
 
 
 @app.post("/api/generate")
@@ -477,16 +480,14 @@ def generate(req: GenerateRequest):
     if not req.initials or len(req.initials.strip()) < 2:
         raise HTTPException(status_code=400, detail="Initials required")
 
-    # Re-fetch repeaters by state only (mirrors search endpoint)
-    api_networks = _expand_networks(req.networks)
-
+    # Read repeaters by state again (mirrors search endpoint)
     seen: set[str] = set()
     all_repeaters: list[Repeater] = []
     unique_states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
 
     for state in unique_states:
-        for r in _repeaters_in(state, req, api_networks):
-            key = _repeater_key(r, req.use_uploaded)
+        for r in _repeaters_in(state):
+            key = _repeater_key(r)
             if key not in seen:
                 all_repeaters.append(r)
                 seen.add(key)
@@ -495,7 +496,7 @@ def generate(req: GenerateRequest):
     selected_set = {s.upper() for s in req.selected_repeaters}
     repeaters = [
         r for r in all_repeaters
-        if _repeater_key(r, req.use_uploaded) in selected_set
+        if _repeater_key(r) in selected_set
     ]
 
     if not repeaters and not req.selected_analog and not req.hotspot_tg_ids and not req.manual_hotspot_tgs:
@@ -733,6 +734,13 @@ def generate(req: GenerateRequest):
     warnings = codeplug.validate()
     if warnings:
         print("[generate] warnings:", warnings)
+
+    if req.include_contacts:
+        conn = repeater_db.get_connection()
+        try:
+            codeplug.address_book = repeater_db.saved_contacts(conn, unique_states)
+        finally:
+            conn.close()
 
     zip_bytes = csv_export.write_zip(
         codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog))
