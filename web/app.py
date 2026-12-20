@@ -244,6 +244,41 @@ def _city_abbrev(city: str, max_len: int = 12) -> str:
     return re.sub(r"['\-\. ]", "", city)[:max_len]
 
 
+def _freq_start(rx: float, places: int) -> str:
+    """The frequency cut, not rounded, to this many decimals: 441.325 gives "441", "441.3", "441.32"."""
+    text = f"{rx:.4f}"
+    point = text.index(".")
+    return text[:point + 1 + places] if places else text[:point]
+
+
+def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
+    """
+    Channel names for analog repeaters: "Bridgeport" alone, or "Bridgepor441" when the town has
+    several. Repeaters in one town and the same MHz get as many digits as tell them apart
+    ("Bridgep441.7"). Two on exactly the same frequency get a letter after it ("Bridgepo146b").
+    """
+    by_town: dict[str, list[float]] = {}
+    for e in raw:
+        by_town.setdefault(e["city"], []).append(round(e["rx"], 4))
+    names, used = [], set()
+    for e in raw:
+        abbrev, rx, town = _city_abbrev(e["city"]), round(e["rx"], 4), by_town[e["city"]]
+        suffix = ""
+        if len(town) > 1:
+            others = [f for f in town if f != rx]
+            places = next(n for n in range(5) if all(_freq_start(rx, n) != _freq_start(f, n) for f in others))
+            suffix = _freq_start(rx, places)
+            if "." in suffix:
+                suffix = suffix.rstrip("0").rstrip(".")
+        name, letter = abbrev[: width - len(suffix)] + suffix, ord("b")
+        while name in used:
+            name = abbrev[: width - len(suffix) - 1] + suffix + chr(letter)
+            letter += 1
+        used.add(name)
+        names.append(name)
+    return names
+
+
 @app.post("/api/search-analog")
 def search_analog(req: SearchAnalogRequest):
     """
@@ -291,27 +326,9 @@ def search_analog(req: SearchAnalogRequest):
     raw.sort(key=lambda r: (r["state"], r["rx"]))
     dmr_keys = _keys_in(list(dict.fromkeys(loc.state for loc in req.locations)), analog=False)
 
-    # Assign names: city abbreviation, with freq suffix when city has duplicates
-    city_counts: dict[str, int] = {}
-    for e in raw:
-        city_counts[e["city"]] = city_counts.get(e["city"], 0) + 1
-
-    used_names: set[str] = set()
+    # Names: the town, plus the start of the frequency when a town has several repeaters
     results: list[AnalogRepeaterInfo] = []
-    for e in raw:
-        abbrev = _city_abbrev(e["city"])
-        if city_counts[e["city"]] > 1:
-            freq_suffix = f"{round(e['rx'] % 1 * 1000) % 1000:03d}"
-            base = (abbrev[: 12 - len(freq_suffix)] + freq_suffix)
-        else:
-            base = abbrev[:12]
-
-        # Final collision guard (shouldn't normally fire)
-        name, counter = base, 2
-        while name in used_names:
-            name = f"{base[:12 - len(str(counter))]}{counter}"
-            counter += 1
-        used_names.add(name)
+    for e, name in zip(raw, _analog_names(raw)):
 
         results.append(AnalogRepeaterInfo(
             name=name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
