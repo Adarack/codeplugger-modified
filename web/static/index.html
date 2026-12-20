@@ -793,6 +793,7 @@
                 <tbody id="analogTbody"></tbody>
               </table>
             </div>
+            <p class="muted hidden" id="analogCredit">Data courtesy of <a href="https://www.repeaterbook.com/">RepeaterBook.com</a>.</p>
           </div>
           <div id="analogError" class="error hidden"></div>
         </div>
@@ -1246,6 +1247,7 @@
     function renderAnalog() {
       const tbody = qs('#analogTbody');
       tbody.innerHTML = '';
+      qs('#analogCredit').classList.toggle('hidden', !analogData.some(r => r.from_repeaterbook));
       if (!analogData.length) {
         tbody.innerHTML = '<tr><td colspan="7" class="empty-note">Your local database has no analog repeaters for those states. Download them with a RepeaterBook token, or add a RepeaterBook CSV under “Your repeater lists”.</td></tr>';
         return;
@@ -1278,7 +1280,7 @@
         const r = analogData[parseInt(cb.dataset.idx)];
         return { name: r.name, callsign: r.callsign, rx_freq: r.rx_freq,
                  tx_freq: r.tx_freq, ctcss_encode: r.ctcss_encode,
-                 state: r.state || '' };
+                 state: r.state || '', from_repeaterbook: r.from_repeaterbook };
       });
     }
 
