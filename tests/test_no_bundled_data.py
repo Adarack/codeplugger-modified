@@ -67,3 +67,9 @@ def test_talkgroup_api_failure_is_not_fatal(data, monkeypatch):
         raise httpx.ConnectError("down")
     monkeypatch.setattr(brandmeister, "get_all_talkgroups", fail)
     assert client.get("/api/hotspot-talkgroups").json()["groups"] == {}
+
+
+def test_talkgroups_are_listed_by_name(data):
+    (data / "tg.csv").write_text("Country,Talkgroup,Name\nUS,3125,Massachusetts\nUS,3109,Connecticut\nUS,3133,new Hampshire\n")
+    assert [t["name"] for t in client.get("/api/hotspot-talkgroups").json()["groups"]["US States"]] == [
+        "Connecticut", "Massachusetts", "new Hampshire"]

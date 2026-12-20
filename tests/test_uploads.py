@@ -218,3 +218,12 @@ def test_analog_names_use_the_start_of_the_frequency():
     raw = [{"city": c, "rx": f} for c, f in (("Bridgeport", 441.7), ("Bridgeport", 146.61), ("Bridgeport", 441.3),
                                               ("Bridgeport", 441.325), ("Bridgeport", 146.61), ("Mendon", 146.61))]
     assert _analog_names(raw) == ["Bridgep441.7", "Bridgepor146", "Bridgep441.3", "Bridge441.32", "Bridgepo146b", "Mendon"]
+
+
+def test_talk_group_file_is_alphabetical():
+    from codeplug import csv_export
+    from codeplug.models import Codeplug, Contact
+    contacts = [Contact(n, i, "Group Call") for n, i in (("Worldwide", 91), ("Local", 9), ("North America", 93), ("local", 8))]
+    plug = Codeplug(contacts=contacts, rx_groups=[], channels=[], zones=[])
+    rows = [line.split(",") for line in csv_export.write_talk_groups_csv(plug).splitlines()[1:]]
+    assert [(r[0], r[1]) for r in rows] == [("1", "local"), ("2", "Local"), ("3", "North America"), ("4", "Worldwide")]
