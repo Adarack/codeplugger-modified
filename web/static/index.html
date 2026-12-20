@@ -356,6 +356,7 @@
     }
     .badge-bm   { background: var(--success-soft); color: var(--success); }
     .badge-warn { background: rgba(251,191,36,.12); color: var(--warning); }
+    .badge-both { background: rgba(96,165,250,.14); color: #60a5fa; margin-left: .35rem; }
 
     .empty-note {
       padding: 1.25rem; text-align: center;
@@ -904,6 +905,12 @@
           </div>
         </div>
         <div class="generate-wrap">
+          <label for="exportMode">Export</label>
+          <select id="exportMode" onchange="updateSummary()">
+            <option value="both">Digital and analog</option>
+            <option value="digital">Digital only</option>
+            <option value="analog">Analog only</option>
+          </select>
           <button class="success" onclick="generateCodeplug()" id="btnGenerate" disabled>
             Generate &amp; download
           </button>
@@ -1221,7 +1228,7 @@
         tr.innerHTML = `
           <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${r.selected ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
-          <td><strong>${escapeHtml(r.callsign)}</strong></td>
+          <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}</td>
           <td>${escapeHtml(r.city)}</td>
           <td class="hide-mobile">${escapeHtml(r.state)}</td>
           <td class="hide-mobile">${r.rx_freq.toFixed(4)}</td>
@@ -1281,7 +1288,7 @@
         tr.innerHTML = `
           <td><input type="checkbox" class="analog-cb" data-idx="${idx}" checked
                      aria-label="Include ${escapeHtml(r.name)}"></td>
-          <td><strong>${escapeHtml(r.name)}</strong></td>
+          <td><strong>${escapeHtml(r.name)}</strong>${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}</td>
           <td class="hide-mobile">${escapeHtml(r.callsign)}</td>
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
@@ -1455,10 +1462,13 @@
       const b = [];
       if (!userCallsign) b.push('Look up your DMR ID');
       if (!getSelectedStates().length) b.push('Add at least one state');
-      if (!qsa('.net-cb:checked').length) b.push('Select at least one network');
-      if (!qsa('.rep-cb:checked').length && !qsa('.analog-cb:checked').length) {
-        b.push('Select at least one repeater');
-      }
+      const mode = qs('#exportMode').value;
+      const digital = qsa('.rep-cb:checked').length + qsa('.tg-cb:checked').length + getManualTgs().length;
+      const analog = qsa('.analog-cb:checked').length;
+      if (mode !== 'analog' && !qsa('.net-cb:checked').length) b.push('Select at least one network');
+      if (mode === 'digital' && !digital) b.push('Select at least one DMR repeater or talkgroup');
+      else if (mode === 'analog' && !analog) b.push('Select at least one analog repeater');
+      else if (mode === 'both' && !digital && !analog) b.push('Select at least one repeater');
       if (!qs('#agreeBox').checked) b.push('Agree to the terms');
       if (qs('#initials').value.trim().length < 2) b.push('Enter your initials');
       return b;
@@ -1467,9 +1477,11 @@
     function updateSummary() {
       const states     = getSelectedStates();
       saveSettings({ states });
-      const repChecked = qsa('.rep-cb:checked');
-      const anaChecked = qsa('.analog-cb:checked');
-      const tgChecked  = qsa('.tg-cb:checked').length + getManualTgs().length;
+      // Count only what the chosen export includes.
+      const mode = qs('#exportMode').value;
+      const repChecked = mode === 'analog' ? [] : qsa('.rep-cb:checked');
+      const anaChecked = mode === 'digital' ? [] : qsa('.analog-cb:checked');
+      const tgChecked  = mode === 'analog' ? 0 : qsa('.tg-cb:checked').length + getManualTgs().length;
 
       const set = (id, value, ok) => {
         const el = qs('#' + id);
@@ -1499,9 +1511,9 @@
       qs('#sumZones').textContent = zones;
 
       const repCount = qs('#repCount');
-      if (repCount) repCount.textContent = `${repChecked.length} of ${repeaterData.length} selected`;
+      if (repCount) repCount.textContent = `${qsa('.rep-cb:checked').length} of ${repeaterData.length} selected`;
       const anaCount = qs('#analogCount');
-      if (anaCount) anaCount.textContent = `${anaChecked.length} of ${analogData.length} selected`;
+      if (anaCount) anaCount.textContent = `${qsa('.analog-cb:checked').length} of ${analogData.length} selected`;
 
       const done = {
         1: !!userCallsign,
@@ -1556,6 +1568,7 @@
           networks,
           selected_repeaters: selected,
           include_contacts: qs('#includeContacts').checked,
+          export: qs('#exportMode').value,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
           selected_analog: getSelectedAnalog(),

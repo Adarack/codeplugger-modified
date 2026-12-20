@@ -402,10 +402,9 @@ def build_file_map(codeplug: Codeplug) -> dict[str, str]:
     a header-only file asks the CPS to apply an empty table, which is a
     pointless risk when there is nothing to apply.
     """
-    files = {
-        "dmr_id.csv":       write_dmr_id_csv(codeplug),
-        "talk_groups.csv":  write_talk_groups_csv(codeplug),
-    }
+    files = {"dmr_id.csv": write_dmr_id_csv(codeplug)}
+    if codeplug.contacts:  # an analog-only codeplug has none, and an empty file would clear the CPS's list
+        files["talk_groups.csv"] = write_talk_groups_csv(codeplug)
     if codeplug.rx_groups:
         files["rx_group_lists.csv"] = write_rx_groups_csv(codeplug)
     files["channels.csv"] = write_channels_csv(codeplug)

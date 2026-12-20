@@ -182,3 +182,32 @@ def test_settings_are_saved_on_the_server():
     for bad in ({"states": ["Nowhere"]}, {"dmr_id": 0}, {"dmr_id": 2 ** 24}, {"states": "Vermont"}):
         assert client.put("/api/settings", json=bad).status_code == 422
     assert client.put("/api/settings", json={"states": []}).json() == {"dmr_id": 3100001, "states": []}
+
+
+def test_repeaters_in_both_lists_are_labelled_and_export_can_pick_one_mode():
+    import io
+    import zipfile
+    put(RID)
+    put(RB.replace(b"146.940000,146.340000,W1AAA", b"441.000000,446.000000,W1EEE"))  # W1EEE is also in the DMR list
+    where = {"locations": [{"city": "", "state": "Vermont"}]}
+    dmr = client.post("/api/search-repeaters", json=where).json()["repeaters"]
+    analog = client.post("/api/search-analog", json=where).json()["repeaters"]
+    both = {r["callsign"] for r in dmr if r["also_fm"]}
+    assert both == {"W1EEE"} == {r["callsign"] for r in analog if r["also_dmr"]}
+    assert not all(r["also_dmr"] for r in analog)
+    body = {**where, "dmr_id": 3100001, "callsign": "W1ZZZ", "city": "", "state": "Vermont", "networks": [],
+            "selected_repeaters": [r["key"] for r in dmr], "hotspot_tg_ids": [91], "initials": "ZZ",
+            "selected_analog": [{k: r[k] for k in ("callsign", "name", "rx_freq", "tx_freq", "ctcss_encode", "state")}
+                                for r in analog]}
+    def kinds(mode):
+        r = client.post("/api/generate", json={**body, "export": mode})
+        if r.status_code != 200:
+            return r.status_code
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        rows = z.read("channels.csv").decode().splitlines()[1:]
+        return {line.split(",")[2] for line in rows}, "talk_groups.csv" in z.namelist()
+    assert kinds("both") == ({"Digital", "Analog"}, True)
+    assert kinds("digital") == ({"Digital"}, True)
+    assert kinds("analog") == ({"Analog"}, False)
+    assert client.post("/api/generate", json={**body, "export": "analog", "selected_analog": []}).status_code == 400
+    assert client.post("/api/generate", json={**body, "export": "neither"}).status_code == 422
