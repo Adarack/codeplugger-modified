@@ -180,6 +180,14 @@ you picked. Downloads run only when you press a button.
 | [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Analog repeaters, deleted after 24 hours |
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
 
+**Distance limit.** Under the states, enter "Within ___ miles of" a town such as `Boxford, MA` or a grid square such
+as `FN42`. It starts as your DMR ID's town. Distances are measured from the centre of each repeater's town, using the
+US Census Bureau's Gazetteer files (public domain), which the app downloads once (about 3 MB) and keeps in its data
+folder. Where a list gives a repeater's own coordinates, those are used instead. Villages are placed at the town they
+are in, and New York City and Boston neighbourhoods at their city. Repeaters that cannot be placed, such as portable
+ones or ones named after a mountain, are still shown, marked "? mi". The app never asks a repeater site for nearby
+repeaters: it filters the states you downloaded.
+
 **RadioID files** are downloaded only when you press a button or look up a new DMR ID, reused for 24 hours and then deleted.
 Only the states you picked and the IDs you looked up are kept. The contact list is for your own radio: don't share it.
 
@@ -368,6 +376,8 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 - **[RepeaterBook](https://www.repeaterbook.com)** — A community-maintained repeater directory. No RepeaterBook data is included here. The app contacts RepeaterBook only when you press the download button with your own token.
 
 - **[RadioID.net](https://radioid.net)** — DMR repeater and callsign data from their daily data files. RadioID is the global registry for DMR IDs. No RadioID data is included here.
+
+- **[US Census Bureau Gazetteer Files](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html)** — Town locations for the distance limit. Public domain, downloaded on first use.
 
 - **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 

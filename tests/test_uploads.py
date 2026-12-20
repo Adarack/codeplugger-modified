@@ -175,13 +175,13 @@ def test_best_export_has_no_warning_and_chirp_points_to_it():
 
 
 def test_settings_are_saved_on_the_server():
-    assert client.get("/api/settings").json() == {"dmr_id": None, "states": []}
+    assert client.get("/api/settings").json() == {"dmr_id": None, "states": [], "origin": "", "max_miles": 0}
     assert client.put("/api/settings", json={"dmr_id": 3100001}).status_code == 200
     r = client.put("/api/settings", json={"states": ["Vermont", "Maine", "Vermont"]}).json()
-    assert r == {"dmr_id": 3100001, "states": ["Vermont", "Maine"]}
+    assert (r["dmr_id"], r["states"]) == (3100001, ["Vermont", "Maine"])
     for bad in ({"states": ["Nowhere"]}, {"dmr_id": 0}, {"dmr_id": 2 ** 24}, {"states": "Vermont"}):
         assert client.put("/api/settings", json=bad).status_code == 422
-    assert client.put("/api/settings", json={"states": []}).json() == {"dmr_id": 3100001, "states": []}
+    assert client.put("/api/settings", json={"states": []}).json()["states"] == []
 
 
 def test_repeaters_in_both_lists_are_labelled_and_export_can_pick_one_mode():

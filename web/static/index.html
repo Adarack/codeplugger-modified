@@ -648,6 +648,15 @@
           </div>
         </div>
         <div id="statesList"></div>
+        <div class="row mt-1">
+          <div><label for="maxMiles">Within (miles)</label>
+            <input type="number" id="maxMiles" min="0" max="3000" step="1" placeholder="No limit" onchange="saveDistance()"></div>
+          <div style="flex:2"><label for="origin">Of</label>
+            <input type="text" id="origin" maxlength="80" placeholder="Town, State or grid square, e.g. Boxford, MA or FN42" onchange="saveDistance()"></div>
+        </div>
+        <p class="muted">Distances are measured from the centre of each repeater's town, using US Census data that is downloaded once
+          (about 3 MB), or from the repeater's own location when its list has one. Repeaters that can't be placed are still shown,
+          marked "? mi".</p>
       </section>
 
       <!-- STEP 3 -->
@@ -956,9 +965,19 @@
       api('/api/settings', { method: 'PUT', body: JSON.stringify(changes) })
         .catch(() => listMessage('Could not save your DMR ID and states.', true));
     }
+    function distanceLimit() {
+      return { origin: qs('#origin').value.trim(), max_miles: Math.max(0, parseInt(qs('#maxMiles').value, 10) || 0) };
+    }
+    function saveDistance() { saveSettings(distanceLimit()); }
+    function milesText(r) {
+      if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
+      return ` <span class="muted">· ${Math.round(r.distance_miles)} mi</span>`;
+    }
     async function restoreSettings() {
       let saved = { dmr_id: null, states: [] };
       try { saved = await api('/api/settings'); } catch { listMessage('Could not read your saved DMR ID and states.', true); }
+      qs('#origin').value = saved.origin || '';
+      qs('#maxMiles').value = saved.max_miles || '';
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
@@ -1010,6 +1029,10 @@
         const data = await api('/api/lookup-user', { method: 'POST', body: JSON.stringify({ dmr_id: id }) });
         userCallsign = data.callsign;
         saveSettings({ dmr_id: id });
+        if (!qs('#origin').value && data.city && data.state) {  // measure from your own town unless you chose a place
+          qs('#origin').value = `${data.city}, ${data.state}`;
+          saveDistance();
+        }
         qs('#uiCallsign').textContent = data.callsign;
         qs('#uiName').textContent = data.name;
         qs('#uiLocation').textContent = data.city + ', ' + data.state;
@@ -1202,7 +1225,7 @@
       try {
         const data = await api('/api/search-repeaters', {
           method: 'POST',
-          body: JSON.stringify({ locations, networks })
+          body: JSON.stringify({ locations, networks, ...distanceLimit() })
         });
         repeaterData = data.repeaters || [];
         if (data.missing_states.length) setError('searchError', `No DMR repeaters saved for ${data.missing_states.join(', ')}. Press “Download DMR repeaters” above.`);
@@ -1229,7 +1252,7 @@
           <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${r.selected ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
           <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}</td>
-          <td>${escapeHtml(r.city)}</td>
+          <td>${escapeHtml(r.city)}${milesText(r)}</td>
           <td class="hide-mobile">${escapeHtml(r.state)}</td>
           <td class="hide-mobile">${r.rx_freq.toFixed(4)}</td>
           <td>${r.color_code}</td>
@@ -1262,7 +1285,7 @@
       try {
         const data = await api('/api/search-analog', {
           method: 'POST',
-          body: JSON.stringify({ locations })
+          body: JSON.stringify({ locations, ...distanceLimit() })
         });
         analogData = data.repeaters || [];
         renderAnalog();
@@ -1293,7 +1316,7 @@
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
           <td>${r.ctcss_encode === 'None' ? '<span class="muted">CSQ</span>' : escapeHtml(r.ctcss_encode)}</td>
-          <td class="hide-mobile"><span class="muted">${escapeHtml(r.county_name)}</span></td>
+          <td class="hide-mobile"><span class="muted">${escapeHtml(r.county_name)}</span>${milesText(r)}</td>
         `;
         tbody.appendChild(tr);
       });

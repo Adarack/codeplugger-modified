@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import fetchers, keys, repeater_db, user_lists
+from codeplug import fetchers, keys, places, repeater_db, user_lists
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import _STATE_ABBREV, CodeplugBuilder
 from codeplug.defaults import network_groups
@@ -66,6 +66,8 @@ class Settings(BaseModel):
     """What the page remembers. A missing field is left as it is."""
     dmr_id: Optional[int] = Field(default=None, ge=1, lt=2 ** 24)
     states: Optional[List[str]] = Field(default=None, max_length=len(_STATE_ABBREV))
+    origin: Optional[str] = Field(default=None, max_length=80)
+    max_miles: Optional[int] = Field(default=None, ge=0, le=3000)
 
     @field_validator("states")
     @classmethod
@@ -92,7 +94,12 @@ class Location(BaseModel):
     state: str
 
 
-class SearchRepeatersRequest(BaseModel):
+class DistanceLimit(BaseModel):
+    origin: str = Field(default="", max_length=80)  # "Town, State" or a grid square; empty means no distances
+    max_miles: int = Field(default=0, ge=0, le=3000)  # 0 means no limit
+
+
+class SearchRepeatersRequest(DistanceLimit):
     locations: List[Location]
     networks: List[str] = []  # groups from defaults.network_groups; empty means every network
 
@@ -111,6 +118,7 @@ class RepeaterInfo(BaseModel):
     talkgroup_count: int
     selected: bool = True
     also_fm: bool = False  # the same callsign and frequency is in the analog list
+    distance_miles: Optional[float] = None  # None: no location given, or the town is unknown
 
 
 class SearchRepeatersResponse(BaseModel):
@@ -134,9 +142,10 @@ class AnalogRepeaterInfo(BaseModel):
     selected:     bool = True
     from_repeaterbook: bool = False  # must be credited wherever it is shown or exported
     also_dmr: bool = False  # the same callsign and frequency is in the DMR list
+    distance_miles: Optional[float] = None
 
 
-class SearchAnalogRequest(BaseModel):
+class SearchAnalogRequest(DistanceLimit):
     locations: List[Location]
 
 
@@ -204,7 +213,8 @@ def read_settings():
         saved = repeater_db.get_settings(conn)
     finally:
         conn.close()
-    return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", [])}
+    return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
+            "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0)}
 
 
 @app.put("/api/settings")
@@ -292,8 +302,10 @@ def search_analog(req: SearchAnalogRequest):
     seen: set[tuple] = set()
     raw: list[dict] = []  # {city, state, callsign, rx, tx, ctcss, region}
 
+    distance_of = _distances(req)
+
     def _add(city: str, state: str, callsign: str, rx: float, tx: float, ctcss: str, region: str,
-             from_repeaterbook: bool):
+             from_repeaterbook: bool, lat=None, lon=None):
         # Deduplicate by callsign+freq (catches same repeater in DB and RR).
         # Fall back to freq+state when callsign is unknown, so same-frequency
         # repeaters in different states are NOT collapsed into one.
@@ -304,7 +316,10 @@ def search_analog(req: SearchAnalogRequest):
         if key in seen:
             return
         seen.add(key)
-        raw.append({"city": city.split(",")[0].strip(), "state": state,
+        distance = distance_of(region, state, lat, lon) if distance_of else None
+        if _too_far(distance, req):
+            return
+        raw.append({"distance": distance, "city": city.split(",")[0].strip(), "state": state,
                     "callsign": callsign, "rx": rx, "tx": tx,
                     "ctcss": ctcss or "None", "region": region,
                     "from_repeaterbook": from_repeaterbook})
@@ -318,7 +333,7 @@ def search_analog(req: SearchAnalogRequest):
             for r in db_rows:
                 _add(r.city or st, r.state or st, r.callsign, r.rx_freq, r.tx_freq,
                      r.ctcss_encode or "None", r.city or st,
-                     r.source in repeater_db.REPEATERBOOK_SOURCES)
+                     r.source in repeater_db.REPEATERBOOK_SOURCES, r.lat, r.lon)
         conn.close()
     except Exception as e:
         print(f"[search-analog] DB error: {e}")
@@ -335,6 +350,7 @@ def search_analog(req: SearchAnalogRequest):
             ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"], selected=True,
             from_repeaterbook=e["from_repeaterbook"],
             also_dmr=bool(e["callsign"]) and _mode_key(e["callsign"], e["rx"]) in dmr_keys,
+            distance_miles=e["distance"],
         ))
 
     return {"repeaters": results}
@@ -474,6 +490,31 @@ def _keys_in(states: list[str], analog: bool) -> set[tuple]:
         conn.close()
 
 
+def _distances(req: DistanceLimit):
+    """
+    A function giving each repeater's distance in miles, or None if it cannot be placed.
+    Returns None when no location was given.
+    """
+    if not req.origin.strip():
+        return None
+    try:
+        origin = places.find_origin(req.origin)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except places.PlacesError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    def distance(city: str, state: str, lat=None, lon=None) -> Optional[float]:
+        where = places.coordinates(lat, lon) or places.locate(city, state)
+        return round(places.miles(origin, where), 1) if where else None
+    return distance
+
+
+def _too_far(distance: Optional[float], req: DistanceLimit) -> bool:
+    """Repeaters that cannot be placed are kept, so nothing disappears without a reason."""
+    return bool(req.max_miles) and distance is not None and distance > req.max_miles
+
+
 def _repeaters_in(state: str) -> list[Repeater]:
     """Saved DMR repeaters in one state. Searching never goes online."""
     conn = repeater_db.get_connection()
@@ -491,6 +532,8 @@ def search_repeaters(req: SearchRepeatersRequest):
     all_repeaters: list[Repeater] = []
     unique_states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
 
+    distance_of = _distances(req)
+    distances: dict[str, Optional[float]] = {}
     missing: list[str] = []
     for state in unique_states:
         saved = _repeaters_in(state)
@@ -500,6 +543,10 @@ def search_repeaters(req: SearchRepeatersRequest):
             if req.networks and not network_groups(r.network) & set(req.networks):
                 continue
             key = _repeater_key(r)
+            if distance_of:
+                distances[key] = distance_of(r.city, r.state, r.lat, r.lon)
+                if _too_far(distances[key], req):
+                    continue
             if key not in seen:
                 all_repeaters.append(r)
                 seen.add(key)
@@ -541,6 +588,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             # is a guess. Leave those for the user to pick.
             selected=bool(r.talkgroups),
             also_fm=_mode_key(r.callsign, r.rx_freq) in analog_keys,
+            distance_miles=distances.get(_repeater_key(r)),
         ))
 
     return {"repeaters": result, "missing_states": missing}
