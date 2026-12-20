@@ -17,6 +17,7 @@ from . import keys
 
 BM_API_BASE = "https://api.brandmeister.network/v2"
 _TIMEOUT = 20.0
+_USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified)"
 _DEVICES_CACHE  = pathlib.Path.home() / ".config" / "dmr-codeplug-bm-devices.json"
 _TALKGROUPS_CACHE = pathlib.Path.home() / ".config" / "dmr-codeplug-bm-talkgroups.json"
 
@@ -34,7 +35,11 @@ def _load_api_key() -> str:
 
 
 def _headers(api_key: str) -> dict:
-    return {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    """The lists used here are public, so the key is optional."""
+    headers = {"Accept": "application/json", "User-Agent": _USER_AGENT}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
 
 
 # ---------------------------------------------------------------------------
@@ -49,16 +54,20 @@ def _fetch_all_devices(api_key: str) -> list[dict]:
 
 
 def get_all_devices(api_key: str = "", force_refresh: bool = False) -> list[dict]:
-    """Return all BM devices, loading from cache unless force_refresh=True."""
-    if not api_key:
-        api_key = _load_api_key()
-    if not api_key:
-        return []
+    """
+    Return all BM devices, loading from cache unless force_refresh=True.
+
+    Without a key or a saved copy this returns [] instead of going online:
+    the user starts that download themselves (force_refresh).
+    """
     if not force_refresh and _DEVICES_CACHE.exists():
         try:
             return json.loads(_DEVICES_CACHE.read_text())["devices"]
         except Exception:
             pass
+    api_key = api_key or _load_api_key()
+    if not api_key and not force_refresh:
+        return []
     devices = _fetch_all_devices(api_key)
     _DEVICES_CACHE.parent.mkdir(parents=True, exist_ok=True)
     _DEVICES_CACHE.write_text(json.dumps({"devices": devices}))
@@ -105,17 +114,17 @@ def _fetch_all_talkgroups(api_key: str) -> dict[int, str]:
 def get_all_talkgroups(api_key: str = "", force_refresh: bool = False) -> dict[int, str]:
     """
     Return the BM talkgroup catalog as {tg_id (int): name (str)}.
-    Cached indefinitely; use force_refresh=True to re-download.
+    Cached indefinitely; use force_refresh=True to re-download. As with the
+    device list, nothing is downloaded without a key unless the user asks.
     """
-    if not force_refresh and _TALKGROUPS_CACHE.exists():  # still usable after the key is removed
+    if not force_refresh and _TALKGROUPS_CACHE.exists():
         try:
             raw = json.loads(_TALKGROUPS_CACHE.read_text())
             return {int(k): v for k, v in raw.items()}
         except Exception:
             pass
-    if not api_key:
-        api_key = _load_api_key()
-    if not api_key:
+    api_key = api_key or _load_api_key()
+    if not api_key and not force_refresh:
         return {}
     tgs = _fetch_all_talkgroups(api_key)
     _TALKGROUPS_CACHE.parent.mkdir(parents=True, exist_ok=True)
@@ -137,14 +146,11 @@ def get_device_talkgroups(device_id: int, api_key: str = "") -> list[dict]:
     Fetch the static talkgroup configuration for a specific BM device.
 
     Returns list of {talkgroup: int, slot: int, repeaterid: int}.
-    Returns [] on any error (device not found, no API key, network error).
+    Returns [] on any error (device not found, network error).
 
     Endpoint: GET /v2/device/{id}/talkgroup/
     """
-    if not api_key:
-        api_key = _load_api_key()
-    if not api_key:
-        return []
+    api_key = api_key or _load_api_key()
     try:
         with httpx.Client(timeout=_TIMEOUT) as client:
             resp = client.get(

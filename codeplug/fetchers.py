@@ -166,8 +166,6 @@ def fetch_states(service: str, states: list[str]) -> list[dict]:
 
 def fetch_brandmeister() -> list[dict]:
     key = keys.get("brandmeister")
-    if not key:
-        raise FetchError("BrandMeister needs your API key.")
     try:
         names = brandmeister.get_all_talkgroups(key, force_refresh=True)
         devices = brandmeister.get_all_devices(key, force_refresh=True)

@@ -178,7 +178,7 @@ you picked. Downloads run only when you press a button.
 |---|---|---|
 | [RadioID](https://radioid.net/data-access-guide) | Optional for now. RadioID says API access needs an active subscription. | DMR repeaters with networks and talkgroups. Each download replaces that state. |
 | [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | A token, and the User-Agent RepeaterBook approved for this app | Analog repeaters, deleted after 24 hours |
-| [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | A key from your profile | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
+| [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
 
 **RepeaterBook approves apps, not just people.** This app has not been approved, and approval of the original
 CODEPLUGGER or any other app does not cover it. Until it is approved, upload a CSV you exported instead. Its terms
@@ -187,6 +187,9 @@ also need written permission to keep API results in a database. If you have that
 The app limits its own RepeaterBook requests: at most 10 in any 24 hours, one per state, and no repeat of a state that
 was saved in the last 24 hours. If RepeaterBook answers "too many requests", downloads are paused for as long as it
 asks, or one hour if it does not say. Restarting the app does not reset these limits.
+
+A BrandMeister key can also change the settings of your own hotspots and repeaters, so it is safer not to save one. Without
+a key the app contacts BrandMeister only after you press the download button.
 
 Keys are kept in `keys.json` in the data folder, readable only by the account that runs the app. They are never sent back
 to the page. There is no login, so anyone who can open the page can use, replace or remove them: keep the app on your own
@@ -238,7 +241,7 @@ python import_data.py --pdf Iowa_RC.pdf
 python import_data.py --stats
 ```
 
-**Hotspot talkgroups** need a list. Either download it with a BrandMeister key (above), or put your own
+**Hotspot talkgroups** need a list. Either press "Download talkgroups" under "Your API keys", or put your own
 `Talkgroups BrandMeister.csv` with the columns `Country`, `Talkgroup` and `Name` in the folder.
 Without a list you can still add talkgroups by hand.
 
@@ -285,8 +288,8 @@ zones again.
 - **Per-category hotspot zones** — Wide Area, US States, Countries, Language, Activity, Emcomm, Link — each capped at 64 channels with overflow paging
 - **Mandatory disconnect** — every hotspot zone ends with TG 4000 disconnect ('Disc', not Discovery); users can't accidentally omit it
 - **Per-state/band analog zones** — separate "IL 2m Analog", "IL 70cm Analog", "IN 2m Analog" zones rather than one giant Analog zone
-- **BrandMeister verification** (optional, with key) — cross-references RadioID data against BM device registry
-- **Official TG names** — from your own BrandMeister CSV, or the BrandMeister API with a key
+- **BrandMeister verification** (optional) — cross-references RadioID data against BM device registry
+- **Official TG names** — from your own BrandMeister CSV, or the BrandMeister API
 - **Parrot Private Call** — TG 9990 and 310997 correctly configured as Private Call (required for echo test)
 - **12-char name limit** — clean LCD display on the radio
 

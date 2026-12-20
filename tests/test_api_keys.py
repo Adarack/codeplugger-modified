@@ -178,7 +178,6 @@ def test_repeaterbook_results_expire(site, monkeypatch):
 def test_brandmeister_download_fills_the_talkgroup_list(site):
     site.answer = lambda request: httpx.Response(200, json=[{"id": 1, "callsign": "W1EEE", "tx": "441", "rx": "446"}]
                                                  if "device" in request.url.path else {"91": "World-wide", "3150": "Vermont"})
-    assert fetch("brandmeister", {}).status_code == 400
     save("brandmeister")
     assert fetch("brandmeister", {}).json()["messages"][0]["text"].startswith("2 talkgroups and 1 repeater")
     assert site.seen[0].headers["Authorization"] == "Bearer secret-key"
@@ -333,3 +332,49 @@ def test_repeaterbook_data_is_credited_in_results_and_codeplug(site):
         assert r.status_code == 200, r.text
         readme = zipfile.ZipFile(io.BytesIO(r.content)).read("README.txt").decode()
         assert ("Data courtesy of RepeaterBook.com" in readme) == chosen["from_repeaterbook"]
+
+
+# --- BrandMeister without a key ---
+
+def brandmeister_site(request):
+    path = request.url.path
+    if "radioid" in request.url.host:
+        return pages(radioid(talkgroups=[], ipsc_network="BrandMeister"))(request)
+    if path.endswith("/device/"):
+        return httpx.Response(200, json=[{"id": 7, "callsign": "W1EEE", "tx": "441", "rx": "446"}])
+    if "/device/7/" in path:
+        return httpx.Response(200, json=[{"talkgroup": "3150", "slot": "2"}])
+    return httpx.Response(200, json={"91": "World-wide", "3150": "Vermont"})
+
+
+def test_brandmeister_works_without_a_key_after_the_user_asks(site):
+    import csv
+    import io
+    import zipfile
+    site.answer = brandmeister_site
+    body = {"locations": [{"city": "", "state": "Vermont"}]}
+
+    # Nothing goes to BrandMeister on its own.
+    assert not client.get("/api/hotspot-talkgroups").json()["groups"]
+    assert client.post("/api/search-repeaters", json=body).json()["repeaters"][0]["bm_verified"] is False
+    assert not [r for r in site.seen if "brandmeister" in r.url.host]
+
+    assert "2 talkgroups and 1 repeater" in texts(fetch("brandmeister", {}))
+    assert client.get("/api/hotspot-talkgroups").json()["groups"]
+    found = client.post("/api/search-repeaters", json=body).json()["repeaters"][0]
+    assert found["bm_verified"] is True
+    r = client.post("/api/generate", json={
+        **body, "dmr_id": 1234567, "callsign": "W1ZZZ", "city": "", "state": "Vermont", "networks": ["BrandMeister"],
+        "selected_repeaters": [found["key"]], "hotspot_tg_ids": [], "initials": "ZZ"})
+    groups = zipfile.ZipFile(io.BytesIO(r.content)).read("talk_groups.csv").decode()
+    assert {g["ID"] for g in csv.DictReader(io.StringIO(groups))} >= {"3150"}
+    sent = [r for r in site.seen if "brandmeister" in r.url.host]
+    assert len(sent) == 3 and not any("Authorization" in r.headers for r in sent)
+
+
+def test_failed_brandmeister_refresh_keeps_the_saved_list(site):
+    site.answer = brandmeister_site
+    fetch("brandmeister", {})
+    site.answer = lambda request: httpx.Response(503)
+    assert "HTTP 503" in texts(fetch("brandmeister", {}))
+    assert client.get("/api/hotspot-talkgroups").json()["groups"]
