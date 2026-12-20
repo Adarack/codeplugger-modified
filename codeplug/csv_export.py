@@ -199,7 +199,8 @@ def write_talk_groups_csv(codeplug: Codeplug) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(TALK_GROUP_HEADERS)
-    for i, c in enumerate(codeplug.contacts, 1):
+    # Alphabetical. Channels and RX groups refer to talkgroups by name, so the order is free.
+    for i, c in enumerate(sorted(codeplug.contacts, key=lambda c: (c.name.casefold(), c.dmr_id)), 1):
         w.writerow(_talk_group_row(i, c))
     return buf.getvalue()
 

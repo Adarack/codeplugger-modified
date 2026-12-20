@@ -116,7 +116,7 @@ def load_catalog() -> dict[str, list[dict]]:
     Categorize all known BM talkgroups.
 
     Returns {category: [{"id": int, "name": str, "country": str}, ...]}
-    sorted by TG ID within each category, or {} when no list is available.
+    sorted by name within each category, or {} when no list is available.
     """
     rows = _rows()
     if not rows:
@@ -132,7 +132,7 @@ def load_catalog() -> dict[str, list[dict]]:
         })
 
     for cat in catalog:
-        catalog[cat].sort(key=lambda x: x["id"])
+        catalog[cat].sort(key=lambda x: (x["name"].casefold(), x["id"]))
 
     return catalog
 
