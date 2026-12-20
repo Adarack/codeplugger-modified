@@ -1071,7 +1071,7 @@
         try {
           const r = await api('/api/data', { method: 'PUT', headers: { 'Content-Type': 'text/csv' }, body: f });
           listMessage(`${f.name}: ${r.saved} repeaters saved.`
-            + (r.unusable ? ` Rows left out because details are missing or the radio cannot use them: ${r.unusable}.` : '')
+            + (r.unusable ? ` Rows left out because details are missing, the radio cannot use them, or a RepeaterBook entry is digital only: ${r.unusable}.` : '')
             + (r.repeated ? ` Rows that repeat another one: ${r.repeated}.` : ''));
         } catch (e) {
           listMessage(`${f.name}: ${typeof e === 'string' ? e : 'Upload failed'}`, true);

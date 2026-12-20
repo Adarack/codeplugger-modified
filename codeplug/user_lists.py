@@ -60,15 +60,28 @@ def _repeaterbook(row: dict) -> dict | None:
                    row["State"], row.get("Country"), tone)
 
 
+def _repeaterbook_modes(row: dict) -> dict | None:
+    """RepeaterBook's export with a Modes column. Digital-only repeaters have no talkgroups here, so skip them."""
+    if "FM" not in (row["Modes"] or "").split():
+        return None
+    return _analog(row["Output Freq"], row["Input Freq"], row["Call"], row["Location"], row["State"], "",
+                   _tone(row["Uplink Tone"]))
+
+
+def _tone(value) -> str | None:
+    """"100.0" or "D023" as the CPS writes it; None for carrier squelch or anything else."""
+    raw = str(value or "").strip().upper()
+    if re.fullmatch(r"D\d{2,3}", raw):
+        return f"D{raw[1:].zfill(3)}N"
+    if re.fullmatch(r"\d{2,3}(\.\d+)?", raw) and 60 <= float(raw) <= 260:
+        return f"{float(raw):.1f}"
+    return None
+
+
 def repeaterbook_api_row(r: dict, state: str) -> dict | None:
     """One result from the RepeaterBook export API."""
-    raw, tone = str(r.get("PL") or "").strip().upper(), None
-    if re.fullmatch(r"D\d{2,3}", raw):
-        tone = f"D{raw[1:].zfill(3)}N"
-    elif re.fullmatch(r"\d{2,3}(\.\d+)?", raw) and 60 <= float(raw) <= 260:
-        tone = f"{float(raw):.1f}"
     return _analog(r.get("Frequency"), r.get("Input Freq"), r.get("Callsign"), r.get("Nearest City"),
-                   state, r.get("Country"), tone)
+                   state, r.get("Country"), _tone(r.get("PL")))
 
 
 def _analog(rx, tx, call, city, state, country, tone) -> dict | None:
@@ -120,10 +133,12 @@ def _dmr(rx, offset, color, call, city, state, country, network, groups) -> dict
             "talkgroups": [[slot, tg, label] for (slot, tg), label in groups.items() if tg]}
 
 
-_KINDS = {
-    "repeaterbook": ({"Output Frequency", "Input Frequency", "Call Sign", "CTCSS Tones", "State", "Location"}, _repeaterbook),
-    "radioid": ({"Callsign", "City", "State / Province", "Frequency", "Offset", "Access"}, _radioid),
-}
+# (kind, columns that identify the file, row parser)
+_LAYOUTS = (
+    ("repeaterbook", {"Output Freq", "Input Freq", "Uplink Tone", "Call", "Location", "State", "Modes"}, _repeaterbook_modes),
+    ("repeaterbook", {"Output Frequency", "Input Frequency", "Call Sign", "CTCSS Tones", "State", "Location"}, _repeaterbook),
+    ("radioid", {"Callsign", "City", "State / Province", "Frequency", "Offset", "Access"}, _radioid),
+)
 
 
 def parse(raw: bytes) -> tuple[str, list[dict], int]:
@@ -139,13 +154,13 @@ def parse(raw: bytes) -> tuple[str, list[dict], int]:
         columns = set(reader.fieldnames or [])
         if {"Location", "Duplex", "rToneFreq"} <= columns:
             raise ListError("This is a CHIRP file, which does not say which state a repeater is in. "
-                            "Use RepeaterBook's plain CSV export instead.")
-        kind = next((k for k, (need, _) in _KINDS.items() if need <= columns), None)
+                            "Use one of RepeaterBook's CSV exports instead.")
+        kind, parse_row = next(((k, f) for k, need, f in _LAYOUTS if need <= columns), (None, None))
         if kind is None:
             raise ListError(_NOT_A_LIST)
         rows, unusable = [], 0
         for row in reader:
-            parsed = _KINDS[kind][1](row)
+            parsed = parse_row(row)
             if parsed:
                 rows.append(parsed)
             else:

@@ -226,7 +226,7 @@ In Docker that is `/home/codeplugger/.config/codeplugger`, inside the Compose vo
 
 | File you download | Used for |
 |---|---|
-| RepeaterBook, plain CSV export | Analog repeater search |
+| RepeaterBook CSV export, either layout (`RepeaterBook_*.csv` or `RB_*.csv`) | Analog repeater search. Digital-only entries are left out, because the file has no talkgroups. |
 | RadioID, repeater CSV | DMR repeater search, if you tick "Use my saved RadioID data" |
 
 A newer file updates the repeaters in it and keeps the rest. You can delete each list on the page. RepeaterBook's CHIRP

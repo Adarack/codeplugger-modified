@@ -147,3 +147,15 @@ def test_talkgroups_with_the_same_short_name_keep_their_own_ids():
     assert len(ids) == len(plug.contacts)
     assert [ids[c.tx_contact] for c in plug.channels][:3] == [8902, 8903, 8904]
     assert all(len(n) <= 12 for n in ids)
+
+
+def test_repeaterbook_export_with_modes():
+    put(b'Output Freq,Input Freq,Offset,Uplink Tone,Downlink Tone,Call,"Location",County,State,Modes,Digital Access\r\n'
+        b'146.940000,146.34000,-,100.0,88.5,W1AAA,"Town - North Hill",X,Vermont,FM EchoLink ,\r\n'
+        b'443.200000,448.20000,+,D073,,W1BBB,"Hill",X,Vermont,FM DMR ,1\r\n'
+        b'145.230000,144.63000,-,CSQ,CSQ,W1CCC,"Lake",X,Vermont,FM ,\r\n'
+        b'145.250000,144.65000,-,,,W1DMR,"Lake",X,Vermont,DMR ,1\r\n'
+        b'145.270000,144.67000,-,,,,"No call",X,Vermont,FM ,\r\n')
+    assert {c: (r["tx_freq"], r["ctcss_encode"], r["from_repeaterbook"]) for c, r in analog().items()} == {
+        "W1AAA": (146.34, "100.0", True), "W1BBB": (448.2, "D073N", True), "W1CCC": (144.63, "None", True)}
+    assert lists()["repeaterbook"]["count"] == 3
