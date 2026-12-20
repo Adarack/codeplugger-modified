@@ -1,8 +1,10 @@
-> **Modified copy.** Based on [CODEPLUGGER](https://github.com/jimdawdy-hub/codeplugger) by James Dawdy, KQ9I (MIT).
-> This copy contains no repeater or talkgroup data: those files were removed, including from its Git history.
-> See [Your own data](#your-own-data). Please don't report problems with this copy to the original project.
-
 # CodePlugger Modified
+
+**Based on [CODEPLUGGER](https://github.com/jimdawdy-hub/codeplugger) by James Dawdy, KQ9I**, used under the
+[MIT License](LICENSE). This is a modified copy, not the original, so please don't report its problems there.
+
+This copy contains no repeater or talkgroup data. Those files were removed, including from its Git history; see
+[Your own data](#your-own-data).
 
 Automatic codeplug generation for the **Baofeng DM-32UV** DMR radio.
 
