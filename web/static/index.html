@@ -691,6 +691,7 @@
           <input type="text" id="rbUserAgent" autocomplete="off" placeholder="AppName/1.0 (+https://example.org; you@example.org)">
           <p class="muted">RepeaterBook must <a href="https://www.repeaterbook.com/wiki/doku.php?id=api">approve this app</a> before a token works.
             Its rules don't allow keeping the results, so they are deleted after <span id="rbHours">24</span> hours.
+            To respect its limits, this app makes at most 10 requests (one per state) in 24 hours, and downloads a state again only after 24 hours.
             Without a token, upload a RepeaterBook CSV below.</p>
         </div>
 

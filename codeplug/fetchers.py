@@ -5,11 +5,16 @@ Runs only when the user asks, for the states they chose. Nothing is refreshed on
 a schedule or retried: both sites ask for that, and RepeaterBook requires it.
 """
 
+import math
+import time
+from email.utils import parsedate_to_datetime
+
 import httpx
 
 from . import brandmeister, keys, radioid, repeater_db, user_lists
 
 MAX_STATES = 10
+REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, whatever the outcome
 REPEATERBOOK_URL = "https://www.repeaterbook.com/api/export.php"
 
 # RepeaterBook identifies US states by FIPS code.
@@ -54,13 +59,64 @@ def explain(site: str, error: Exception) -> str:
     return f"{site} sent data this app could not read."
 
 
+class Skip(Exception):
+    """This state needs no request. The run continues."""
+
+
+def _wait(seconds: float) -> str:
+    minutes = max(1, math.ceil(seconds / 60))
+    return f"{minutes} minutes" if minutes < 120 else f"{math.ceil(minutes / 60)} hours"
+
+
+def _retry_after(value: str, now: float) -> float:
+    """Seconds to stay away after a 429: what the site asks for, or an hour if it does not say."""
+    try:
+        seconds = float(value) if value.strip().isdigit() else parsedate_to_datetime(value).timestamp() - now
+    except (ValueError, TypeError, OverflowError):
+        return 3600.0
+    return max(60.0, seconds)
+
+
+def _allow_repeaterbook(state: str) -> None:
+    """Enforce the request limits, and count the request that is about to be made."""
+    now = time.time()
+    conn = repeater_db.get_connection()
+    try:
+        paused_until, used, fresh = repeater_db.repeaterbook_limits(conn, state, now)
+        if paused_until > now:
+            raise FetchError(f"RepeaterBook asked for a pause. Try again in {_wait(paused_until - now)}.")
+        if fresh:
+            raise Skip("already downloaded in the last 24 hours, so the saved repeaters were kept.")
+        if used >= REPEATERBOOK_DAILY_REQUESTS:
+            raise FetchError(f"the limit of {REPEATERBOOK_DAILY_REQUESTS} RepeaterBook requests in 24 hours is reached. "
+                             "Try again later.")
+        repeater_db.log_repeaterbook_request(conn, now)
+    finally:
+        conn.close()
+
+
+def _pause_repeaterbook(retry_after: str) -> float:
+    now = time.time()
+    seconds = _retry_after(retry_after, now)
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.pause_repeaterbook(conn, now + seconds)
+    finally:
+        conn.close()
+    return seconds
+
+
 def _repeaterbook(state: str) -> list[dict]:
     if state not in _FIPS:
         raise FetchError(f"RepeaterBook search is not available for {state}.")
+    _allow_repeaterbook(state)
     # Redirects stay off so the token can only ever reach repeaterbook.com.
     with httpx.Client(timeout=30.0, follow_redirects=False) as client:
         resp = client.get(REPEATERBOOK_URL, params={"state_id": _FIPS[state], "mode": "analog"}, headers={
             "X-RB-App-Token": keys.get("repeaterbook"), "User-Agent": keys.get("repeaterbook_user_agent")})
+    if resp.status_code == 429 or (resp.status_code != 200 and "rate_limited" in resp.text[:2000]):
+        seconds = _pause_repeaterbook(resp.headers.get("Retry-After", ""))
+        raise FetchError(f"RepeaterBook says there were too many requests. Downloads are paused for {_wait(seconds)}.")
     for code, reason in _REPEATERBOOK_ERRORS.items():
         if code in resp.text[:2000]:
             raise FetchError(f"RepeaterBook refused the request: {reason}.")
@@ -90,6 +146,9 @@ def fetch_states(service: str, states: list[str]) -> list[dict]:
     for state in states:
         try:
             rows = fetch(state)
+        except Skip as e:
+            messages.append({"text": f"{state}: {e}", "error": False})
+            continue
         except (FetchError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as e:
             text = str(e) if isinstance(e, FetchError) else explain(site, e)
             return messages + [{"text": f"{state}: {text}", "error": True}]
