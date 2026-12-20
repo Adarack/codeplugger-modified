@@ -938,24 +938,25 @@
     // -------------------------------------------------------------------------
     let userCallsign = '';
 
-    // Your DMR ID and states are kept in this browser, so the page remembers them next time.
-    const SETTINGS = 'codeplugger.settings';
-    let settingsRestored = false;  // don't overwrite them before they are read back
-    function readSettings() {
-      try { return JSON.parse(localStorage.getItem(SETTINGS)) || {}; } catch { return {}; }
-    }
+    // Your DMR ID and states are saved by the app, so the page remembers them next time.
+    let savedStates = null;  // what the server has; null until it has been read
     function saveSettings(changes) {
-      if (!settingsRestored) return;
-      try { localStorage.setItem(SETTINGS, JSON.stringify({ ...readSettings(), ...changes })); } catch {}
+      if (savedStates === null) return;  // don't overwrite them before they are read back
+      if (changes.states) {
+        if (JSON.stringify(changes.states) === JSON.stringify(savedStates)) return;
+        savedStates = changes.states;
+      }
+      api('/api/settings', { method: 'PUT', body: JSON.stringify(changes) })
+        .catch(() => listMessage('Could not save your DMR ID and states.', true));
     }
-    function restoreSettings() {
-      const saved = readSettings();
-      (Array.isArray(saved.states) ? saved.states : []).forEach(s => {
-        if (Array.from(qs('#stateSelect').options).some(o => o.value === s)) addState(s);
-      });
-      settingsRestored = true;
-      if (Number.isInteger(saved.dmrId)) {
-        qs('#dmrId').value = saved.dmrId;
+    async function restoreSettings() {
+      let saved = { dmr_id: null, states: [] };
+      try { saved = await api('/api/settings'); } catch { listMessage('Could not read your saved DMR ID and states.', true); }
+      const states = Array.isArray(saved.states) ? saved.states : [];
+      states.forEach(s => addState(s));
+      savedStates = getSelectedStates();
+      if (Number.isInteger(saved.dmr_id) && !qs('#dmrId').value) {
+        qs('#dmrId').value = saved.dmr_id;
         lookupUser();  // the app keeps looked-up IDs, so this does not download anything again
       }
     }
@@ -1001,7 +1002,7 @@
       try {
         const data = await api('/api/lookup-user', { method: 'POST', body: JSON.stringify({ dmr_id: id }) });
         userCallsign = data.callsign;
-        saveSettings({ dmrId: id });
+        saveSettings({ dmr_id: id });
         qs('#uiCallsign').textContent = data.callsign;
         qs('#uiName').textContent = data.name;
         qs('#uiLocation').textContent = data.city + ', ' + data.state;

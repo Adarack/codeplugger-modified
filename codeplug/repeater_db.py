@@ -70,6 +70,9 @@ CREATE TABLE IF NOT EXISTS contacts (
     imported_at   TEXT    DEFAULT (datetime('now'))
 );
 
+-- The page's own settings, such as the DMR ID and chosen states. Values are JSON.
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+
 -- DMR IDs the user looked up, so that asking again needs no download.
 CREATE TABLE IF NOT EXISTS own_ids (
     radio_id INTEGER PRIMARY KEY, callsign TEXT, name TEXT, city TEXT, state TEXT
@@ -278,6 +281,15 @@ def find_own_id(conn: sqlite3.Connection, radio_id: int) -> dict | None:
 def save_own_id(conn: sqlite3.Connection, person: dict) -> None:
     with conn:
         conn.execute("INSERT OR REPLACE INTO own_ids VALUES (:radio_id, :callsign, :name, :city, :state)", person)
+
+
+def get_settings(conn: sqlite3.Connection) -> dict:
+    return {name: json.loads(value) for name, value in conn.execute("SELECT name, value FROM settings")}
+
+
+def save_settings(conn: sqlite3.Connection, values: dict) -> None:
+    with conn:
+        conn.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)", [(k, json.dumps(v)) for k, v in values.items()])
 
 
 def search_uploaded_dmr(conn: sqlite3.Connection, state: str) -> list[Repeater]:

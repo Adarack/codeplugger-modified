@@ -172,3 +172,13 @@ def test_best_export_has_no_warning_and_chirp_points_to_it():
              b'146.940000,146.34000,-,100.0,,W1AAA,"Town",X,Vermont,FM ,\r\n')
     assert put(plain).json()["warning"] == ""
     assert "Maps and data" in put(b"Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq\n").json()["detail"]
+
+
+def test_settings_are_saved_on_the_server():
+    assert client.get("/api/settings").json() == {"dmr_id": None, "states": []}
+    assert client.put("/api/settings", json={"dmr_id": 3100001}).status_code == 200
+    r = client.put("/api/settings", json={"states": ["Vermont", "Maine", "Vermont"]}).json()
+    assert r == {"dmr_id": 3100001, "states": ["Vermont", "Maine"]}
+    for bad in ({"states": ["Nowhere"]}, {"dmr_id": 0}, {"dmr_id": 2 ** 24}, {"states": "Vermont"}):
+        assert client.put("/api/settings", json=bad).status_code == 422
+    assert client.put("/api/settings", json={"states": []}).json() == {"dmr_id": 3100001, "states": []}
