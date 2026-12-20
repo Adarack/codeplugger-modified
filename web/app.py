@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, Fil
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import fetchers, keys, repeater_db, user_lists
@@ -110,6 +110,7 @@ class RepeaterInfo(BaseModel):
     bm_verified: bool
     talkgroup_count: int
     selected: bool = True
+    also_fm: bool = False  # the same callsign and frequency is in the analog list
 
 
 class SearchRepeatersResponse(BaseModel):
@@ -132,6 +133,7 @@ class AnalogRepeaterInfo(BaseModel):
     state:        str = ""
     selected:     bool = True
     from_repeaterbook: bool = False  # must be credited wherever it is shown or exported
+    also_dmr: bool = False  # the same callsign and frequency is in the DMR list
 
 
 class SearchAnalogRequest(BaseModel):
@@ -164,6 +166,7 @@ class GenerateRequest(BaseModel):
     country: str = "United States"
     initials: str
     include_contacts: bool = False  # add saved contacts for these states
+    export: Literal["both", "digital", "analog"] = "both"
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +289,7 @@ def search_analog(req: SearchAnalogRequest):
         print(f"[search-analog] DB error: {e}")
 
     raw.sort(key=lambda r: (r["state"], r["rx"]))
+    dmr_keys = _keys_in(list(dict.fromkeys(loc.state for loc in req.locations)), analog=False)
 
     # Assign names: city abbreviation, with freq suffix when city has duplicates
     city_counts: dict[str, int] = {}
@@ -313,6 +317,7 @@ def search_analog(req: SearchAnalogRequest):
             name=name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
             ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"], selected=True,
             from_repeaterbook=e["from_repeaterbook"],
+            also_dmr=bool(e["callsign"]) and _mode_key(e["callsign"], e["rx"]) in dmr_keys,
         ))
 
     return {"repeaters": results}
@@ -436,6 +441,22 @@ def _repeater_key(r: Repeater) -> str:
     return f"{r.callsign}:{r.rx_freq:.5f}:{r.tx_freq:.5f}:{r.color_code}:{r.state}:{r.city}".upper()
 
 
+def _mode_key(callsign: str, rx_freq: float) -> tuple:
+    """Listings with the same callsign and frequency are one repeater that works in both modes."""
+    return (callsign.strip().upper(), round(rx_freq, 4))
+
+
+def _keys_in(states: list[str], analog: bool) -> set[tuple]:
+    """Callsign and frequency of every saved analog or DMR repeater in these states, read fresh each time."""
+    conn = repeater_db.get_connection()
+    try:
+        if analog:
+            return {_mode_key(r.callsign, r.rx_freq) for s in states for r in repeater_db.search_analog(conn, state=s) if r.callsign}
+        return {_mode_key(r.callsign, r.rx_freq) for s in states for r in repeater_db.search_uploaded_dmr(conn, s)}
+    finally:
+        conn.close()
+
+
 def _repeaters_in(state: str) -> list[Repeater]:
     """Saved DMR repeaters in one state. Searching never goes online."""
     conn = repeater_db.get_connection()
@@ -473,6 +494,8 @@ def search_repeaters(req: SearchRepeatersRequest):
     if devices:
         bm_index = brandmeister.build_repeater_index(devices)
 
+    analog_keys = _keys_in(unique_states, analog=True)
+
     # Build response
     result: list[RepeaterInfo] = []
     for r in sorted(all_repeaters, key=lambda x: (x.state, x.city, x.rx_freq)):
@@ -500,6 +523,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             # Without talkgroups the builder falls back to BrandMeister defaults, which
             # is a guess. Leave those for the user to pick.
             selected=bool(r.talkgroups),
+            also_fm=_mode_key(r.callsign, r.rx_freq) in analog_keys,
         ))
 
     return {"repeaters": result, "missing_states": missing}
@@ -509,6 +533,12 @@ def search_repeaters(req: SearchRepeatersRequest):
 def generate(req: GenerateRequest):
     if not req.initials or len(req.initials.strip()) < 2:
         raise HTTPException(status_code=400, detail="Initials required")
+    # Leave out whatever the chosen export does not include.
+    if req.export == "digital":
+        req.selected_analog = []
+    elif req.export == "analog":
+        req.selected_repeaters, req.hotspot_tg_ids, req.manual_hotspot_tgs = [], [], []
+        req.include_contacts = False
 
     # Read repeaters by state again (mirrors search endpoint)
     seen: set[str] = set()
@@ -530,7 +560,8 @@ def generate(req: GenerateRequest):
     ]
 
     if not repeaters and not req.selected_analog and not req.hotspot_tg_ids and not req.manual_hotspot_tgs:
-        raise HTTPException(status_code=400, detail="No repeaters or talkgroups selected")
+        raise HTTPException(status_code=400, detail={"both": "No repeaters or talkgroups selected",
+            "digital": "No DMR repeaters or talkgroups selected", "analog": "No analog repeaters selected"}[req.export])
 
     # BM data — use CSV catalog as primary TG name source; API for device verification
     bm_talkgroups: dict[int, str] = bm_catalog_mod.load_tg_names()
