@@ -26,13 +26,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
-from typing import List
+from pydantic import BaseModel, Field, field_validator
+from typing import List, Optional
 
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import fetchers, keys, repeater_db, user_lists
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import CodeplugBuilder
+from codeplug.builder import _STATE_ABBREV, CodeplugBuilder
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
@@ -61,6 +61,19 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # ---------------------------------------------------------------------------
 # Pydantic models
 # ---------------------------------------------------------------------------
+
+class Settings(BaseModel):
+    """What the page remembers. A missing field is left as it is."""
+    dmr_id: Optional[int] = Field(default=None, ge=1, lt=2 ** 24)
+    states: Optional[List[str]] = Field(default=None, max_length=len(_STATE_ABBREV))
+
+    @field_validator("states")
+    @classmethod
+    def known_states(cls, states):
+        if states is not None and not set(states) <= set(_STATE_ABBREV):
+            raise ValueError("unknown state")
+        return list(dict.fromkeys(states)) if states is not None else None
+
 
 class LookupUserRequest(BaseModel):
     dmr_id: int
@@ -179,6 +192,26 @@ def hotspot_talkgroups():
         "groups": bm_catalog_mod.load_catalog(),
         "category_order": bm_catalog_mod.CATEGORY_ORDER,
     }
+
+
+@app.get("/api/settings")
+def read_settings():
+    conn = repeater_db.get_connection()
+    try:
+        saved = repeater_db.get_settings(conn)
+    finally:
+        conn.close()
+    return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", [])}
+
+
+@app.put("/api/settings")
+def write_settings(req: Settings):
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.save_settings(conn, req.model_dump(exclude_none=True))
+    finally:
+        conn.close()
+    return read_settings()
 
 
 @app.post("/api/lookup-user")
