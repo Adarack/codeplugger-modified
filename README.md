@@ -185,8 +185,13 @@ as `FN42`. It starts as your DMR ID's town. Distances are measured from the cent
 US Census Bureau's Gazetteer files (public domain), which the app downloads once (about 3 MB) and keeps in its data
 folder. Where a list gives a repeater's own coordinates, those are used instead. Villages are placed at the town they
 are in, and New York City and Boston neighbourhoods at their city. Repeaters that cannot be placed, such as portable
-ones or ones named after a mountain, are still shown, marked "? mi". The app never asks a repeater site for nearby
-repeaters: it filters the states you downloaded.
+ones or ones named after a mountain, are marked "? mi"; tick "Hide repeaters whose distance is unknown" (the
+default) to leave them out. The app never asks a repeater site for nearby repeaters: it filters the states you
+downloaded.
+
+**Ham bands only.** DMR repeaters whose receive or transmit frequency falls outside the 2m (144–148 MHz) or 70cm
+(420–450 MHz) amateur bands, usually because of a wrong offset in the listing, are left out, and the search says how
+many.
 
 **RadioID files** are downloaded only when you press a button or look up a new DMR ID, reused for 24 hours and then deleted.
 Only the states you picked and the IDs you looked up are kept. The contact list is for your own radio: don't share it.

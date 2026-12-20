@@ -654,9 +654,11 @@
           <div style="flex:2"><label for="origin">Of</label>
             <input type="text" id="origin" maxlength="80" placeholder="Town, State or grid square, e.g. Boxford, MA or FN42" onchange="saveDistance()"></div>
         </div>
+        <label class="mt-1"><input type="checkbox" id="hideUnknown" checked onchange="saveDistance()">
+          Hide repeaters whose distance is unknown (portable, mobile, or named after a mountain)</label>
         <p class="muted">Distances are measured from the centre of each repeater's town, using US Census data that is downloaded once
           (about 3 MB), or from the repeater's own location when its list has one. Repeaters that can't be placed are still shown,
-          marked "? mi".</p>
+          marked "? mi", unless you tick the box above.</p>
       </section>
 
       <!-- STEP 3 -->
@@ -966,7 +968,8 @@
         .catch(() => listMessage('Could not save your DMR ID and states.', true));
     }
     function distanceLimit() {
-      return { origin: qs('#origin').value.trim(), max_miles: Math.max(0, parseInt(qs('#maxMiles').value, 10) || 0) };
+      return { origin: qs('#origin').value.trim(), max_miles: Math.max(0, parseInt(qs('#maxMiles').value, 10) || 0),
+               hide_unknown: qs('#hideUnknown').checked };
     }
     function saveDistance() { saveSettings(distanceLimit()); }
     function milesText(r) {
@@ -978,6 +981,7 @@
       try { saved = await api('/api/settings'); } catch { listMessage('Could not read your saved DMR ID and states.', true); }
       qs('#origin').value = saved.origin || '';
       qs('#maxMiles').value = saved.max_miles || '';
+      qs('#hideUnknown').checked = saved.hide_unknown !== false;
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
@@ -1228,7 +1232,10 @@
           body: JSON.stringify({ locations, networks, ...distanceLimit() })
         });
         repeaterData = data.repeaters || [];
-        if (data.missing_states.length) setError('searchError', `No DMR repeaters saved for ${data.missing_states.join(', ')}. Press “Download DMR repeaters” above.`);
+        const notes = [];
+        if (data.missing_states.length) notes.push(`No DMR repeaters saved for ${data.missing_states.join(', ')}. Press “Download DMR repeaters” above.`);
+        if (data.out_of_band) notes.push(`${data.out_of_band} repeater${data.out_of_band === 1 ? ' was' : 's were'} left out because a frequency is outside the 2m and 70cm ham bands, usually a wrong offset in the listing.`);
+        if (notes.length) setError('searchError', notes.join(' '));
         renderRepeaters();
         show(qs('#repeaterResults'));
       } catch (e) {

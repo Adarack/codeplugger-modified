@@ -58,41 +58,49 @@ def _city_abbrev(city: str, max_len: int = 9) -> str:
     return clean[:max_len]
 
 
+def freq_start(rx: float, places: int) -> str:
+    """The frequency cut, not rounded, to this many decimals: 441.325 gives "441", "441.3", "441.32"."""
+    text = f"{rx:.4f}"
+    point = text.index(".")
+    return text[:point + 1 + places] if places else text[:point]
+
+
+def freq_label(rx: float, others: list[float]) -> str:
+    """
+    The start of a frequency, long enough to tell it from the town's other repeaters:
+    "443" when it is the only one in that MHz, "443.3" when another is in 443.
+    """
+    others = [round(f, 4) for f in others if round(f, 4) != round(rx, 4)]
+    places = next((n for n in range(5) if all(freq_start(rx, n) != freq_start(f, n) for f in others)), 4)
+    label = freq_start(rx, places)
+    return label.rstrip("0").rstrip(".") if "." in label else label
+
+
 def _freq_suffix(rx_freq: float) -> str:
     """Return the 3-digit fractional suffix used in channel names, e.g. '975'."""
     frac = round(rx_freq % 1 * 1000) % 1000
     return f"{frac:03d}"
 
 
-def make_channel_name(city: str, rx_freq: float, tg_id: int, timeslot: int,
-                      use_freq: bool = True, tg_desc: str = "") -> str:
+def _fit(city: str, freq: str, end: str) -> str:
+    """{city}{freq}{end} in MAX_NAME_LEN chars, shortening the town first, then the decimal point."""
+    if len(freq) + len(end) >= MAX_NAME_LEN:
+        freq = freq.replace(".", "")
+    city_part = _city_abbrev(city, max(1, MAX_NAME_LEN - len(freq) - len(end)))
+    return (city_part + freq + end)[:MAX_NAME_LEN]
+
+
+def make_channel_name(city: str, freq: str, tg_id: int, timeslot: int, tg_desc: str = "") -> str:
     """
-    Build a channel name ≤ MAX_NAME_LEN chars.
-
-    Format: {city}{freq} {tg}  (with freq only when use_freq=True)
-
-    The city abbreviation is shortened as needed to fit all components.
+    Build a channel name ≤ MAX_NAME_LEN chars: {city}{freq} {tg}, e.g. "Gunst443 WW".
+    freq is the start of the frequency from freq_label, or "" when the town has one repeater.
     """
-    tg_sfx = " " + tg_abbrev(tg_id, tg_desc)        # 1 + ≤6 chars
-
-    available_for_city_freq = MAX_NAME_LEN - len(tg_sfx)
-    freq_str = _freq_suffix(rx_freq) if use_freq else ""
-    city_max = available_for_city_freq - len(freq_str)
-    city_part = _city_abbrev(city, max(1, city_max))
-
-    return (city_part + freq_str + tg_sfx)[:MAX_NAME_LEN]
+    return _fit(city, freq, " " + tg_abbrev(tg_id, tg_desc))   # 1 + ≤6 chars
 
 
-def make_zone_name(city: str, rx_freq: float, network: str,
-                   use_freq: bool = True) -> str:
-    """Zone name for display — up to MAX_NAME_LEN chars."""
-    prefix = network_prefix(network)
-    freq_str = _freq_suffix(rx_freq) if use_freq else ""
-    # 1 for the space between freq/city and prefix
-    avail_city = MAX_NAME_LEN - len(freq_str) - 1 - len(prefix)
-    city_part = _city_abbrev(city, max(1, avail_city))
-    name = f"{city_part}{freq_str} {prefix}" if use_freq else f"{city_part} {prefix}"
-    return name[:MAX_NAME_LEN]
+def make_zone_name(city: str, freq: str, network: str) -> str:
+    """Zone name ≤ MAX_NAME_LEN chars: {city}{freq} {network}, e.g. "Gunsto443 BM"."""
+    return _fit(city, freq, " " + network_prefix(network))
 
 
 def make_rx_group_name(city: str, rx_freq: float, network: str,
@@ -178,9 +186,13 @@ class CodeplugBuilder:
         for r in repeaters_sorted:
             city_counts[r.city] = city_counts.get(r.city, 0) + 1
 
+        town_freqs: dict[str, list[float]] = {}
+        for r in repeaters_sorted:
+            town_freqs.setdefault(r.city, []).append(r.rx_freq)
+
         for rep in repeaters_sorted:
-            use_freq = city_counts[rep.city] > 1
-            self._process_repeater(rep, use_freq=use_freq)
+            freq = freq_label(rep.rx_freq, town_freqs[rep.city]) if city_counts[rep.city] > 1 else ""
+            self._process_repeater(rep, freq)
 
         if self.req.include_hotspot and self.req.hotspot_talkgroup_ids:
             self._build_hotspot_zone()
@@ -210,7 +222,7 @@ class CodeplugBuilder:
             name = f"{prefix} {tg_id}"[:MAX_NAME_LEN]
         return name
 
-    def _process_repeater(self, rep: Repeater, use_freq: bool) -> None:
+    def _process_repeater(self, rep: Repeater, freq: str) -> None:
         """Build contacts, RX group, channels, and zone for one repeater."""
         prefix = network_prefix(rep.network)
 
@@ -236,7 +248,7 @@ class CodeplugBuilder:
             if cname not in contact_names:
                 contact_names.append(cname)
 
-        zone_name = make_zone_name(rep.city, rep.rx_freq, rep.network, use_freq)
+        zone_name = make_zone_name(rep.city, freq, rep.network)
 
         # --- RX Group (one per repeater, one contact per talkgroup) ---
         # Currently unused: a single shared RX group works fine when GroupCall
@@ -257,7 +269,7 @@ class CodeplugBuilder:
             bm_name = self.bm_talkgroups.get(tg.id, "")
             desc = bm_name or tg.description
             cname = self._contact_name(prefix, tg.id, desc)
-            ch_name = make_channel_name(rep.city, rep.rx_freq, tg.id, tg.timeslot, use_freq, desc)
+            ch_name = make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc)
 
             # Disambiguate duplicate channel names (shouldn't happen normally)
             base = ch_name
@@ -296,7 +308,7 @@ class CodeplugBuilder:
                     dmr_id=DISCONNECT_TG,
                     call_type="Group Call",
                 )
-            disc_ch_name = make_channel_name(rep.city, rep.rx_freq, DISCONNECT_TG, 2, use_freq, "Disconnect")
+            disc_ch_name = make_channel_name(rep.city, freq, DISCONNECT_TG, 2, "Disconnect")
             # Disambiguate
             base = disc_ch_name
             counter = 2

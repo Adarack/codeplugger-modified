@@ -32,7 +32,7 @@ from typing import List, Literal, Optional
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import fetchers, keys, places, repeater_db, user_lists
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import _STATE_ABBREV, CodeplugBuilder
+from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
@@ -68,6 +68,7 @@ class Settings(BaseModel):
     states: Optional[List[str]] = Field(default=None, max_length=len(_STATE_ABBREV))
     origin: Optional[str] = Field(default=None, max_length=80)
     max_miles: Optional[int] = Field(default=None, ge=0, le=3000)
+    hide_unknown: Optional[bool] = None
 
     @field_validator("states")
     @classmethod
@@ -97,6 +98,7 @@ class Location(BaseModel):
 class DistanceLimit(BaseModel):
     origin: str = Field(default="", max_length=80)  # "Town, State" or a grid square; empty means no distances
     max_miles: int = Field(default=0, ge=0, le=3000)  # 0 means no limit
+    hide_unknown: bool = False  # with a limit, also leave out repeaters that cannot be placed
 
 
 class SearchRepeatersRequest(DistanceLimit):
@@ -124,6 +126,7 @@ class RepeaterInfo(BaseModel):
 class SearchRepeatersResponse(BaseModel):
     repeaters: List[RepeaterInfo]
     missing_states: List[str] = []  # nothing saved for these yet
+    out_of_band: int = 0  # left out: a frequency is outside the 2m and 70cm ham bands
 
 
 class ManualTG(BaseModel):
@@ -214,7 +217,8 @@ def read_settings():
     finally:
         conn.close()
     return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
-            "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0)}
+            "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
+            "hide_unknown": saved.get("hide_unknown", True)}
 
 
 @app.put("/api/settings")
@@ -254,11 +258,7 @@ def _city_abbrev(city: str, max_len: int = 12) -> str:
     return re.sub(r"['\-\. ]", "", city)[:max_len]
 
 
-def _freq_start(rx: float, places: int) -> str:
-    """The frequency cut, not rounded, to this many decimals: 441.325 gives "441", "441.3", "441.32"."""
-    text = f"{rx:.4f}"
-    point = text.index(".")
-    return text[:point + 1 + places] if places else text[:point]
+_freq_start = freq_start
 
 
 def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
@@ -511,8 +511,10 @@ def _distances(req: DistanceLimit):
 
 
 def _too_far(distance: Optional[float], req: DistanceLimit) -> bool:
-    """Repeaters that cannot be placed are kept, so nothing disappears without a reason."""
-    return bool(req.max_miles) and distance is not None and distance > req.max_miles
+    """Repeaters that cannot be placed are kept unless the user asked to hide them."""
+    if not req.max_miles:
+        return False
+    return req.hide_unknown if distance is None else distance > req.max_miles
 
 
 def _repeaters_in(state: str) -> list[Repeater]:
@@ -535,11 +537,15 @@ def search_repeaters(req: SearchRepeatersRequest):
     distance_of = _distances(req)
     distances: dict[str, Optional[float]] = {}
     missing: list[str] = []
+    out_of_band = 0
     for state in unique_states:
         saved = _repeaters_in(state)
         if not saved:
             missing.append(state)
         for r in saved:
+            if not user_lists.in_ham_bands(r.rx_freq, r.tx_freq):
+                out_of_band += 1  # lists saved before this check was added can still hold them
+                continue
             if req.networks and not network_groups(r.network) & set(req.networks):
                 continue
             key = _repeater_key(r)
@@ -591,7 +597,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             distance_miles=distances.get(_repeater_key(r)),
         ))
 
-    return {"repeaters": result, "missing_states": missing}
+    return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band}
 
 
 @app.post("/api/generate")
@@ -613,7 +619,7 @@ def generate(req: GenerateRequest):
     for state in unique_states:
         for r in _repeaters_in(state):
             key = _repeater_key(r)
-            if key not in seen:
+            if key not in seen and user_lists.in_ham_bands(r.rx_freq, r.tx_freq):
                 all_repeaters.append(r)
                 seen.add(key)
 
