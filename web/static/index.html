@@ -937,6 +937,28 @@
     // State
     // -------------------------------------------------------------------------
     let userCallsign = '';
+
+    // Your DMR ID and states are kept in this browser, so the page remembers them next time.
+    const SETTINGS = 'codeplugger.settings';
+    let settingsRestored = false;  // don't overwrite them before they are read back
+    function readSettings() {
+      try { return JSON.parse(localStorage.getItem(SETTINGS)) || {}; } catch { return {}; }
+    }
+    function saveSettings(changes) {
+      if (!settingsRestored) return;
+      try { localStorage.setItem(SETTINGS, JSON.stringify({ ...readSettings(), ...changes })); } catch {}
+    }
+    function restoreSettings() {
+      const saved = readSettings();
+      (Array.isArray(saved.states) ? saved.states : []).forEach(s => {
+        if (Array.from(qs('#stateSelect').options).some(o => o.value === s)) addState(s);
+      });
+      settingsRestored = true;
+      if (Number.isInteger(saved.dmrId)) {
+        qs('#dmrId').value = saved.dmrId;
+        lookupUser();  // the app keeps looked-up IDs, so this does not download anything again
+      }
+    }
     let repeaterData = [];
     let analogData = [];
     let tgData = {};
@@ -979,6 +1001,7 @@
       try {
         const data = await api('/api/lookup-user', { method: 'POST', body: JSON.stringify({ dmr_id: id }) });
         userCallsign = data.callsign;
+        saveSettings({ dmrId: id });
         qs('#uiCallsign').textContent = data.callsign;
         qs('#uiName').textContent = data.name;
         qs('#uiLocation').textContent = data.city + ', ' + data.state;
@@ -1442,6 +1465,7 @@
 
     function updateSummary() {
       const states     = getSelectedStates();
+      saveSettings({ states });
       const repChecked = qsa('.rep-cb:checked');
       const anaChecked = qsa('.analog-cb:checked');
       const tgChecked  = qsa('.tg-cb:checked').length + getManualTgs().length;
@@ -1590,6 +1614,7 @@
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     api('/api/keys').then(showKeys).catch(() => {});
     loadTalkgroups();
+    restoreSettings();
     updateSummary();
   </script>
 </body>
