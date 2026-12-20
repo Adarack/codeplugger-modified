@@ -17,8 +17,10 @@ from .builder import _STATE_ABBREV
 MAX_BYTES = 12 * 1024 * 1024
 
 _STATES = {name.lower(): name for name in _STATE_ABBREV}
-_ANALOG_BANDS = ((144.0, 148.0), (420.0, 450.0))   # what the analog search offers
-_RADIO_BANDS = ((136.0, 174.0), (400.0, 480.0))    # what the DM-32UV can tune
+# The 2m and 70cm amateur bands. The DM-32UV tunes 136-174 and 400-480 MHz, but transmitting
+# outside these bands is not allowed, so listings with an offset that leaves them are dropped.
+HAM_BANDS = ((144.0, 148.0), (420.0, 450.0))
+_ANALOG_BANDS = HAM_BANDS
 _TALKGROUP = re.compile(
     r"(?:Time\s*Slot|TS)\s*#?\s*([12])\s*[-,:]?\s*(?:Group\s*Call|TG)\s*#?\s*(\d{1,8})\s*[=-]?\s*([^\n]*)", re.I)
 
@@ -53,6 +55,11 @@ def _state(value) -> str:
 
 def _within(freq: float, bands) -> bool:
     return any(lo <= freq <= hi for lo, hi in bands)
+
+
+def in_ham_bands(rx: float, tx: float) -> bool:
+    """Both frequencies are in the 2m or 70cm amateur band."""
+    return _within(rx, HAM_BANDS) and _within(tx, HAM_BANDS)
 
 
 def _repeaterbook(row: dict) -> dict | None:
@@ -143,7 +150,7 @@ def _dmr(rx, offset, color, call, city, state, country, network, groups, lat=Non
     if rx is None or offset is None or not call or not (color.isdigit() and int(color) <= 15):
         return None
     tx = round(rx + offset, 5)
-    if not (_within(rx, _RADIO_BANDS) and _within(tx, _RADIO_BANDS)):
+    if not in_ham_bands(rx, tx):
         return None
     return {"callsign": call, "city": _text((city or "").split(",")[0]), "state": _state(state),
             "country": _text(country), "network": _text(network), "rx_freq": rx, "tx_freq": tx,

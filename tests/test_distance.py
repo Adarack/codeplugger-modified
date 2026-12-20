@@ -118,3 +118,11 @@ def test_distance_settings_are_saved():
     saved = client.get("/api/settings").json()
     assert (saved["origin"], saved["max_miles"]) == ("Boxford, MA", 40)
     assert client.put("/api/settings", json={"max_miles": -1}).status_code == 422
+
+
+def test_unknown_distances_hidden_only_when_asked():
+    from web.app import DistanceLimit, _too_far
+    keep, hide = DistanceLimit(origin="FN42", max_miles=40), DistanceLimit(origin="FN42", max_miles=40, hide_unknown=True)
+    assert not _too_far(None, keep) and _too_far(None, hide)
+    assert _too_far(41, keep) and not _too_far(39.9, hide)
+    assert not _too_far(None, DistanceLimit(origin="FN42", hide_unknown=True))  # no limit: nothing hidden

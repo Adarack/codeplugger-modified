@@ -175,7 +175,7 @@ def test_best_export_has_no_warning_and_chirp_points_to_it():
 
 
 def test_settings_are_saved_on_the_server():
-    assert client.get("/api/settings").json() == {"dmr_id": None, "states": [], "origin": "", "max_miles": 0}
+    assert client.get("/api/settings").json() == {"dmr_id": None, "states": [], "origin": "", "max_miles": 0, "hide_unknown": True}
     assert client.put("/api/settings", json={"dmr_id": 3100001}).status_code == 200
     r = client.put("/api/settings", json={"states": ["Vermont", "Maine", "Vermont"]}).json()
     assert (r["dmr_id"], r["states"]) == (3100001, ["Vermont", "Maine"])
@@ -227,3 +227,24 @@ def test_talk_group_file_is_alphabetical():
     plug = Codeplug(contacts=contacts, rx_groups=[], channels=[], zones=[])
     rows = [line.split(",") for line in csv_export.write_talk_groups_csv(plug).splitlines()[1:]]
     assert [(r[0], r[1]) for r in rows] == [("1", "local"), ("2", "Local"), ("3", "North America"), ("4", "Worldwide")]
+
+
+def test_dmr_outside_ham_bands_is_dropped():
+    from codeplug import user_lists
+    assert user_lists.in_ham_bands(146.94, 146.34) and user_lists.in_ham_bands(443.35, 448.35)
+    assert not user_lists.in_ham_bands(446.0, 451.0) and not user_lists.in_ham_bands(162.55, 162.55)
+    row = dict(color=1, call="W1ZZZ", city="Town", state="MA", country="United States", network="BM", groups={})
+    assert user_lists._dmr(446.0, 5.0, **row) is None
+    assert user_lists._dmr(446.0, -5.0, **row)["tx_freq"] == 441.0
+
+
+def test_dmr_names_use_the_start_of_the_frequency():
+    from codeplug.builder import freq_label, make_channel_name, make_zone_name, MAX_NAME_LEN
+    assert freq_label(443.36, [443.36, 442.875]) == "443"
+    assert freq_label(443.35, [443.35, 443.9]) == "443.3"
+    assert freq_label(146.94, [146.94, 146.94]) == "146"
+    assert make_zone_name("Gunstock Mtn", "443", "BrandMeister") == "Gunsto443 BM"
+    assert make_zone_name("Gunstock Mtn", "", "BrandMeister") == "GunstockM BM"
+    assert make_channel_name("Gunstock Mtn", "442", 91, 1, "Worldwide") == "Gunsto442 WW"
+    for freq in ("443.35", "443.375"):
+        assert len(make_channel_name("Bow", freq, 310, 1, "TAC 310")) <= MAX_NAME_LEN
