@@ -211,3 +211,10 @@ def test_repeaters_in_both_lists_are_labelled_and_export_can_pick_one_mode():
     assert kinds("analog") == ({"Analog"}, False)
     assert client.post("/api/generate", json={**body, "export": "analog", "selected_analog": []}).status_code == 400
     assert client.post("/api/generate", json={**body, "export": "neither"}).status_code == 422
+
+
+def test_analog_names_use_the_start_of_the_frequency():
+    from web.app import _analog_names
+    raw = [{"city": c, "rx": f} for c, f in (("Bridgeport", 441.7), ("Bridgeport", 146.61), ("Bridgeport", 441.3),
+                                              ("Bridgeport", 441.325), ("Bridgeport", 146.61), ("Mendon", 146.61))]
+    assert _analog_names(raw) == ["Bridgep441.7", "Bridgepor146", "Bridgep441.3", "Bridge441.32", "Bridgepo146b", "Mendon"]
