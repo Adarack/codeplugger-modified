@@ -117,7 +117,7 @@ def test_delete_removes_only_that_list():
 
 
 @pytest.mark.parametrize("raw,text", [
-    (b"a,b\n1,2\n", "not a RepeaterBook"), (b"", "not a RepeaterBook"), (b"\x00\xff\xfe", "not a"),
+    (b"a,b\n1,2\n", "not a RepeaterBook"), (b"", "not a RepeaterBook"), (b"\x00\xff\xfe", "not a RepeaterBook"),
     (b"Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq\n", "CHIRP"),
     (RB.split(b"\r\n")[0] + b"\r\n", "No usable"),
 ])

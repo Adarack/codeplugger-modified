@@ -21,6 +21,9 @@ _TALKGROUP = re.compile(
     r"(?:Time\s*Slot|TS)\s*#?\s*([12])\s*[-,:]?\s*(?:Group\s*Call|TG)\s*#?\s*(\d{1,8})\s*[=-]?\s*([^\n]*)", re.I)
 
 
+_NOT_A_LIST = "This is not a RepeaterBook CSV or a RadioID repeater CSV."
+
+
 class ListError(ValueError):
     """A problem with the file, worded for the user."""
 
@@ -93,6 +96,8 @@ _KINDS = {
 
 def parse(raw: bytes) -> tuple[str, list[dict], int]:
     """Return (kind, rows, number of unusable rows)."""
+    if b"\0" in raw:  # not text; Python versions disagree on how csv treats this
+        raise ListError(_NOT_A_LIST)
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -105,7 +110,7 @@ def parse(raw: bytes) -> tuple[str, list[dict], int]:
                             "Use RepeaterBook's plain CSV export instead.")
         kind = next((k for k, (need, _) in _KINDS.items() if need <= columns), None)
         if kind is None:
-            raise ListError("This is not a RepeaterBook CSV or a RadioID repeater CSV.")
+            raise ListError(_NOT_A_LIST)
         rows, unusable = [], 0
         for row in reader:
             parsed = _KINDS[kind][1](row)
