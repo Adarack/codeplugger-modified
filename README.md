@@ -177,7 +177,7 @@ you picked. Downloads run only when you press a button.
 | Site | What you need | What it adds |
 |---|---|---|
 | [RadioID](https://radioid.net/data-access-guide) | A free personal key. Optional for now. | DMR repeaters with networks and talkgroups, your own DMR ID, and an optional contact list. Uses RadioID's daily files, not its API. |
-| [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | A token, and the User-Agent RepeaterBook approved for this app | Analog repeaters, deleted after 24 hours |
+| [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Analog repeaters, deleted after 24 hours |
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
 
 **RadioID files** are downloaded only when you press a button or look up a new DMR ID, reused for 24 hours and then deleted.
@@ -186,7 +186,8 @@ Only the states you picked and the IDs you looked up are kept. The contact list 
 **RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
 cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under
 [API Apps and Tokens](https://www.repeaterbook.com/user/api_apps.php), and don't share it. If this app is not listed there yet,
-upload a CSV you exported instead. Downloaded results are deleted after 24 hours, as RepeaterBook requires. Channels you
+upload a CSV you exported instead. The app identifies itself with the User-Agent RepeaterBook approved for it. A modified
+copy needs its own approval: change `REPEATERBOOK_USER_AGENT` in `codeplug/fetchers.py` to the one approved for it. Downloaded results are deleted after 24 hours, as RepeaterBook requires. Channels you
 put in your own codeplug can stay there.
 
 The app limits its own RepeaterBook requests: at most 10 in any 24 hours, and only one for each state, even if it fails or you
@@ -199,7 +200,7 @@ a key the app contacts BrandMeister only after you press the download button.
 Keys are kept in `keys.json` in the data folder, readable only by the account that runs the app. They are never sent back
 to the page. There is no login, so anyone who can open the page can use, replace or remove them: keep the app on your own
 network. You can set keys in the environment instead, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN`
-with `REPEATERBOOK_USER_AGENT`, and `BM_API_KEY`.
+and `BM_API_KEY`.
 
 ---
 

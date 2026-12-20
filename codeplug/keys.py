@@ -19,7 +19,6 @@ KEYS_PATH = DATA_DIR / "keys.json"
 NAMES = {
     "radioid":                 "RADIOID_API_KEY",
     "repeaterbook":            "REPEATERBOOK_API_TOKEN",
-    "repeaterbook_user_agent": "REPEATERBOOK_USER_AGENT",
     "brandmeister":            "BM_API_KEY",
 }
 
@@ -59,10 +58,9 @@ def get(name: str) -> str:
 def save(values: dict[str, str]) -> None:
     """Save keys. An empty value removes that key."""
     for name, value in values.items():
-        allowed = r"[ -~]{0,300}" if name.endswith("user_agent") else r"[!-~]{0,4096}"
-        if name not in NAMES or not re.fullmatch(allowed, value):
+        if name not in NAMES or not re.fullmatch(r"[!-~]{0,4096}", value):
             raise ValueError("That does not look like a valid key.")
-    data = {k: v for k, v in {**_saved(), **values}.items() if v}
+    data = {k: v for k, v in {**_saved(), **values}.items() if v and k in NAMES}  # drops old settings
     KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary = KEYS_PATH.with_suffix(".tmp")
     temporary.unlink(missing_ok=True)
