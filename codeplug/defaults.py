@@ -197,6 +197,20 @@ NETWORK_ALIASES: dict[str, list[str]] = {
 }
 
 
+def network_groups(network: str) -> set[str]:
+    """Which of the page's network choices a free-text network name belongs to."""
+    groups = set()
+    if re.search(r"brand\s*m|\bBM\b", network, re.I):
+        groups.add("BrandMeister")
+    if re.search(r"\bMARC\b", network, re.I):
+        groups.add("DMR-MARC")
+    if re.search(r"tri-?state", network, re.I):
+        groups.add("Tristate")
+    if re.search(r"chicago|chi-dmr|DMR-IL", network, re.I):
+        groups.add("ChicagoLand-CC")
+    return groups or {"Other"}  # includes repeaters with no network listed
+
+
 def expand_networks(selected: list[str]) -> list[str]:
     """Expand UI/CLI network names to all RadioID ipsc_network variants."""
     out: list[str] = []

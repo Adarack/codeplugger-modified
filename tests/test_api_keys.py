@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from codeplug import brandmeister, keys, repeater_db
+from codeplug import brandmeister, keys, radioid as radioid_files, repeater_db
 from codeplug.defaults import network_prefix
 from web.app import app
 
@@ -20,6 +20,7 @@ def site(tmp_path, monkeypatch):
     """Fake internet. Set .answer to a function of the request; .seen records requests."""
     monkeypatch.setattr(repeater_db.get_connection, "__defaults__", (tmp_path / "repeaters.db",))
     monkeypatch.setattr(keys, "KEYS_PATH", tmp_path / "data" / "keys.json")
+    monkeypatch.setattr(radioid_files, "CACHE_DIR", tmp_path / "radioid-files")
     monkeypatch.setattr(brandmeister, "_DEVICES_CACHE", tmp_path / "devices.json")
     monkeypatch.setattr(brandmeister, "_TALKGROUPS_CACHE", tmp_path / "talkgroups.json")
 
@@ -40,13 +41,26 @@ def site(tmp_path, monkeypatch):
 
 def radioid(**changes):
     row = {"callsign": "W1EEE", "city": "Far", "state": "Vermont", "country": "United States", "frequency": "441.00000",
-           "offset": "+5.000", "color_code": 2, "ipsc_network": "NEDECN", "status": "on-air",
+           "offset": "+5.000", "color_code": 2, "ipsc_network": "NEDECN", "status": "ACTIVE",
            "talkgroups": [{"talkgroup": 8802, "timeslot": 2, "description": "Region"}], **changes}
     return row
 
 
 def pages(*rows):
     return lambda request: httpx.Response(200, json={"page": 1, "pages": 1, "count": len(rows), "results": list(rows)})
+
+
+PEOPLE = ("RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n"
+          "1234567,W1ZZZ,José,\"Long, Name Of Someone\",Town,Vermont,United States\n"
+          "1234568,W1YYY,Al,,Lake,Maine,United States\n"
+          "1234569,VE1ZZZ,Bo,,Town,Vermont,Canada\n"
+          "x,W1BAD,Bad,,Town,Vermont,United States\n")
+
+
+def files(*rows, people=PEOPLE):
+    """RadioID's two daily files."""
+    return lambda request: (httpx.Response(200, text=people) if request.url.path == "/static/user.csv"
+                            else httpx.Response(200, json={"rptrs": list(rows)}))
 
 
 def book(**changes):
@@ -92,7 +106,7 @@ def test_other_sites_cannot_change_keys_or_start_downloads(site):
 
 
 def test_radioid_download_and_search(site):
-    site.answer = pages(radioid(), radioid(callsign="W1OFF", status="off-air"), radioid(callsign="W1BAD", color_code=None))
+    site.answer = files(radioid(), radioid(callsign="W1OFF", status="INACTIVE"), radioid(callsign="W1BAD", color_code=None))
     save("radioid")
     assert fetch("radioid").json()["messages"] == [{"text": "Vermont: 1 repeaters saved from RadioID.", "error": False}]
     assert site.seen[0].headers["X-API-Token"] == "secret-key"
@@ -103,18 +117,22 @@ def test_radioid_download_and_search(site):
 
 
 def test_radioid_works_without_a_key(site):
-    site.answer = pages(radioid())
+    site.answer = files(radioid())
     assert not fetch("radioid").json()["messages"][0]["error"]
     assert "X-API-Token" not in site.seen[0].headers
 
 
+def forget_files():
+    for f in radioid_files.CACHE_DIR.glob("*"):
+        f.unlink()
+
+
 def test_new_download_drops_repeaters_that_are_gone_but_an_empty_answer_changes_nothing(site):
-    site.answer = pages(radioid(), radioid(callsign="W1OLD"))
-    fetch("radioid")
-    site.answer = pages(radioid())
-    fetch("radioid")
-    site.answer = pages()
-    assert fetch("radioid").json()["messages"][0]["error"]
+    for rows in ((radioid(), radioid(callsign="W1OLD")), (radioid(),), (radioid(state="Maine"),)):
+        site.answer = files(*rows)
+        forget_files()
+        last = fetch("radioid").json()["messages"][0]
+    assert last["error"]
     assert client.get("/api/data").json()["lists"][0]["count"] == 1
 
 
@@ -130,9 +148,9 @@ def test_a_failure_stops_the_run_and_keeps_the_key_private(site, response, text)
     assert len(site.seen) == 1 and text in r.json()["messages"][0]["text"] and "secret-key" not in r.text
 
 
-def test_live_search_reports_a_refused_key(site):
+def test_lookup_reports_a_refused_key(site):
     site.answer = lambda request: httpx.Response(401)
-    r = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Vermont"}]})
+    r = client.post("/api/lookup-user", json={"dmr_id": 1234567})
     assert r.status_code == 502 and "refused" in r.json()["detail"]
 
 
@@ -187,7 +205,8 @@ def test_brandmeister_download_fills_the_talkgroup_list(site):
 
 def test_bad_brandmeister_key_does_not_break_search(site):
     save("brandmeister")
-    site.answer = lambda request: pages(radioid(ipsc_network="BrandMeister"))(request) if "radioid" in request.url.host else httpx.Response(401)
+    site.answer = lambda request: files(radioid(ipsc_network="BrandMeister"))(request) if "radioid" in request.url.host else httpx.Response(401)
+    fetch("radioid")
     r = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Vermont"}]})
     assert r.status_code == 200 and len(r.json()["repeaters"]) == 1
 
@@ -301,11 +320,73 @@ def test_retry_after_can_be_a_date():
     assert _retry_after("Thu, 01 Jan 1970 02:00:00 GMT", 0) == 7200
 
 
-def test_limits_do_not_affect_radioid(site):
-    site.answer = pages(radioid())
-    for _ in range(12):
-        fetch("radioid")
-    assert len(site.seen) == 12
+# --- RadioID files ---
+
+def test_file_is_downloaded_once_a_day_then_deleted(site):
+    import os
+    import time
+    site.answer = files(radioid(), radioid(state="Maine"))
+    for states in (["Vermont"], ["Maine"], ["Vermont", "Maine"]):
+        assert not any(m["error"] for m in fetch("radioid", {"states": states}).json()["messages"])
+    assert [str(r.url) for r in site.seen] == ["https://radioid.net/static/rptrs.json"]
+    path = radioid_files.CACHE_DIR / "rptrs.json"
+    os.utime(path, (time.time() - 24 * 3600 - 5,) * 2)
+    client.get("/api/health")
+    assert not path.exists() and len(site.seen) == 1
+    fetch("radioid")
+    assert len(site.seen) == 2
+
+
+def test_broken_download_is_not_kept(site):
+    for bad in (httpx.Response(200, text="<html>"), httpx.Response(200, json=[]), httpx.Response(200, json={"rptrs": [1]})):
+        site.answer = lambda request: bad
+        assert fetch("radioid").json()["messages"][0]["error"]
+        assert not list(radioid_files.CACHE_DIR.glob("*"))
+
+
+def test_talkgroups_come_from_the_notes_when_none_are_listed(site):
+    site.answer = files(radioid(talkgroups=[], map_info="Time Slot #1 - Group Call 3 = North America<br>Time Slot #2 - Group Call 9"))
+    fetch("radioid")
+    found = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Vermont"}]}).json()["repeaters"]
+    assert found[0]["timeslot_summary"] == "TS1:3, TS2:9"
+
+
+def test_own_id_is_looked_up_once(site):
+    site.answer = files()
+    for _ in range(2):
+        r = client.post("/api/lookup-user", json={"dmr_id": 1234567}).json()
+        assert (r["callsign"], r["name"], r["state"]) == ("W1ZZZ", "José Long, Name Of Someone", "Vermont")
+        forget_files()
+    assert len(site.seen) == 1
+    assert client.post("/api/lookup-user", json={"dmr_id": 999}).status_code == 404
+
+
+def test_contact_list(site):
+    import csv
+    import io
+    import zipfile
+    site.answer = files()
+    assert texts(fetch("radioid_contacts", {"states": ["Vermont", "Maine"]})) == (
+        "Vermont: 1 contacts saved from RadioID. Maine: 1 contacts saved from RadioID.")
+    body = {"locations": [{"city": "", "state": "Vermont"}], "dmr_id": 1234567, "callsign": "W1ZZZ", "city": "", "state": "Vermont",
+            "networks": [], "selected_repeaters": [], "hotspot_tg_ids": [91], "initials": "ZZ"}
+    for wanted in (False, True):
+        z = zipfile.ZipFile(io.BytesIO(client.post("/api/generate", json={**body, "include_contacts": wanted}).content))
+        assert ("digital_contacts.csv" in z.namelist()) == wanted == ("RadioID.net: https" in z.read("README.txt").decode())
+    rows = list(csv.reader(io.StringIO(z.read("digital_contacts.csv").decode())))
+    assert rows == [["No.", "ID", "Repeater", "Name", "City", "Province", "Country", "Remark", "Type", "Alert Call"],
+                    ["1", "1234567", "W1ZZZ", "Jose Long Name O", "Town", "Vermont", "United States", "", "Private Call", "0"]]
+
+
+@pytest.mark.parametrize("network,groups", [
+    ("BM, DMR-MARC, M17", {"BrandMeister", "DMR-MARC"}), ("BrandMesiter", {"BrandMeister"}), ("NEDECN", {"Other"}), ("", {"Other"}),
+    ("Not listed", {"Other"}), ("TriStateDMR", {"Tristate"}), ("Chicagoland C-Bridge", {"ChicagoLand-CC"}), ("MARC", {"DMR-MARC"})])
+def test_network_choices(site, network, groups):
+    site.answer = files(radioid(ipsc_network=network))
+    fetch("radioid")
+    for choice in ("BrandMeister", "DMR-MARC", "Tristate", "ChicagoLand-CC", "Other"):
+        r = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Vermont"}], "networks": [choice]}).json()
+        assert bool(r["repeaters"]) == (choice in groups) and r["missing_states"] == []
 
 
 # --- RepeaterBook credit ---
@@ -339,7 +420,7 @@ def test_repeaterbook_data_is_credited_in_results_and_codeplug(site):
 def brandmeister_site(request):
     path = request.url.path
     if "radioid" in request.url.host:
-        return pages(radioid(talkgroups=[], ipsc_network="BrandMeister"))(request)
+        return files(radioid(talkgroups=[], ipsc_network="BrandMeister"))(request)
     if path.endswith("/device/"):
         return httpx.Response(200, json=[{"id": 7, "callsign": "W1EEE", "tx": "441", "rx": "446"}])
     if "/device/7/" in path:
@@ -352,6 +433,7 @@ def test_brandmeister_works_without_a_key_after_the_user_asks(site):
     import io
     import zipfile
     site.answer = brandmeister_site
+    fetch("radioid")
     body = {"locations": [{"city": "", "state": "Vermont"}]}
 
     # Nothing goes to BrandMeister on its own.

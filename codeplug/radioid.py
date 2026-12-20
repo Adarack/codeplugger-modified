@@ -1,145 +1,140 @@
 """
-RadioID.net REST API client.
+RadioID.net data files.
 
-Docs: https://radioid.net/api/
+RadioID asks apps to use its daily files instead of its API, so this module makes
+no API calls. A file is downloaded only when the user asks for something in it,
+reused for 24 hours, then deleted. What the user picked is kept in repeater_db.
+
+Guide: https://radioid.net/data-access-guide
 """
 
+import csv
+import json
+import pathlib
+import threading
+import time
+from collections.abc import Iterator
+
 import httpx
-from . import keys
+
+from . import keys, user_lists
 from .models import Repeater, Talkgroup
+from .paths import DATA_DIR
 
-
-BASE_URL = "https://radioid.net/api"
-_TIMEOUT = 15.0
+BASE_URL = "https://radioid.net/static"
+REPEATERS, USERS = "rptrs.json", "user.csv"
+CACHE_DIR = DATA_DIR / "radioid-files"
+KEEP_SECONDS = 24 * 3600
+_MAX_BYTES = 200 * 1024 * 1024
 _USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified)"
+_USER_COLUMNS = {"RADIO_ID", "CALLSIGN", "FIRST_NAME", "LAST_NAME", "CITY", "STATE", "COUNTRY"}
+_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# Files
 # ---------------------------------------------------------------------------
 
-def _get(path: str, params: dict) -> dict:
-    url = f"{BASE_URL}{path}"
-    headers = {"User-Agent": _USER_AGENT}
-    if key := keys.get("radioid"):  # optional for now; redirects are off, so only radioid.net gets it
-        headers["X-API-Token"] = key
-    with httpx.Client(timeout=_TIMEOUT, follow_redirects=False) as client:
-        resp = client.get(url, params=params, headers=headers)
-    resp.raise_for_status()
-    return resp.json()
+def delete_old_files() -> None:
+    for path in CACHE_DIR.glob("*"):
+        try:
+            if not 0 <= time.time() - path.stat().st_mtime + 60 < KEEP_SECONDS + 60:
+                path.unlink()
+        except FileNotFoundError:
+            pass
 
 
-def _paginate(path: str, params: dict) -> list[dict]:
-    """Fetch all pages for a paginated endpoint (max 200 per page)."""
-    params = dict(params)
-    params["per_page"] = 200
-    params["page"] = 1
-    results = []
-    while True:
-        data = _get(path, params)
-        results.extend(data.get("results", []))
-        if data.get("page", 1) >= data.get("pages", 1):
-            break
-        params["page"] += 1
-    return results
+def _load_repeaters(path: pathlib.Path) -> list[dict]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), None)
+    if not data or not isinstance(data[0], dict) or "callsign" not in data[0]:
+        raise ValueError("not a repeater list")
+    return data
+
+
+def _read_users(path: pathlib.Path) -> Iterator[dict]:
+    with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
+        reader = csv.DictReader(f, restval="")
+        if not _USER_COLUMNS <= set(reader.fieldnames or []):
+            raise ValueError("not a user list")
+        yield from reader
+
+
+def _file(name: str) -> pathlib.Path:
+    """Path of a file no older than 24 hours, downloading it if needed."""
+    with _lock:  # a second request waits for the first download instead of repeating it
+        delete_old_files()
+        path = CACHE_DIR / name
+        if path.exists():
+            return path
+        headers = {"User-Agent": _USER_AGENT}
+        if key := keys.get("radioid"):  # redirects are off, so only radioid.net gets it
+            headers["X-API-Token"] = key
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        partial = CACHE_DIR / (name + ".part")
+        try:
+            with (httpx.Client(timeout=60.0, follow_redirects=False) as client,
+                  client.stream("GET", f"{BASE_URL}/{name}", headers=headers) as resp,
+                  open(partial, "wb") as out):
+                resp.raise_for_status()
+                size = 0
+                for chunk in resp.iter_bytes():
+                    size += len(chunk)
+                    if size > _MAX_BYTES:
+                        raise ValueError("file is too large")
+                    out.write(chunk)
+            if name == REPEATERS:
+                _load_repeaters(partial)
+            elif next(_read_users(partial), None) is None:
+                raise ValueError("empty user list")
+            partial.replace(path)
+        finally:
+            partial.unlink(missing_ok=True)
+        return path
 
 
 # ---------------------------------------------------------------------------
-# Public API
+# Repeaters
+# ---------------------------------------------------------------------------
+
+def repeater_rows(state: str, country: str = "United States") -> list[dict]:
+    """Usable repeaters in one state, ready for repeater_db."""
+    rows = [user_lists.radioid_row(r) for r in _load_repeaters(_file(REPEATERS))
+            if str(r.get("country", "")).lower() == country.lower()
+            and str(r.get("state", "")).strip().lower() == state.lower()
+            and str(r.get("status", "")).lower() in ("active", "on-air")]
+    return [r for r in rows if r]
+
+
+def search_repeaters(*, state: str = "", city: str = "", country: str = "United States",
+                     networks: list[str] | None = None) -> list[Repeater]:
+    """Repeaters for the command line, optionally limited to a city and to exact network names."""
+    wanted = {n.lower() for n in networks or []}
+    return [Repeater(
+        callsign=r["callsign"], city=r["city"], state=r["state"], country=r["country"], rx_freq=r["rx_freq"],
+        offset=round(r["tx_freq"] - r["rx_freq"], 5), color_code=r["color_code"], network=r["network"], status="on-air",
+        talkgroups=[Talkgroup(tg, slot, name) for slot, tg, name in r["talkgroups"]],
+    ) for r in repeater_rows(state, country)
+        if (not city or r["city"].lower() == city.lower()) and (not wanted or r["network"].lower() in wanted)]
+
+
+# ---------------------------------------------------------------------------
+# People
 # ---------------------------------------------------------------------------
 
 def lookup_user(dmr_id: int) -> dict | None:
-    """
-    Return user record for the given DMR ID, or None if not found.
-
-    Returned keys include: id, callsign, fname, city, state, country,
-    has_valid_callsign.
-    """
-    data = _get("/dmr/user/", {"id": dmr_id})
-    results = data.get("results", [])
-    return results[0] if results else None
+    """The person with this DMR ID, or None."""
+    wanted = str(dmr_id)
+    for row in _read_users(_file(USERS)):
+        if row["RADIO_ID"] == wanted:
+            return {"id": dmr_id, "callsign": row["CALLSIGN"], "fname": row["FIRST_NAME"], "surname": row["LAST_NAME"],
+                    "city": row["CITY"], "state": row["STATE"], "country": row["COUNTRY"]}
+    return None
 
 
-def search_repeaters(
-    *,
-    state: str = "",
-    city: str = "",
-    country: str = "United States",
-    networks: list[str] | None = None,
-) -> list[Repeater]:
-    """
-    Return a list of on-air DMR repeaters matching the given filters.
-
-    RadioID does not have a radius search, so we filter by state/city and
-    optionally restrict to specific networks.  The caller applies further
-    distance-based sorting if needed.
-    """
-    params: dict = {"country": country}
-    if state:
-        params["state"] = state
-    if city:
-        params["city"] = city
-
-    raw_list = _paginate("/dmr/repeater/", params)
-
-    # Filter to on-air and requested networks
-    network_set = {n.lower() for n in (networks or [])} if networks else None
-
-    repeaters: list[Repeater] = []
-    for r in raw_list:
-        if r.get("status", "").lower() != "on-air":
-            continue
-        if network_set:
-            net = r.get("ipsc_network", "")
-            if net.lower() not in network_set:
-                continue
-
-        repeaters.append(_parse_repeater(r))
-
-    return repeaters
-
-
-def get_repeater_by_id(locator_id: int) -> Repeater | None:
-    """Return a single repeater by its RadioID locator ID."""
-    data = _get("/dmr/repeater/", {"id": locator_id})
-    results = data.get("results", [])
-    return _parse_repeater(results[0]) if results else None
-
-
-# ---------------------------------------------------------------------------
-# Parsing helpers
-# ---------------------------------------------------------------------------
-
-def _parse_repeater(r: dict) -> Repeater:
-    talkgroups = [
-        Talkgroup(
-            id=int(tg["talkgroup"]),
-            timeslot=int(tg.get("timeslot", 1)),
-            description=tg.get("description", ""),
-        )
-        for tg in r.get("talkgroups", [])
-        if tg.get("talkgroup") is not None
-    ]
-
-    freq = float(r.get("frequency", 0))
-    offset_str = str(r.get("offset", "+5.000")).strip()
-
-    # Parse offset: "+5.000" or "-0.600" etc.
-    try:
-        offset = float(offset_str)
-    except ValueError:
-        offset = 5.0
-
-    return Repeater(
-        callsign=r.get("callsign", ""),
-        city=r.get("city", ""),
-        state=r.get("state", ""),
-        country=r.get("country", ""),
-        rx_freq=freq,
-        offset=offset,
-        color_code=int(r.get("color_code", 1)),
-        network=r.get("ipsc_network", ""),
-        status=r.get("status", ""),
-        talkgroups=talkgroups,
-        locator=r.get("locator"),
-    )
+def contact_rows(state: str, country: str = "United States") -> list[dict]:
+    """Everyone registered in one state, ready for repeater_db."""
+    rows = [user_lists.contact_row(r) for r in _read_users(_file(USERS))
+            if r["STATE"].strip().lower() == state.lower() and r["COUNTRY"].strip().lower() == country.lower()]
+    return [r for r in rows if r]

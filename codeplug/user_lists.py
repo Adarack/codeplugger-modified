@@ -9,6 +9,7 @@ import csv
 import html
 import io
 import re
+import unicodedata
 
 from .builder import _STATE_ABBREV
 
@@ -98,26 +99,33 @@ def _analog(rx, tx, call, city, state, country, tone) -> dict | None:
             "country": _text(country), "rx_freq": rx, "tx_freq": tx, "ctcss_encode": tone}
 
 
-def _radioid(row: dict) -> dict | None:
-    if (row.get("Type") or "DMR") != "DMR":
-        return None
-    details = re.sub(r"<br\s*/?>", "\n", row.get("Details") or "", flags=re.I)
+def _groups_in_text(text) -> dict:
+    """Talkgroups from free text such as "Time Slot #1 - Group Call 3 = North America"."""
+    details = re.sub(r"<br\s*/?>", "\n", text or "", flags=re.I)
     details = html.unescape(re.sub(r"<[^>]+>", "", details))
     groups = {}
     for slot, tg, label in _TALKGROUP.findall(details):
         label = re.split(r"\(|\*|\bPTT\b", label)[0].strip(" -=")
         groups.setdefault((int(slot), int(tg)), _text(label))
+    return groups
+
+
+def _radioid(row: dict) -> dict | None:
+    if (row.get("Type") or "DMR") != "DMR":
+        return None
+    groups = _groups_in_text(row.get("Details"))
     return _dmr(row["Frequency"], row["Offset"], row["Access"], row["Callsign"], row["City"],
                 row["State / Province"], row.get("Country"), "", groups)
 
 
-def radioid_api_row(r: dict) -> dict | None:
-    """One result from the RadioID repeater API."""
+def radioid_row(r: dict) -> dict | None:
+    """One repeater from RadioID's rptrs.json."""
     groups = {}
     for tg in r.get("talkgroups") or []:
         slot, number = str(tg.get("timeslot")), str(tg.get("talkgroup"))
         if slot in ("1", "2") and number.isdigit():
             groups.setdefault((int(slot), int(number)), _text(tg.get("description")))
+    groups = groups or _groups_in_text(r.get("map_info"))  # some owners only describe them
     return _dmr(r.get("frequency"), r.get("offset"), r.get("color_code"), r.get("callsign"), r.get("city"),
                 r.get("state"), r.get("country"), r.get("ipsc_network"), groups)
 
@@ -134,6 +142,17 @@ def _dmr(rx, offset, color, call, city, state, country, network, groups) -> dict
             "country": _text(country), "network": _text(network), "rx_freq": rx, "tx_freq": tx,
             "color_code": int(color),
             "talkgroups": [[slot, tg, label] for (slot, tg), label in groups.items() if tg]}
+
+
+def contact_row(r: dict) -> dict | None:
+    """One person from RadioID's user.csv, in the plain text the radio can show."""
+    def plain(value):
+        return _text(unicodedata.normalize("NFKD", value or "").encode("ascii", "ignore").decode())
+    number, call = r["RADIO_ID"].strip(), plain(r["CALLSIGN"]).upper()
+    if not (number.isdigit() and 0 < int(number) < 2 ** 24) or not call:
+        return None
+    return {"radio_id": int(number), "callsign": call, "name": plain(f'{r["FIRST_NAME"]} {r["LAST_NAME"]}'),
+            "city": plain(r["CITY"]), "state": plain(r["STATE"]), "country": plain(r["COUNTRY"])}
 
 
 # (kind, columns that identify the file, row parser)

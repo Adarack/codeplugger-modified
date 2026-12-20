@@ -60,6 +60,22 @@ CREATE TABLE IF NOT EXISTS uploaded_dmr (
     PRIMARY KEY (callsign, rx_freq, tx_freq, color_code, state, city)
 );
 
+-- People from RadioID's user list, for the radio's contact list.
+CREATE TABLE IF NOT EXISTS contacts (
+    radio_id      INTEGER PRIMARY KEY,
+    callsign      TEXT    NOT NULL,
+    name          TEXT,
+    city          TEXT,
+    state         TEXT,
+    country       TEXT,
+    imported_at   TEXT    DEFAULT (datetime('now'))
+);
+
+-- DMR IDs the user looked up, so that asking again needs no download.
+CREATE TABLE IF NOT EXISTS own_ids (
+    radio_id INTEGER PRIMARY KEY, callsign TEXT, name TEXT, city TEXT, state TEXT
+);
+
 -- RepeaterBook API results. Kept apart because they expire.
 CREATE TABLE IF NOT EXISTS fetched_analog (
     id            INTEGER PRIMARY KEY,
@@ -164,6 +180,7 @@ UPLOADS = {
     "repeaterbook": ("repeaters", "source = 'upload:repeaterbook'"),
     "radioid":      ("uploaded_dmr", "1 = 1"),
     "repeaterbook_api": ("fetched_analog", "1 = 1"),
+    "radioid_contacts": ("contacts", "1 = 1"),
 }
 
 _INSERT_DMR = """INSERT OR REPLACE INTO uploaded_dmr
@@ -183,6 +200,10 @@ def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[di
         conn.execute(f"DELETE FROM {table} WHERE LOWER(state) = LOWER(?)", (state,))
         if kind == "radioid":
             conn.executemany(_INSERT_DMR, _dmr_values(rows))
+        elif kind == "radioid_contacts":
+            conn.executemany(
+                """INSERT OR REPLACE INTO contacts (radio_id, callsign, name, city, state, country)
+                   VALUES (:radio_id, :callsign, :name, :city, :state, :country)""", rows)
         else:
             conn.executemany(
                 """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode)
@@ -249,6 +270,23 @@ def delete_upload(conn: sqlite3.Connection, kind: str) -> int:
     table, where = UPLOADS[kind]
     with conn:
         return conn.execute(f"DELETE FROM {table} WHERE {where}").rowcount
+
+
+def saved_contacts(conn: sqlite3.Connection, states: list[str]) -> list[dict]:
+    marks = ",".join("?" * len(states))
+    return [dict(r) for r in conn.execute(
+        f"SELECT * FROM contacts WHERE LOWER(state) IN ({marks}) ORDER BY callsign, radio_id",
+        [s.lower() for s in states])]
+
+
+def find_own_id(conn: sqlite3.Connection, radio_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM own_ids WHERE radio_id = ?", (radio_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def save_own_id(conn: sqlite3.Connection, person: dict) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO own_ids VALUES (:radio_id, :callsign, :name, :city, :state)", person)
 
 
 def search_uploaded_dmr(conn: sqlite3.Connection, state: str) -> list[Repeater]:
