@@ -332,7 +332,6 @@ def delete_data(kind: str):
 
 class KeyInput(BaseModel):
     key: str = Field(min_length=1, max_length=4096)
-    user_agent: str = Field(default="", max_length=300)  # RepeaterBook only
 
 
 class FetchInput(BaseModel):
@@ -361,10 +360,6 @@ def save_key(service: str, req: KeyInput):
     if keys.find(service)[1] == "environment":
         raise HTTPException(status_code=409, detail="This key is set by the server's environment. Change it there.")
     values = {service: req.key.strip()}
-    if service == "repeaterbook":
-        values["repeaterbook_user_agent"] = req.user_agent.strip()
-        if not values["repeaterbook_user_agent"]:
-            raise HTTPException(status_code=400, detail="Enter the User-Agent RepeaterBook approved for this app.")
     if not values[service]:
         raise HTTPException(status_code=400, detail="Enter a key.")
     try:
@@ -377,7 +372,7 @@ def save_key(service: str, req: KeyInput):
 @app.delete("/api/keys/{service}")
 def delete_key(service: str):
     _known_service(service)
-    keys.save({service: "", **({"repeaterbook_user_agent": ""} if service == "repeaterbook" else {})})
+    keys.save({service: ""})
     return key_status()
 
 

@@ -16,6 +16,9 @@ from . import brandmeister, keys, radioid, repeater_db, user_lists
 MAX_STATES = 10
 REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, whatever the outcome
 REPEATERBOOK_URL = "https://www.repeaterbook.com/api/export.php"
+# Approved by RepeaterBook for this app only (agreement App #179). RepeaterBook refuses any other value.
+# A modified copy needs its own approval and its own User-Agent.
+REPEATERBOOK_USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified; admin@adarack.net)"
 
 # RepeaterBook identifies US states by FIPS code.
 _FIPS = {name: f"{code:02d}" for code, name in {
@@ -114,7 +117,7 @@ def _repeaterbook(state: str) -> list[dict]:
     # Redirects stay off so the token can only ever reach repeaterbook.com.
     with httpx.Client(timeout=30.0, follow_redirects=False) as client:
         resp = client.get(REPEATERBOOK_URL, params={"state_id": _FIPS[state], "mode": "analog"}, headers={
-            "X-RB-App-Token": keys.get("repeaterbook"), "User-Agent": keys.get("repeaterbook_user_agent")})
+            "X-RB-App-Token": keys.get("repeaterbook"), "User-Agent": REPEATERBOOK_USER_AGENT})
     if resp.status_code == 429 or (resp.status_code != 200 and "rate_limited" in resp.text[:2000]):
         seconds = _pause_repeaterbook(resp.headers.get("Retry-After", ""))
         raise FetchError(f"RepeaterBook says there were too many requests. Downloads are paused for {_wait(seconds)}.")
@@ -137,8 +140,8 @@ _SITES = {"radioid": ("RadioID", radioid.repeater_rows, "radioid", "repeaters"),
 def fetch_states(service: str, states: list[str]) -> list[dict]:
     """Replace what is stored for each state. Returns one message per state."""
     site, fetch, kind, things = _SITES[service]
-    if service == "repeaterbook" and not (keys.get("repeaterbook") and keys.get("repeaterbook_user_agent")):
-        raise FetchError("RepeaterBook needs your token and the User-Agent it approved for this app.")
+    if service == "repeaterbook" and not keys.get("repeaterbook"):
+        raise FetchError("RepeaterBook needs your own token for this app.")
     messages = []
     for state in states:
         try:

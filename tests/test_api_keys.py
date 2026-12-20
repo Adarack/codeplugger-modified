@@ -12,7 +12,7 @@ from web.app import app
 
 client = TestClient(app)
 STATES = {"states": ["Vermont"]}
-UA = "Test/1.0 (+https://example.org; a@example.org)"
+UA = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified; admin@adarack.net)"
 
 
 @pytest.fixture(autouse=True)
@@ -154,16 +154,15 @@ def test_lookup_reports_a_refused_key(site):
     assert r.status_code == 502 and "refused" in r.json()["detail"]
 
 
-def test_repeaterbook_needs_a_token_and_user_agent(site):
+def test_repeaterbook_needs_a_token(site):
     assert fetch("repeaterbook").status_code == 400
-    assert save("repeaterbook").status_code == 400
     assert site.seen == []
 
 
 def test_repeaterbook_download(site):
     site.answer = pages(book(), book(Callsign="W1DCS", PL="D023"), book(Callsign="W1OFF", **{"Operational Status": "Off-air"}),
                         book(Callsign="W1DMR", **{"FM Analog": "No"}), book(Callsign="W1CAR", PL="CSQ"))
-    save("repeaterbook", "rbuapp_x", user_agent=UA)
+    save("repeaterbook", "rbuapp_x")
     assert "3 repeaters saved" in fetch("repeaterbook").json()["messages"][0]["text"]
     sent = site.seen[0]
     assert (sent.url.host, sent.url.params["state_id"]) == ("www.repeaterbook.com", "50")
@@ -174,13 +173,13 @@ def test_repeaterbook_download(site):
 
 def test_repeaterbook_explains_a_refusal(site):
     site.answer = lambda request: httpx.Response(403, json={"error": "ua_mismatch"})
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     assert "User-Agent does not match" in fetch("repeaterbook").json()["messages"][0]["text"]
 
 
 def test_repeaterbook_results_expire(site, monkeypatch):
     site.answer = pages(book())
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     fetch("repeaterbook")
     conn = repeater_db.get_connection()
     with conn:
@@ -269,11 +268,11 @@ def texts(response):
 
 def test_daily_limit_counts_every_request_and_survives_delete(site, clock):
     site.answer = pages(book())
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     fetch("repeaterbook", {"states": TEN})
     assert len(site.seen) == 10
     client.delete("/api/data/repeaterbook_api")
-    save("repeaterbook", "another-token", user_agent=UA)
+    save("repeaterbook", "another-token")
     for states in (["Vermont", "Maine"], ["Texas"]):
         assert "limit of 10" in texts(fetch("repeaterbook", {"states": states}))
     assert len(site.seen) == 10
@@ -284,7 +283,7 @@ def test_daily_limit_counts_every_request_and_survives_delete(site, clock):
 
 def test_failed_requests_count_too(site):
     site.answer = lambda request: httpx.Response(500)
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     fetch("repeaterbook")
     assert "already requested" in texts(fetch("repeaterbook"))
     assert len(site.seen) == 1
@@ -295,7 +294,7 @@ def test_failed_requests_count_too(site):
 
 def test_deleting_results_does_not_allow_a_second_request(site):
     site.answer = pages(book())
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     fetch("repeaterbook")
     client.delete("/api/data/repeaterbook_api")
     assert "already requested" in texts(fetch("repeaterbook"))
@@ -304,7 +303,7 @@ def test_deleting_results_does_not_allow_a_second_request(site):
 
 def test_repeated_state_is_skipped_and_the_others_continue(site, clock):
     site.answer = pages(book())
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     fetch("repeaterbook")
     r = fetch("repeaterbook", {"states": ["Vermont", "Maine"]}).json()["messages"]
     assert "already requested" in r[0]["text"] and not r[0]["error"] and "Maine: 1 repeaters saved" in r[1]["text"]
@@ -318,7 +317,7 @@ def test_repeated_state_is_skipped_and_the_others_continue(site, clock):
                                             ({"Retry-After": "0"}, 60)])
 def test_pause_after_too_many_requests(site, clock, header, seconds):
     site.answer = lambda request: httpx.Response(429, headers=header)
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     assert "paused" in texts(fetch("repeaterbook", {"states": ["Vermont", "Maine"]}))
     site.answer = pages(book())
     clock.offset = seconds - 10
@@ -408,7 +407,7 @@ def test_repeaterbook_data_is_credited_in_results_and_codeplug(site):
     import io
     import zipfile
     site.answer = pages(book())
-    save("repeaterbook", user_agent=UA)
+    save("repeaterbook")
     fetch("repeaterbook")
     conn = repeater_db.get_connection()
     for source, call, rx in (("upload:repeaterbook", "W1UPL", 147.0), ("pdf:x", "W1PDF", 147.3)):
@@ -473,3 +472,15 @@ def test_failed_brandmeister_refresh_keeps_the_saved_list(site):
     site.answer = lambda request: httpx.Response(503)
     assert "HTTP 503" in texts(fetch("brandmeister", {}))
     assert client.get("/api/hotspot-talkgroups").json()["groups"]
+
+
+def test_only_the_approved_user_agent_is_sent(site, monkeypatch):
+    import json
+    site.answer = pages(book())
+    keys.KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    keys.KEYS_PATH.write_text(json.dumps({"repeaterbook_user_agent": "Old/1.0"}))  # saved by an earlier version
+    monkeypatch.setenv("REPEATERBOOK_USER_AGENT", "Other/1.0")
+    save("repeaterbook")
+    fetch("repeaterbook")
+    assert site.seen[0].headers["User-Agent"] == UA
+    assert json.loads(keys.KEYS_PATH.read_text()) == {"repeaterbook": "secret-key"}
