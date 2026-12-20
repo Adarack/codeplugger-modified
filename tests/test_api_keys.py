@@ -220,3 +220,90 @@ def test_database_from_the_previous_version_is_upgraded(tmp_path):
                                             ("TGIF", "DMR"), ("BrandMesiter", "BM"), ("Tristate", "MARC"), ("DMR-MARC", "MARC")])
 def test_network_prefix(network, prefix):
     assert network_prefix(network) == prefix
+
+
+# --- RepeaterBook request limits ---
+
+TEN = ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia"]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Move time forward for the limits. Saved rows keep their real timestamps."""
+    import time as real
+    from codeplug import fetchers
+
+    class Clock:
+        offset = 0.0
+
+        def time(self):
+            return real.time() + self.offset
+    fake = Clock()
+    monkeypatch.setattr(fetchers, "time", fake)
+    return fake
+
+
+def texts(response):
+    return " ".join(m["text"] for m in response.json()["messages"])
+
+
+def test_daily_limit_counts_every_request_and_survives_delete(site, clock):
+    site.answer = pages(book())
+    save("repeaterbook", user_agent=UA)
+    fetch("repeaterbook", {"states": TEN})
+    assert len(site.seen) == 10
+    client.delete("/api/data/repeaterbook_api")
+    save("repeaterbook", "another-token", user_agent=UA)
+    for states in (["Vermont", "Maine"], ["Alabama"]):
+        assert "limit of 10" in texts(fetch("repeaterbook", {"states": states}))
+    assert len(site.seen) == 10
+    clock.offset = 24 * 3600 + 5
+    assert "saved" in texts(fetch("repeaterbook"))
+    assert len(site.seen) == 11
+
+
+def test_failed_requests_count_too(site):
+    site.answer = lambda request: httpx.Response(500)
+    save("repeaterbook", user_agent=UA)
+    for _ in range(12):
+        fetch("repeaterbook")
+    assert len(site.seen) == 10
+
+
+def test_fresh_state_is_skipped_and_the_others_continue(site, clock, monkeypatch):
+    monkeypatch.setenv("REPEATERBOOK_KEEP_HOURS", "2000")
+    site.answer = pages(book())
+    save("repeaterbook", user_agent=UA)
+    fetch("repeaterbook")
+    r = fetch("repeaterbook", {"states": ["Vermont", "Maine"]}).json()["messages"]
+    assert "already downloaded" in r[0]["text"] and not r[0]["error"] and "Maine: 1 repeaters saved" in r[1]["text"]
+    assert [s.url.params["state_id"] for s in site.seen] == ["50", "23"]
+    clock.offset = 24 * 3600 + 5
+    fetch("repeaterbook")
+    assert len(site.seen) == 3
+
+
+@pytest.mark.parametrize("header,seconds", [({"Retry-After": "7200"}, 7200), ({}, 3600), ({"Retry-After": "soon"}, 3600),
+                                            ({"Retry-After": "0"}, 60)])
+def test_pause_after_too_many_requests(site, clock, header, seconds):
+    site.answer = lambda request: httpx.Response(429, headers=header)
+    save("repeaterbook", user_agent=UA)
+    assert "paused" in texts(fetch("repeaterbook", {"states": ["Vermont", "Maine"]}))
+    site.answer = pages(book())
+    clock.offset = seconds - 10
+    assert "asked for a pause" in texts(fetch("repeaterbook"))
+    assert len(site.seen) == 1
+    clock.offset = seconds + 10
+    assert "saved" in texts(fetch("repeaterbook"))
+
+
+def test_retry_after_can_be_a_date():
+    from codeplug.fetchers import _retry_after
+    assert _retry_after("Thu, 01 Jan 1970 02:00:00 GMT", 0) == 7200
+
+
+def test_limits_do_not_affect_radioid(site):
+    site.answer = pages(radioid())
+    for _ in range(12):
+        fetch("radioid")
+    assert len(site.seen) == 12

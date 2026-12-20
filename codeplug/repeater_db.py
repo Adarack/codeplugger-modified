@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS fetched_analog (
     notes         TEXT    DEFAULT '',
     imported_at   TEXT    DEFAULT (datetime('now'))
 );
+
+-- RepeaterBook request limits. Stored so that a restart does not reset them.
+CREATE TABLE IF NOT EXISTS repeaterbook_requests (requested_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS repeaterbook_pause (id INTEGER PRIMARY KEY CHECK (id = 1), until REAL NOT NULL);
 """
 
 
@@ -203,6 +207,30 @@ def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict]) -> int:
         else:
             conn.executemany(_INSERT_DMR, _dmr_values(rows))
         return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}").fetchone()[0] - before
+
+
+DAY = 24 * 3600
+
+
+def repeaterbook_limits(conn: sqlite3.Connection, state: str, now: float) -> tuple[float, int, bool]:
+    """Return (paused until, requests in the last 24 hours, whether this state was saved in the last 24 hours)."""
+    pause = conn.execute("SELECT until FROM repeaterbook_pause").fetchone()
+    used = conn.execute("SELECT COUNT(*) FROM repeaterbook_requests WHERE requested_at > ?", (now - DAY,)).fetchone()[0]
+    fresh = conn.execute(
+        """SELECT 1 FROM fetched_analog WHERE LOWER(state) = LOWER(?)
+           AND CAST(strftime('%s', imported_at) AS REAL) > ? LIMIT 1""", (state, now - DAY)).fetchone()
+    return (pause[0] if pause else 0.0), used, fresh is not None
+
+
+def log_repeaterbook_request(conn: sqlite3.Connection, now: float) -> None:
+    with conn:
+        conn.execute("DELETE FROM repeaterbook_requests WHERE requested_at <= ?", (now - DAY,))
+        conn.execute("INSERT INTO repeaterbook_requests VALUES (?)", (now,))
+
+
+def pause_repeaterbook(conn: sqlite3.Connection, until: float) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO repeaterbook_pause VALUES (1, ?)", (until,))
 
 
 def list_uploads(conn: sqlite3.Connection) -> list[dict]:

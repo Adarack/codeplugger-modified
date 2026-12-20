@@ -181,6 +181,10 @@ you picked. Downloads run only when you press a button.
 CODEPLUGGER or any other app does not cover it. Until it is approved, upload a CSV you exported instead. Its terms
 also need written permission to keep API results in a database. If you have that, set `REPEATERBOOK_KEEP_HOURS`.
 
+The app limits its own RepeaterBook requests: at most 10 in any 24 hours, one per state, and no repeat of a state that
+was saved in the last 24 hours. If RepeaterBook answers "too many requests", downloads are paused for as long as it
+asks, or one hour if it does not say. Restarting the app does not reset these limits.
+
 Keys are kept in `keys.json` in the data folder, readable only by the account that runs the app. They are never sent back
 to the page. There is no login, so anyone who can open the page can use, replace or remove them: keep the app on your own
 network. You can set keys in the environment instead, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN`
