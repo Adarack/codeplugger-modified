@@ -26,16 +26,20 @@ tg list.csv
 .vscode/
 *.swp
 
-# Repeater database is committed so new installs work out of the box.
-# To rebuild it locally: python import_data.py (requires the KML ZIP from Google Drive)
-# data/repeaters.db
-
-# Source data files (PDFs, KML ZIPs — large, copyrighted)
+# Repeater and talkgroup data is the user's own: never commit it
+/data/
+*.db
+*.db-*
+*.csv
+*.kml
+*.kmz
 *.pdf
-drive-download*.zip
 
 # Secrets (never commit)
-~/.config/dmr-codeplug.json
+.env
+.env.*
+!.env.example
+dmr-codeplug*.json
 
 # local dev
 .venv/

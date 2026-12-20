@@ -1,15 +1,19 @@
 """
 BrandMeister talkgroup catalog loader.
 
-Reads 'Talkgroups BrandMeister.csv' from the project root and categorizes
-each TG into one of the groups used for the hotspot zone picker.
+No talkgroup list is included with the program. Names come from the user's own
+'Talkgroups BrandMeister.csv' (columns Country, Talkgroup, Name) in the data
+folder or, without one, from the BrandMeister API if a key is configured.
+Each TG is sorted into one of the groups used for the hotspot zone picker.
 """
 
 import csv
-import pathlib
 
-from .paths import ROOT
-_CSV_PATH = ROOT / "Talkgroups BrandMeister.csv"
+import httpx
+
+from . import brandmeister
+from .paths import DATA_DIR
+_CSV_PATH = DATA_DIR / "Talkgroups BrandMeister.csv"
 
 # Category → zone name used in the generated codeplug (≤16 chars)
 CATEGORY_ZONE_NAMES: dict[str, str] = {
@@ -74,37 +78,58 @@ def _categorize(country: str, tg_id: int, name: str) -> str:
     return "Wide Area"
 
 
-def load_catalog() -> dict[str, list[dict]]:
-    """
-    Load and categorize all BM talkgroups from the CSV.
+def _guess_country(tg_id: int) -> str:
+    """The API gives no country. Talkgroup IDs mostly follow mobile country codes."""
+    digits = str(tg_id)
+    if tg_id not in _WIDE_IDS and 3 <= len(digits) <= 6:
+        if 310 <= int(digits[:3]) <= 316 and len(digits) > 3:
+            return "US"
+        if 200 <= int(digits[:3]) < 800:
+            return f"MCC {digits[:3]}"
+    return "Global"
 
-    Returns {category: [{"id": int, "name": str, "country": str}, ...]}
-    sorted by TG ID within each category.
-    """
+
+def _rows() -> list[tuple[str, int, str]]:
+    """Return (country, talkgroup ID, name) for every known talkgroup."""
     if not _CSV_PATH.exists():
-        return {}
-
-    catalog: dict[str, list[dict]] = {cat: [] for cat in CATEGORY_ORDER}
-
+        try:
+            names = brandmeister.get_all_talkgroups()
+        except (httpx.HTTPError, ValueError, AttributeError) as e:
+            print(f"[talkgroups] BrandMeister list unavailable: {type(e).__name__}")
+            return []
+        return [(_guess_country(i), i, n.strip()) for i, n in names.items() if n and n.strip()]
+    rows = []
     with open(_CSV_PATH, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            country = (row.get("Country") or "").strip()
-            name    = (row.get("Name") or "").strip()
+        for row in csv.DictReader(f):
+            name = (row.get("Name") or "").strip()
             try:
-                tg_id = int(row.get("Talkgroup", ""))
+                tg_id = int(row.get("Talkgroup") or "")
             except ValueError:
                 continue
+            if name and tg_id:
+                rows.append(((row.get("Country") or "").strip(), tg_id, name))
+    return rows
 
-            if not name or tg_id == 4000:
-                continue
 
-            cat = _categorize(country, tg_id, name)
-            catalog.setdefault(cat, []).append({
-                "id": tg_id,
-                "name": name,
-                "country": country,
-            })
+def load_catalog() -> dict[str, list[dict]]:
+    """
+    Categorize all known BM talkgroups.
+
+    Returns {category: [{"id": int, "name": str, "country": str}, ...]}
+    sorted by TG ID within each category, or {} when no list is available.
+    """
+    rows = _rows()
+    if not rows:
+        return {}
+    catalog: dict[str, list[dict]] = {cat: [] for cat in CATEGORY_ORDER}
+    for country, tg_id, name in rows:
+        if tg_id == 4000:
+            continue
+        catalog.setdefault(_categorize(country, tg_id, name), []).append({
+            "id": tg_id,
+            "name": name,
+            "country": country,
+        })
 
     for cat in catalog:
         catalog[cat].sort(key=lambda x: x["id"])
@@ -113,18 +138,5 @@ def load_catalog() -> dict[str, list[dict]]:
 
 
 def load_tg_names() -> dict[int, str]:
-    """Return {tg_id: name} for all TGs in the CSV."""
-    if not _CSV_PATH.exists():
-        return {}
-    result: dict[int, str] = {}
-    with open(_CSV_PATH, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            name = (row.get("Name") or "").strip()
-            try:
-                tg_id = int(row.get("Talkgroup", ""))
-            except ValueError:
-                continue
-            if name and tg_id:
-                result[tg_id] = name
-    return result
+    """Return {tg_id: name} for all known TGs."""
+    return {tg_id: name for _, tg_id, name in _rows()}

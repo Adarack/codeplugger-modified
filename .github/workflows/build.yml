@@ -101,7 +101,7 @@ jobs:
             ### Or run it with Docker
 
             ```
-            docker run --rm -p 8000:8000 ghcr.io/jimdawdy-hub/codeplugger:${{ github.ref_name }}
+            docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/${{ github.repository }}:${{ github.ref_name }}
             ```
 
             Then open http://localhost:8000

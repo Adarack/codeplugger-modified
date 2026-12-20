@@ -714,7 +714,7 @@
         </div>
 
         <div id="paneAnalog" role="tabpanel" aria-labelledby="tabAnalogBtn" class="hidden">
-          <p class="muted mb-1">FM repeaters from the bundled database, grouped into zones by state and band
+          <p class="muted mb-1">FM repeaters from your own local database, which starts empty, grouped into zones by state and band
             (e.g. <em>NC 2m Analog</em>). CTCSS is encode-only, per normal ham practice.</p>
           <button onclick="searchAnalog()" id="btnAnalog">Search analog repeaters</button>
           <div id="analogResults" class="hidden">
@@ -1078,7 +1078,7 @@
       const tbody = qs('#analogTbody');
       tbody.innerHTML = '';
       if (!analogData.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">No analog repeaters in the bundled database for those states.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">Your local database has no analog repeaters for those states. The README explains how to add some.</td></tr>';
         return;
       }
       analogData.forEach((r, idx) => {
@@ -1121,6 +1121,10 @@
         const data = await api('/api/hotspot-talkgroups');
         tgData = data.groups || {};
         tgCategoryOrder = data.category_order || Object.keys(tgData);
+        if (!Object.keys(tgData).length) {
+          qs('#tgContainer').innerHTML = '<p class="empty-note">No talkgroup list yet. Add talkgroups by hand below, or see the README for how to load the BrandMeister list.</p>';
+          return;
+        }
         renderTalkgroups();
       } catch (e) {
         setError('tgError', e || 'Failed to load talkgroups');
@@ -1128,6 +1132,7 @@
     }
 
     function renderTalkgroups(filter='') {
+      if (!Object.keys(tgData).length) return;
       const container = qs('#tgContainer');
       container.innerHTML = '';
       const flt = filter.toLowerCase();

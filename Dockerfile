@@ -9,13 +9,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Only what the app loads at runtime — see .dockerignore.
 COPY codeplug/ ./codeplug/
 COPY web/ ./web/
-COPY data/ ./data/
 COPY main.py launcher.py ./
-COPY ["Talkgroups BrandMeister.csv", "./"]
 
-# Run unprivileged. The BrandMeister device/talkgroup caches live under
+# Run unprivileged. The repeater database and BrandMeister caches live under
 # $HOME/.config, so that directory has to belong to the runtime user;
-# mount a volume there to keep the cache across container restarts.
+# mount a volume there to keep them across container restarts.
 RUN useradd --create-home --uid 10001 codeplugger \
  && mkdir -p /home/codeplugger/.config \
  && chown -R codeplugger:codeplugger /home/codeplugger /app

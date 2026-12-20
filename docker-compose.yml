@@ -4,12 +4,12 @@ services:
     image: codeplugger:latest
     container_name: codeplugger
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"  # no login, so only this computer
     volumes:
-      # BrandMeister device and talkgroup lists are cached under $HOME/.config.
-      # Keeping them in a volume avoids re-downloading on every restart.
-      - bm-cache:/home/codeplugger/.config
+      # The repeater database (codeplugger/repeaters.db) and the BrandMeister
+      # caches live under $HOME/.config. Keep them in a volume.
+      - codeplugger-data:/home/codeplugger/.config
     restart: unless-stopped
 
 volumes:
-  bm-cache:
+  codeplugger-data:

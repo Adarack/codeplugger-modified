@@ -1,5 +1,15 @@
 # Keep the image to what the app actually loads at runtime:
-#   codeplug/ web/ data/repeaters.db "Talkgroups BrandMeister.csv"
+#   codeplug/ web/
+
+# Repeater and talkgroup data must never end up in an image.
+data
+**/*.db
+**/*.db-*
+**/*.csv
+**/*.kml
+**/*.kmz
+**/*.pdf
+**/*.zip
 
 .git
 .github

@@ -32,10 +32,6 @@ from codeplug.builder import CodeplugBuilder
 from codeplug.defaults import NETWORK_ALIASES, expand_networks
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
-# Load TG catalog and name map from CSV once at startup
-_BM_CATALOG: dict = bm_catalog_mod.load_catalog()
-_BM_TG_NAMES: dict[int, str] = bm_catalog_mod.load_tg_names()
-
 app = FastAPI(title="CODEPLUGGER")
 
 _expand_networks = expand_networks
@@ -153,9 +149,9 @@ async def health():
 
 @app.get("/api/hotspot-talkgroups")
 def hotspot_talkgroups():
-    """Return the BM hotspot talkgroup catalog grouped by category (from CSV)."""
+    """Return the BM hotspot talkgroup catalog grouped by category (empty if there is no list)."""
     return {
-        "groups": _BM_CATALOG,
+        "groups": bm_catalog_mod.load_catalog(),
         "category_order": bm_catalog_mod.CATEGORY_ORDER,
     }
 
@@ -184,7 +180,7 @@ def _city_abbrev(city: str, max_len: int = 12) -> str:
 def search_analog(req: SearchAnalogRequest):
     """
     Return analog FM amateur repeaters for the selected states from the local
-    repeater database (built from RepeaterBook KML and regional PDF directories).
+    repeater database, which the user fills.
 
     Channel names use city name (like DMR repeaters), with a 3-digit frequency
     suffix appended when multiple repeaters share the same city name.
@@ -344,7 +340,7 @@ def generate(req: GenerateRequest):
         raise HTTPException(status_code=400, detail="No repeaters or talkgroups selected")
 
     # BM data — use CSV catalog as primary TG name source; API for device verification
-    bm_talkgroups: dict[int, str] = dict(_BM_TG_NAMES)  # CSV names
+    bm_talkgroups: dict[int, str] = bm_catalog_mod.load_tg_names()
     bm_key = brandmeister._load_api_key()
     bm_index: dict = {}
     if bm_key:
@@ -402,7 +398,7 @@ def generate(req: GenerateRequest):
     # The builder created a single "Hotspot" zone; replace it with category zones.
     _tg_category: dict[int, str] = {
         tg["id"]: cat
-        for cat, tgs in _BM_CATALOG.items()
+        for cat, tgs in bm_catalog_mod.load_catalog().items()
         for tg in tgs
     }
     _contact_to_tgid: dict[str, int] = {c.name: c.dmr_id for c in codeplug.contacts}

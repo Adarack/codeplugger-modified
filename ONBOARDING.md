@@ -4,7 +4,7 @@
 
 Automates generation of DMR radio codeplugs for the **Baofeng DM-32UV** radio.
 Pulls repeater data from multiple sources (RadioID, BrandMeister, RadioReference,
-local SQLite database built from KML + PDFs), and produces a ZIP of CSV files
+local SQLite database that the user fills), and produces a ZIP of CSV files
 importable into the DM-32UV CPS programming software.
 
 Both a **CLI tool** and a **web interface** (CODEPLUGGER) are fully working.
@@ -25,13 +25,11 @@ Both a **CLI tool** and a **web interface** (CODEPLUGGER) are fully working.
 ```
 dmr-codeplug/
 ├── main.py                      # CLI entry point (argparse)
-├── import_data.py               # Repeater DB import tool (KML, PDF, HearHam)
+├── import_data.py               # Repeater DB import tool (PDF)
 ├── requirements.txt
 ├── CHANGELOG.md
 ├── LESSONS_LEARNED.md
 ├── ONBOARDING.md                # This file
-├── data/
-│   └── repeaters.db             # SQLite repeater database (gitignored, rebuild with import_data.py)
 ├── codeplug/
 │   ├── __init__.py
 │   ├── models.py                # Dataclasses: Talkgroup, Repeater, Channel, Zone, etc.
@@ -39,9 +37,7 @@ dmr-codeplug/
 │   ├── brandmeister.py          # BrandMeister API client + caching
 │   ├── radioreference.py        # RadioReference.com SOAP API client
 │   ├── repeater_db.py           # SQLite repeater DB (analog + digital repeaters)
-│   ├── kml_import.py            # KML/KMZ parser for Google Earth ham repeater data
 │   ├── pdf_import.py            # PDF parser for regional repeater directories
-│   ├── hearham_import.py        # HearHam.com DMR talkgroup scraper
 │   ├── defaults.py              # TG abbreviations, network prefixes, fallback TG lists
 │   ├── builder.py               # CodeplugBuilder: assembles codeplug from repeater data
 │   └── csv_export.py            # Writes the 4 DM-32UV CSV files + README.txt
@@ -81,71 +77,9 @@ python3.12 main.py \
 
 ## Repeater Database
 
-`data/repeaters.db` is a local SQLite database used to supplement the live API calls.
-It is **gitignored** — rebuild it with `import_data.py`.
-
-### Tables
-
-- **`repeaters`** — analog + digital repeaters from KML/PDF sources
-  - `(rx_freq, tx_freq, callsign, state)` UNIQUE constraint
-  - fields: source, callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, mode, notes
-- **`dmr_repeaters`** — DMR repeaters from HearHam with color code
-  - `hearham_id` UNIQUE
-  - fields: hearham_id, callsign, city, state, rx_freq, tx_freq, color_code, network
-- **`dmr_talkgroups`** — per-repeater static TG list from HearHam
-  - FK: `repeater_id → dmr_repeaters.id`
-  - fields: timeslot, tg_id, tg_name
-
-### Import Tool
-
-```bash
-# Show DB stats
-python3.12 import_data.py --stats
-
-# Import KML from Google Drive ZIP (auto-discovers drive-download*.zip)
-python3.12 import_data.py
-
-# Import only specific states from KML
-python3.12 import_data.py --states IL IN WI
-
-# Import HearHam DMR TG data (be polite — 0.6s delay between requests)
-python3.12 import_data.py --hearham IL IN WI   # specific states
-python3.12 import_data.py --hearham             # all 50 states + DC + territories
-
-# Import a specific PDF
-python3.12 import_data.py --pdf Iowa_RC.pdf
-
-# Import all PDFs in a directory
-python3.12 import_data.py --pdf-dir /path/to/pdfs/
-```
-
-### KML Source
-
-Download the Google Earth Ham Repeaters KML ZIP from the Google Drive link shown
-when no ZIP is present. Place `drive-download*.zip` in the project root and run
-`import_data.py`. This contains RepeaterBook data for all 50 states, organized as:
-```
-{State}/2 Meters/{State} 2M.kml
-{State}/70 Centimeters/{State} 70CM.kml
-```
-
-### PDF Sources Supported
-
-Format auto-detected from first-page text:
-
-| Organization | State | Columns |
-|---|---|---|
-| Iowa Repeater Council | Iowa | City Output Call Access Mode Notes |
-| Minnesota Repeater Council | Minnesota | CITY REGION Output Call Club Access Notes Date |
-| Western Pennsylvania RC (WPRC) | Pennsylvania | Output Input Access Location Grid Call Trustee Sponsor Notes |
-| All Oregon Repeaters | Oregon | Freq± PL Location County Callsign Status |
-| Greater Rochester Area | New York | CH RECEIVE TRANSMIT TONE TRUSTEE LOCATION COMMENTS |
-
-### HearHam Coverage Note
-
-HearHam.com aggregates DMR repeaters with color code visible from the state listing.
-Only ~5% have manually-entered talkgroup lists on their detail pages. Most repeaters
-show callsign/freq/CC but no TG data. Useful for color code lookup; TG data is sparse.
+The local SQLite database is `~/.config/codeplugger/repeaters.db` (see `DATA_DIR` in `codeplug/paths.py`).
+It is created empty and is never committed or packaged. One table, `repeaters`, with a UNIQUE constraint on
+`(rx_freq, tx_freq, callsign, state)`. README.md, "Your own data", explains how to fill it.
 
 ---
 
@@ -189,9 +123,8 @@ BrandMeister API (cached)
 RadioReference SOAP API
     ↓ zip-code → city/state/coordinates
     ↓ county amateur frequencies (FM, 2m/70cm only)
-Local repeater DB (data/repeaters.db)
+Local repeater DB (~/.config/codeplugger/repeaters.db, starts empty)
     ↓ analog repeater search by state
-    ↓ HearHam DMR TG lookup by callsign + frequency
 CodeplugBuilder
     ↓ build contacts, channels, zones per repeater
     ↓ TG name: BM catalog > RadioID description > TG_ABBREV fallback > T{id}
@@ -245,7 +178,7 @@ Without this expansion, searching for DMR-MARC returns ~8 IL results instead of 
 
 ### Analog Repeaters
 
-- Sourced from: local repeater DB (KML/PDF) + RadioReference SOAP API
+- Sourced from: local repeater DB + RadioReference SOAP API
 - Filtered to 2m (144-148 MHz) and 70cm (420-450 MHz) only — DM-32UV can't TX on 6m or 220
 - CTCSS encode-only (no decode) — standard ham practice unless directory says otherwise
 - All grouped into a single "Analog" zone in the codeplug
@@ -340,8 +273,6 @@ filter to rank repeaters without a streaming connection.
 - **RadioID API**: https://radioid.net/api/
 - **BrandMeister API v2**: https://api.brandmeister.network/v2
 - **BM per-device TGs**: `GET https://api.brandmeister.network/v2/device/{id}/talkgroup/`
-- **HearHam state page**: `https://hearham.com/repeaters/state/{ST}`
 - **RadioReference WSDL**: `http://api.radioreference.com/soap2/?wsdl&v=latest`
-- **Google Earth ham repeaters**: https://drive.google.com/drive/folders/10Lvzkdtox8vG7iNkpQHSOIUfn8yUNV5b
 - **User**: KQ9I (DMR ID: 3179879), Dyer, Indiana
 - **User hotspot**: 433.550 MHz simplex, registered on BM as KQ9I

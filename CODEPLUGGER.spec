@@ -46,10 +46,6 @@ a = Analysis(
     datas=[
         # Web UI static files
         ("web/static", "web/static"),
-        # Bundled repeater database
-        ("data/repeaters.db", "data"),
-        # BrandMeister talkgroup catalog
-        ("Talkgroups BrandMeister.csv", "."),
         # pdfplumber / pdfminer data files
         *collect_data_files("pdfminer"),
         *collect_data_files("pdfplumber"),

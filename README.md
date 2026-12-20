@@ -1,13 +1,16 @@
+> **Modified copy.** Based on [CODEPLUGGER](https://github.com/jimdawdy-hub/codeplugger) by James Dawdy, KQ9I (MIT).
+> This copy contains no repeater or talkgroup data: those files were removed, including from its Git history.
+> See [Your own data](#your-own-data). Please don't report problems with this copy to the original project.
+
 # CODEPLUGGER
 
 Automatic codeplug generation for the **Baofeng DM-32UV** DMR radio.
 
-Pulls repeater data from RadioID, BrandMeister, and a bundled database of 16,000+
-repeaters built from RepeaterBook KML data and regional directory PDFs. Produces
+Pulls repeater data from RadioID, BrandMeister, and a local database that you
+fill yourself. Produces
 CSV files ready to import into the DM-32UV CPS programming software.
 
-Available as a **Docker container**, a **downloadable package**, and a
-**command-line tool**.
+Runs as a **Docker container**, **from source**, or as a **command-line tool**.
 
 ![CODEPLUGGER](web/static/logo.png)
 
@@ -16,51 +19,13 @@ Available as a **Docker container**, a **downloadable package**, and a
 ## Install — Docker (recommended if you have it)
 
 ```bash
-docker run --rm -p 8000:8000 ghcr.io/jimdawdy-hub/codeplugger:latest
+docker compose up -d --build
 ```
 
-Then open <http://localhost:8000>.
+Then open <http://localhost:8000>. There is no login, so it only listens on this computer.
 
-Or with Compose, which also keeps the BrandMeister cache between restarts:
-
-```bash
-docker compose up
-```
-
-To build it yourself from a clone:
-
-```bash
-docker build -t codeplugger .
-docker run --rm -p 8000:8000 codeplugger
-```
-
-The image bundles the repeater database, so it works offline for analog
-searches. DMR repeater search still needs internet access to reach RadioID.
-
----
-
-## Install — Download the Package (Easiest)
-
-**No Python, no terminal, no setup. Just download and run.**
-
-1. Go to the [**Releases page**](https://github.com/jimdawdy-hub/codeplugger/releases) and download the file for your platform:
-
-   | Platform | File to download |
-   |---|---|
-   | Windows | `CODEPLUGGER-windows.zip` |
-   | macOS | `CODEPLUGGER-macos.tar.gz` |
-   | Linux | `CODEPLUGGER-linux.tar.gz` |
-
-2. Extract the downloaded file anywhere you like (e.g. your Desktop or Documents folder)
-
-3. **Windows:** Open the extracted `CODEPLUGGER` folder and double-click **`CODEPLUGGER.exe`**
-   **macOS / Linux:** Open a terminal in the extracted folder and run `./CODEPLUGGER`
-
-4. A black window will appear briefly while the server starts — your browser will open automatically to the app at `http://localhost:8000`
-
-5. **Leave the black window open while you use the app.** Closing it shuts down the server.
-
-> **Note:** Windows may show a "Windows protected your PC" warning the first time. Click **"More info"** then **"Run anyway"** — this appears because the app isn't code-signed yet.
+The image contains no repeater data. Your database is kept in the Compose volume.
+DMR repeater search needs internet access to reach RadioID.
 
 ---
 
@@ -184,7 +149,7 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 | `Port 8000 is already in use` | Another program is using port 8000. Use `--port 8001` instead, then visit `http://localhost:8001` |
 | Browser says "This site can't be reached" | The Command Prompt window is closed. Restart it (Step 4). |
 | "Permission denied" during pip install | Right-click Command Prompt and choose "Run as administrator", then redo Step 3. |
-| Need help | Open an issue at https://github.com/jimdawdy-hub/codeplugger/issues |
+| Need help | Open an issue at your own copy's issue page |
 
 ---
 
@@ -194,7 +159,7 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 2. Pick one or more **states** to search
 3. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate)
 4. The app searches RadioID and shows you every DMR repeater in those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
-5. Click **Search Analog Repeaters** to add FM repeaters from the bundled database (16,000+ across all 50 states). They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog".
+5. Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog".
 6. Pick **hotspot talkgroups** from the catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox
 7. Set TX power and hotspot frequency
 8. Agree to the disclaimer, type your initials, click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
@@ -234,15 +199,26 @@ Other useful flags:
 
 ---
 
-## Rebuilding the repeater database
+## Your own data
 
-The bundled `data/repeaters.db` is built from a Google Drive ZIP of RepeaterBook KML files plus regional PDF directories. To refresh it:
+Everything you add is kept in one folder, `~/.config/codeplugger` (or the folder named by `CODEPLUGGER_DATA`).
+In Docker that is `/home/codeplugger/.config/codeplugger`, inside the Compose volume.
+
+**Analog repeaters** are stored in `repeaters.db`, which is created empty. For now it can only be filled from PDF
+directories in the formats the program knows, run from source:
 
 ```bash
-python import_data.py
+pip install pdfplumber
+python import_data.py --pdf Iowa_RC.pdf
+python import_data.py --stats
 ```
 
-The KML ZIP can be downloaded from https://drive.google.com/drive/folders/10Lvzkdtox8vG7iNkpQHSOIUfn8yUNV5b — drop it in the project root and run the import.
+**Hotspot talkgroups** need a list. Either set a BrandMeister API key (above), or put your own
+`Talkgroups BrandMeister.csv` with the columns `Country`, `Talkgroup` and `Name` in the folder.
+Without a list you can still add talkgroups by hand.
+
+Check that each source allows your use before you import it. Don't commit or redistribute the results;
+`.gitignore` and `.dockerignore` exclude them.
 
 ---
 
@@ -279,13 +255,13 @@ zones again.
 
 ## Features
 
-- **Bundled repeater database** — 16,000+ analog repeaters from all 50 states, no API keys required
+- **Local repeater database** — starts empty; you decide what goes in it
 - **State-only search** — pick states, get all repeaters, choose what you want
 - **Per-category hotspot zones** — Wide Area, US States, Countries, Language, Activity, Emcomm, Link — each capped at 64 channels with overflow paging
 - **Mandatory disconnect** — every hotspot zone ends with TG 4000 disconnect ('Disc', not Discovery); users can't accidentally omit it
 - **Per-state/band analog zones** — separate "IL 2m Analog", "IL 70cm Analog", "IN 2m Analog" zones rather than one giant Analog zone
 - **BrandMeister verification** (optional, with key) — cross-references RadioID data against BM device registry
-- **Official TG names from CSV** — bundled BM talkgroup catalog (1,700+ entries)
+- **Official TG names** — from your own BrandMeister CSV, or the BrandMeister API with a key
 - **Parrot Private Call** — TG 9990 and 310997 correctly configured as Private Call (required for echo test)
 - **12-char name limit** — clean LCD display on the radio
 
@@ -313,11 +289,9 @@ codeplug/
 ├── models.py          — Dataclasses: Repeater, Channel, Zone, Codeplug, etc.
 ├── radioid.py         — RadioID.net API client
 ├── brandmeister.py    — BrandMeister API client + caching
-├── bm_talkgroups.py   — BM talkgroup catalog loader (CSV)
+├── bm_talkgroups.py   — BM talkgroup catalog (your CSV or the API)
 ├── repeater_db.py     — Local SQLite repeater database
-├── kml_import.py      — RepeaterBook KML/KMZ importer
 ├── pdf_import.py      — Regional repeater directory PDF parsers
-├── hearham_import.py  — HearHam.com DMR talkgroup scraper
 ├── defaults.py        — TG abbreviations, network prefixes
 ├── builder.py         — CodeplugBuilder: assembles codeplug from repeater data
 └── csv_export.py      — Writes the DM-32UV CSV files
@@ -356,13 +330,11 @@ MIT License — © 2026 James Dawdy, KQ9I. See [LICENSE](LICENSE) for full text.
 
 CODEPLUGGER would not exist without the work of the amateur radio community:
 
-- **[RepeaterBook](https://www.repeaterbook.com)** — The bundled repeater database (`data/repeaters.db`) was built from RepeaterBook's publicly shared Google Earth KML export. RepeaterBook is a community-maintained repeater directory. Their data is used here for personal, non-commercial amateur radio purposes in the spirit in which it was shared.
+- **[RepeaterBook](https://www.repeaterbook.com)** — A community-maintained repeater directory. No RepeaterBook data is included here, and this program does not access RepeaterBook.
 
 - **[RadioID.net](https://radioid.net)** — Live DMR repeater and user data via their free public API. RadioID is the global registry for DMR IDs.
 
-- **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. The bundled `Talkgroups BrandMeister.csv` contains community-maintained talkgroup data from the BrandMeister network.
-
-- **[HearHam](https://hearham.com)** — DMR talkgroup data source for the optional `import_data.py --hearham` import.
+- **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 
 **Software dependencies** (all MIT or BSD licensed):
 [FastAPI](https://fastapi.tiangolo.com) · [uvicorn](https://www.uvicorn.org) · [httpx](https://www.python-httpx.org) · [pdfplumber](https://github.com/jsvine/pdfplumber) · [pydantic](https://docs.pydantic.dev)

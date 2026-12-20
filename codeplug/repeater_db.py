@@ -1,9 +1,8 @@
 """
 Local repeater database — SQLite-backed, multi-source.
 
-Data flows in from:
-  - KML/KMZ imports (Google Earth Ham Repeaters project — RepeaterBook data)
-  - PDF imports (Iowa RC, MN RC, WPRC, Oregon, Rochester area, etc.)
+No repeater data is included with the program. The database starts empty and is
+filled by the user, currently from PDF directories they supply (import_data.py).
 
 Queried by state for analog repeater search.
 """
@@ -13,8 +12,8 @@ import pathlib
 from dataclasses import dataclass
 from typing import Optional
 
-from .paths import ROOT
-DB_PATH = ROOT / "data" / "repeaters.db"
+from .paths import DATA_DIR
+DB_PATH = DATA_DIR / "repeaters.db"
 
 
 # ---------------------------------------------------------------------------
@@ -24,7 +23,7 @@ DB_PATH = ROOT / "data" / "repeaters.db"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS repeaters (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    source        TEXT    NOT NULL,        -- e.g. 'pdf:iowa_rc', 'kml:illinois'
+    source        TEXT    NOT NULL,        -- e.g. 'pdf:iowa_rc'
     callsign      TEXT,
     city          TEXT,
     state         TEXT,
@@ -47,13 +46,11 @@ CREATE INDEX IF NOT EXISTS idx_rx_freq     ON repeaters(rx_freq);
 
 
 def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
-    needs_schema = not db_path.exists()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-    if needs_schema:
-        conn.executescript(_SCHEMA)
-        conn.commit()
+    conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
+    conn.commit()
     return conn
 
 
