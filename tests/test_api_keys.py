@@ -307,3 +307,29 @@ def test_limits_do_not_affect_radioid(site):
     for _ in range(12):
         fetch("radioid")
     assert len(site.seen) == 12
+
+
+# --- RepeaterBook credit ---
+
+def test_repeaterbook_data_is_credited_in_results_and_codeplug(site):
+    import io
+    import zipfile
+    site.answer = pages(book())
+    save("repeaterbook", user_agent=UA)
+    fetch("repeaterbook")
+    conn = repeater_db.get_connection()
+    for source, call, rx in (("upload:repeaterbook", "W1UPL", 147.0), ("pdf:x", "W1PDF", 147.3)):
+        repeater_db.insert_repeater(conn, source=source, callsign=call, city=call, state="Vermont", rx_freq=rx, tx_freq=rx + .6)
+    conn.commit()
+    conn.close()
+    where = [{"city": "", "state": "Vermont"}]
+    found = client.post("/api/search-analog", json={"locations": where}).json()["repeaters"]
+    assert {r["callsign"]: r["from_repeaterbook"] for r in found} == {"W1AAA": True, "W1UPL": True, "W1PDF": False}
+
+    for chosen in found:
+        r = client.post("/api/generate", json={
+            "locations": where, "dmr_id": 1234567, "callsign": "W1ZZZ", "city": "", "state": "Vermont", "networks": [],
+            "use_uploaded": True, "selected_repeaters": [], "hotspot_tg_ids": [], "initials": "ZZ", "selected_analog": [chosen]})
+        assert r.status_code == 200, r.text
+        readme = zipfile.ZipFile(io.BytesIO(r.content)).read("README.txt").decode()
+        assert ("Data courtesy of RepeaterBook.com" in readme) == chosen["from_repeaterbook"]

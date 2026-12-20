@@ -256,6 +256,16 @@ def write_zones_csv(codeplug: Codeplug) -> str:
     return buf.getvalue()
 
 
+REPEATERBOOK_CREDIT = """
+
+
+CREDITS
+-------
+Analog repeaters: Data courtesy of RepeaterBook.com.
+https://www.repeaterbook.com/
+"""
+
+
 def write_readme(codeplug: Codeplug) -> str:
     # Number the steps from the files actually shipped, so the list never
     # references a file that was omitted.
@@ -396,11 +406,14 @@ def build_file_map(codeplug: Codeplug) -> dict[str, str]:
     return files
 
 
-def write_zip(codeplug: Codeplug) -> bytes:
+def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False) -> bytes:
     """Return a ZIP archive containing the CSV files plus a README."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("README.txt", write_readme(codeplug))
+        readme = write_readme(codeplug)
+        if credit_repeaterbook:
+            readme = readme.rstrip("\n") + REPEATERBOOK_CREDIT
+        zf.writestr("README.txt", readme)
         for fname, content in build_file_map(codeplug).items():
             zf.writestr(fname, content)
     return buf.getvalue()

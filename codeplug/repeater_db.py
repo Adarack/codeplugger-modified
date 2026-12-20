@@ -157,6 +157,8 @@ def bulk_insert(conn: sqlite3.Connection, rows: list[dict]) -> int:
 # Uploaded lists
 # ---------------------------------------------------------------------------
 
+REPEATERBOOK_SOURCES = ("upload:repeaterbook", "api:repeaterbook")
+
 # kind -> (table, filter for rows that came from an upload)
 UPLOADS = {
     "repeaterbook": ("repeaters", "source = 'upload:repeaterbook'"),

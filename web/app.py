@@ -121,6 +121,7 @@ class AnalogRepeaterInfo(BaseModel):
     county_name:  str
     state:        str = ""
     selected:     bool = True
+    from_repeaterbook: bool = False  # must be credited wherever it is shown or exported
 
 
 class SearchAnalogRequest(BaseModel):
@@ -134,6 +135,7 @@ class AnalogRepeaterInput(BaseModel):
     tx_freq:      float
     ctcss_encode: str
     state:        str = ""
+    from_repeaterbook: bool = False
 
 
 class GenerateRequest(BaseModel):
@@ -211,7 +213,8 @@ def search_analog(req: SearchAnalogRequest):
     seen: set[tuple] = set()
     raw: list[dict] = []  # {city, state, callsign, rx, tx, ctcss, region}
 
-    def _add(city: str, state: str, callsign: str, rx: float, tx: float, ctcss: str, region: str):
+    def _add(city: str, state: str, callsign: str, rx: float, tx: float, ctcss: str, region: str,
+             from_repeaterbook: bool):
         # Deduplicate by callsign+freq (catches same repeater in DB and RR).
         # Fall back to freq+state when callsign is unknown, so same-frequency
         # repeaters in different states are NOT collapsed into one.
@@ -224,7 +227,8 @@ def search_analog(req: SearchAnalogRequest):
         seen.add(key)
         raw.append({"city": city.split(",")[0].strip(), "state": state,
                     "callsign": callsign, "rx": rx, "tx": tx,
-                    "ctcss": ctcss or "None", "region": region})
+                    "ctcss": ctcss or "None", "region": region,
+                    "from_repeaterbook": from_repeaterbook})
 
     # --- Source 1: local database ---
     try:
@@ -234,7 +238,8 @@ def search_analog(req: SearchAnalogRequest):
             db_rows = repeater_db.search_analog(conn, state=st)
             for r in db_rows:
                 _add(r.city or st, r.state or st, r.callsign, r.rx_freq, r.tx_freq,
-                     r.ctcss_encode or "None", r.city or st)
+                     r.ctcss_encode or "None", r.city or st,
+                     r.source in repeater_db.REPEATERBOOK_SOURCES)
         conn.close()
     except Exception as e:
         print(f"[search-analog] DB error: {e}")
@@ -266,6 +271,7 @@ def search_analog(req: SearchAnalogRequest):
         results.append(AnalogRepeaterInfo(
             name=name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
             ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"], selected=True,
+            from_repeaterbook=e["from_repeaterbook"],
         ))
 
     return {"repeaters": results}
@@ -729,7 +735,8 @@ def generate(req: GenerateRequest):
     if warnings:
         print("[generate] warnings:", warnings)
 
-    zip_bytes = csv_export.write_zip(codeplug)
+    zip_bytes = csv_export.write_zip(
+        codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog))
 
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"

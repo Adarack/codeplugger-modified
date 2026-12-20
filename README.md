@@ -6,6 +6,9 @@
 This copy contains no repeater or talkgroup data. Those files were removed, including from its Git history; see
 [Your own data](#your-own-data).
 
+Analog repeaters that you download or export from RepeaterBook: **Data courtesy of
+[RepeaterBook.com](https://www.repeaterbook.com/)**. This project is not affiliated with or endorsed by RepeaterBook.
+
 Automatic codeplug generation for the **Baofeng DM-32UV** DMR radio.
 
 Pulls repeater data from RadioID, BrandMeister, and a local database that you
