@@ -40,6 +40,8 @@ tg list.csv
 .env.*
 !.env.example
 dmr-codeplug*.json
+keys.json
+keys.tmp
 
 # local dev
 .venv/

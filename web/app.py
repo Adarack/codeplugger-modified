@@ -19,15 +19,18 @@ sys.path.insert(0, str(ROOT))
 # Resolve static dir — works in both dev and PyInstaller frozen builds
 from codeplug.paths import ROOT as _PKG_ROOT
 
+import threading
+
+import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import repeater_db, user_lists
+from codeplug import fetchers, keys, repeater_db, user_lists
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import CodeplugBuilder
 from codeplug.defaults import NETWORK_ALIASES, expand_networks
@@ -36,6 +39,21 @@ from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgro
 app = FastAPI(title="CodePlugger Modified")
 
 _expand_networks = expand_networks
+
+
+@app.exception_handler(httpx.HTTPError)
+def site_failed(request: Request, error: httpx.HTTPError):
+    return JSONResponse(status_code=502, content={"detail": fetchers.explain("RadioID", error)})
+
+
+def _from_brandmeister(call, *args):
+    """BrandMeister only adds detail, so a bad key or an outage must not stop the rest."""
+    try:
+        return call(*args)
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError) as e:
+        print(f"[brandmeister] {fetchers.explain('BrandMeister', e)}")
+        return {}
+
 
 # Serve static files (the single-page UI)
 STATIC_DIR = _PKG_ROOT / "web" / "static"
@@ -258,7 +276,8 @@ def search_analog(req: SearchAnalogRequest):
 def list_data():
     conn = repeater_db.get_connection()
     try:
-        return {"lists": repeater_db.list_uploads(conn)}
+        return {"lists": repeater_db.list_uploads(conn),
+                "repeaterbook_keep_hours": repeater_db.repeaterbook_keep_hours()}
     finally:
         conn.close()
 
@@ -295,6 +314,77 @@ def delete_data(kind: str):
         return {"removed": repeater_db.delete_upload(conn, kind)}
     finally:
         conn.close()
+
+
+class KeyInput(BaseModel):
+    key: str = Field(min_length=1, max_length=4096)
+    user_agent: str = Field(default="", max_length=300)  # RepeaterBook only
+
+
+class FetchInput(BaseModel):
+    states: List[str] = Field(default=[], max_length=fetchers.MAX_STATES)
+
+
+_SERVICES = ("radioid", "repeaterbook", "brandmeister")
+_fetching = threading.Lock()
+
+
+def _known_service(service: str) -> None:
+    if service not in _SERVICES:
+        raise HTTPException(status_code=404, detail="No such service")
+
+
+@app.get("/api/keys")
+def key_status():
+    """Where each key comes from, never the key itself."""
+    return {s: keys.find(s)[1] for s in _SERVICES}
+
+
+@app.put("/api/keys/{service}")
+def save_key(service: str, req: KeyInput):
+    _known_service(service)
+    if keys.find(service)[1] == "environment":
+        raise HTTPException(status_code=409, detail="This key is set by the server's environment. Change it there.")
+    values = {service: req.key.strip()}
+    if service == "repeaterbook":
+        values["repeaterbook_user_agent"] = req.user_agent.strip()
+        if not values["repeaterbook_user_agent"]:
+            raise HTTPException(status_code=400, detail="Enter the User-Agent RepeaterBook approved for this app.")
+    if not values[service]:
+        raise HTTPException(status_code=400, detail="Enter a key.")
+    try:
+        keys.save(values)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return key_status()
+
+
+@app.delete("/api/keys/{service}")
+def delete_key(service: str):
+    _known_service(service)
+    keys.save({service: "", **({"repeaterbook_user_agent": ""} if service == "repeaterbook" else {})})
+    return key_status()
+
+
+@app.put("/api/fetch/{service}")
+def fetch_data(service: str, req: FetchInput):
+    """Download from one site into the local database."""
+    _known_service(service)
+    states = list(dict.fromkeys(req.states))
+    if service != "brandmeister" and not states:
+        raise HTTPException(status_code=400, detail="Add at least one state in step 2 first.")
+    if not set(states) <= set(fetchers._FIPS):
+        raise HTTPException(status_code=400, detail="Unknown state")
+    if not _fetching.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A download is already running.")
+    try:
+        if service == "brandmeister":
+            return {"messages": fetchers.fetch_brandmeister()}
+        return {"messages": fetchers.fetch_states(service, states)}
+    except fetchers.FetchError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        _fetching.release()
 
 
 def _repeater_key(r: Repeater, uploaded: bool) -> str:
@@ -340,7 +430,7 @@ def search_repeaters(req: SearchRepeatersRequest):
     bm_index: dict = {}
     bm_key = brandmeister._load_api_key()
     if bm_key:
-        devices = brandmeister.get_all_devices(bm_key)
+        devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
         if devices:
             bm_index = brandmeister.build_repeater_index(devices)
 
@@ -411,9 +501,9 @@ def generate(req: GenerateRequest):
     bm_index: dict = {}
     if bm_key:
         # Merge API names (API wins for any overlap, but CSV covers most)
-        api_names = brandmeister.get_all_talkgroups(bm_key)
+        api_names = _from_brandmeister(brandmeister.get_all_talkgroups, bm_key)
         bm_talkgroups.update(api_names)
-        devices = brandmeister.get_all_devices(bm_key)
+        devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
         if devices:
             bm_index = brandmeister.build_repeater_index(devices)
 

@@ -3,6 +3,8 @@ Default talkgroup lists used when a repeater has no TG data in RadioID.net.
 Also contains the full Brandmeister TG catalog for hotspot zone generation.
 """
 
+import re
+
 from .models import Talkgroup
 
 
@@ -173,7 +175,12 @@ NETWORK_PREFIX: dict[str, str] = {
 
 def network_prefix(network: str) -> str:
     """Return the short contact name prefix for a network string."""
-    return NETWORK_PREFIX.get(network, "BM")
+    if not network or network in NETWORK_PREFIX or any(network in names for names in NETWORK_ALIASES.values()):
+        return NETWORK_PREFIX.get(network, "BM")
+    # Saved RadioID data keeps networks as typed, e.g. "BM, DMR-MARC, M17" or "NEDECN".
+    if re.search(r"brand\s*m|\bBM\b", network, re.I):
+        return "BM"
+    return "MARC" if re.search(r"\bMARC\b", network, re.I) else "DMR"
 
 
 # RadioID ipsc_network spellings are self-reported and wildly inconsistent.

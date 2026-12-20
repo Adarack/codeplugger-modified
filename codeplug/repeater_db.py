@@ -2,13 +2,14 @@
 Local repeater database — SQLite-backed, multi-source.
 
 No repeater data is included with the program. The database starts empty and is
-filled by the user: from lists they upload on the web page, or from PDF
-directories they supply (import_data.py).
+filled by the user: from lists they upload on the web page, from the sites they
+have access to (fetchers.py), or from PDF directories (import_data.py).
 
 Queried by state for analog repeater search.
 """
 
 import json
+import os
 import sqlite3
 import pathlib
 from dataclasses import dataclass
@@ -58,7 +59,34 @@ CREATE TABLE IF NOT EXISTS uploaded_dmr (
     imported_at   TEXT    DEFAULT (datetime('now')),
     PRIMARY KEY (callsign, rx_freq, tx_freq, color_code, state, city)
 );
+
+-- RepeaterBook API results. Kept apart because they expire.
+CREATE TABLE IF NOT EXISTS fetched_analog (
+    id            INTEGER PRIMARY KEY,
+    source        TEXT    DEFAULT 'api:repeaterbook',
+    callsign      TEXT,
+    city          TEXT,
+    state         TEXT,
+    country       TEXT,
+    rx_freq       REAL    NOT NULL,
+    tx_freq       REAL    NOT NULL,
+    ctcss_encode  TEXT,
+    mode          TEXT    DEFAULT 'FM',
+    notes         TEXT    DEFAULT '',
+    imported_at   TEXT    DEFAULT (datetime('now'))
+);
 """
+
+
+def repeaterbook_keep_hours() -> int:
+    """
+    RepeaterBook lets apps hold API results only for the job at hand, unless it
+    has agreed in writing to longer. Raise this only with that permission.
+    """
+    try:
+        return max(1, int(os.environ.get("REPEATERBOOK_KEEP_HOURS", "")))
+    except ValueError:
+        return 24
 
 
 def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
@@ -66,6 +94,14 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
+    if "network" not in {c["name"] for c in conn.execute("PRAGMA table_info(uploaded_dmr)")}:
+        try:
+            conn.execute("ALTER TABLE uploaded_dmr ADD COLUMN network TEXT DEFAULT ''")
+        except sqlite3.OperationalError as e:  # another request added it first
+            if "duplicate column" not in str(e):
+                raise
+    conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', ?)",
+                 (f"-{repeaterbook_keep_hours()} hours",))
     conn.commit()
     return conn
 
@@ -121,7 +157,31 @@ def bulk_insert(conn: sqlite3.Connection, rows: list[dict]) -> int:
 UPLOADS = {
     "repeaterbook": ("repeaters", "source = 'upload:repeaterbook'"),
     "radioid":      ("uploaded_dmr", "1 = 1"),
+    "repeaterbook_api": ("fetched_analog", "1 = 1"),
 }
+
+_INSERT_DMR = """INSERT OR REPLACE INTO uploaded_dmr
+    (callsign, city, state, country, network, rx_freq, tx_freq, color_code, talkgroups)
+    VALUES (:callsign, :city, :state, :country, :network, :rx_freq, :tx_freq, :color_code, :talkgroups)"""
+
+
+def _dmr_values(rows: list[dict]) -> list[dict]:
+    return [{**r, "talkgroups": json.dumps(r["talkgroups"])} for r in rows]
+
+
+def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[dict]) -> int:
+    """Store a site's complete answer for one state, all or nothing. Returns how many are stored."""
+    table, _ = UPLOADS[kind]
+    rows = sorted(rows, key=lambda r: len(r.get("talkgroups") or ""))
+    with conn:
+        conn.execute(f"DELETE FROM {table} WHERE LOWER(state) = LOWER(?)", (state,))
+        if kind == "radioid":
+            conn.executemany(_INSERT_DMR, _dmr_values(rows))
+        else:
+            conn.executemany(
+                """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode)
+                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode)""", rows)
+        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER(state) = LOWER(?)", (state,)).fetchone()[0]
 
 
 def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict]) -> int:
@@ -141,11 +201,7 @@ def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict]) -> int:
                    VALUES ('upload:repeaterbook', :callsign, :city, :state, :country, :rx_freq, :tx_freq,
                            :ctcss_encode, 'FM', '')""", rows)
         else:
-            conn.executemany(
-                """INSERT OR REPLACE INTO uploaded_dmr
-                   (callsign, city, state, country, rx_freq, tx_freq, color_code, talkgroups)
-                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :color_code, :talkgroups)""",
-                [{**r, "talkgroups": json.dumps(r["talkgroups"])} for r in rows])
+            conn.executemany(_INSERT_DMR, _dmr_values(rows))
         return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}").fetchone()[0] - before
 
 
@@ -170,7 +226,8 @@ def search_uploaded_dmr(conn: sqlite3.Connection, state: str) -> list[Repeater]:
         "SELECT * FROM uploaded_dmr WHERE LOWER(state) = LOWER(?) ORDER BY city, rx_freq", (state,)).fetchall()
     return [Repeater(
         callsign=r["callsign"], city=r["city"], state=r["state"], country=r["country"], rx_freq=r["rx_freq"],
-        offset=round(r["tx_freq"] - r["rx_freq"], 5), color_code=r["color_code"], network="Not listed",
+        offset=round(r["tx_freq"] - r["rx_freq"], 5), color_code=r["color_code"],
+        network=r["network"] or "Not listed",
         status="on-air", talkgroups=[Talkgroup(tg, slot, name) for slot, tg, name in json.loads(r["talkgroups"])],
     ) for r in rows]
 
@@ -234,8 +291,10 @@ def search_analog(
         clauses.append("LOWER(city) LIKE LOWER(?)")
         params.append(f"%{city}%")
 
-    sql = f"SELECT * FROM repeaters WHERE {' AND '.join(clauses)} ORDER BY state, city, rx_freq"
-    rows = conn.execute(sql, params).fetchall()
+    rows = []
+    for table in ("fetched_analog", "repeaters"):  # newest source first: callers keep the first of duplicates
+        sql = f"SELECT * FROM {table} WHERE {' AND '.join(clauses)} ORDER BY state, city, rx_freq"
+        rows += conn.execute(sql, params).fetchall()
     return [_row_to_record(r) for r in rows]
 
 

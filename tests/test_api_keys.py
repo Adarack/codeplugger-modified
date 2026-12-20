@@ -1,0 +1,222 @@
+"""API keys and downloads. No request leaves this computer: every site is faked."""
+import sqlite3
+import stat
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from codeplug import brandmeister, keys, repeater_db
+from codeplug.defaults import network_prefix
+from web.app import app
+
+client = TestClient(app)
+STATES = {"states": ["Vermont"]}
+UA = "Test/1.0 (+https://example.org; a@example.org)"
+
+
+@pytest.fixture(autouse=True)
+def site(tmp_path, monkeypatch):
+    """Fake internet. Set .answer to a function of the request; .seen records requests."""
+    monkeypatch.setattr(repeater_db.get_connection, "__defaults__", (tmp_path / "repeaters.db",))
+    monkeypatch.setattr(keys, "KEYS_PATH", tmp_path / "data" / "keys.json")
+    monkeypatch.setattr(brandmeister, "_DEVICES_CACHE", tmp_path / "devices.json")
+    monkeypatch.setattr(brandmeister, "_TALKGROUPS_CACHE", tmp_path / "talkgroups.json")
+
+    class Site:
+        seen = []
+        answer = staticmethod(lambda request: httpx.Response(500))
+    fake = Site()
+    fake.seen = []
+
+    def handle(self, request):
+        fake.seen.append(request)
+        response = fake.answer(request)
+        response.request = request
+        return response
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    return fake
+
+
+def radioid(**changes):
+    row = {"callsign": "W1EEE", "city": "Far", "state": "Vermont", "country": "United States", "frequency": "441.00000",
+           "offset": "+5.000", "color_code": 2, "ipsc_network": "NEDECN", "status": "on-air",
+           "talkgroups": [{"talkgroup": 8802, "timeslot": 2, "description": "Region"}], **changes}
+    return row
+
+
+def pages(*rows):
+    return lambda request: httpx.Response(200, json={"page": 1, "pages": 1, "count": len(rows), "results": list(rows)})
+
+
+def book(**changes):
+    return {"Callsign": "W1AAA", "Frequency": "146.94000", "Input Freq": "146.34000", "PL": "100.0", "FM Analog": "Yes",
+            "Nearest City": "Town", "State": "Vermont", "Operational Status": "On-air", **changes}
+
+
+def save(service, key="secret-key", **more):
+    return client.put(f"/api/keys/{service}", json={"key": key, **more})
+
+
+def fetch(service, body=STATES):
+    return client.put(f"/api/fetch/{service}", json=body)
+
+
+def test_key_is_stored_privately_and_never_returned():
+    r = save("radioid")
+    assert r.json() == {"radioid": "saved", "repeaterbook": "", "brandmeister": ""}
+    assert stat.S_IMODE(keys.KEYS_PATH.stat().st_mode) == 0o600
+    assert "secret-key" not in r.text + client.get("/api/keys").text + client.get("/api/data").text
+    assert client.delete("/api/keys/radioid").json()["radioid"] == "" and keys.get("radioid") == ""
+
+
+def test_environment_wins_and_cannot_be_overwritten(monkeypatch):
+    save("brandmeister", "from-page")
+    monkeypatch.setenv("BM_API_KEY", "from-env")
+    assert keys.find("brandmeister") == ("from-env", "environment")
+    assert save("brandmeister").status_code == 409
+
+
+@pytest.mark.parametrize("key", ["", "  ", "two words", "line\r\nX-Evil: 1", "x" * 5000])
+def test_bad_keys_are_refused(key):
+    assert save("radioid", key).status_code in (400, 422)
+    assert not keys.KEYS_PATH.exists()
+
+
+def test_other_sites_cannot_change_keys_or_start_downloads(site):
+    for path in ("/api/keys/radioid", "/api/fetch/radioid"):
+        assert client.post(path, json={}).status_code == 405
+        r = client.options(path, headers={"Origin": "https://example.org", "Access-Control-Request-Method": "PUT"})
+        assert "access-control-allow-origin" not in r.headers
+    assert site.seen == []
+
+
+def test_radioid_download_and_search(site):
+    site.answer = pages(radioid(), radioid(callsign="W1OFF", status="off-air"), radioid(callsign="W1BAD", color_code=None))
+    save("radioid")
+    assert fetch("radioid").json()["messages"] == [{"text": "Vermont: 1 repeaters saved from RadioID.", "error": False}]
+    assert site.seen[0].headers["X-API-Token"] == "secret-key"
+    site.seen.clear()
+    found = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Vermont"}], "use_uploaded": True}).json()["repeaters"]
+    assert [(r["callsign"], r["network"], r["talkgroup_count"], r["selected"]) for r in found] == [("W1EEE", "NEDECN", 1, True)]
+    assert site.seen == []
+
+
+def test_radioid_works_without_a_key(site):
+    site.answer = pages(radioid())
+    assert not fetch("radioid").json()["messages"][0]["error"]
+    assert "X-API-Token" not in site.seen[0].headers
+
+
+def test_new_download_drops_repeaters_that_are_gone_but_an_empty_answer_changes_nothing(site):
+    site.answer = pages(radioid(), radioid(callsign="W1OLD"))
+    fetch("radioid")
+    site.answer = pages(radioid())
+    fetch("radioid")
+    site.answer = pages()
+    assert fetch("radioid").json()["messages"][0]["error"]
+    assert client.get("/api/data").json()["lists"][0]["count"] == 1
+
+
+@pytest.mark.parametrize("response,text", [
+    (httpx.Response(429, headers={"Retry-After": "60"}), "in 60 seconds"),
+    (httpx.Response(403), "refused"), (httpx.Response(200, text="<html>Checking"), "could not read"),
+    (httpx.Response(302, headers={"Location": "https://evil.example/"}), "HTTP 302"),
+])
+def test_a_failure_stops_the_run_and_keeps_the_key_private(site, response, text):
+    site.answer = lambda request: response
+    save("radioid")
+    r = fetch("radioid", {"states": ["Vermont", "Maine"]})
+    assert len(site.seen) == 1 and text in r.json()["messages"][0]["text"] and "secret-key" not in r.text
+
+
+def test_live_search_reports_a_refused_key(site):
+    site.answer = lambda request: httpx.Response(401)
+    r = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Vermont"}]})
+    assert r.status_code == 502 and "refused" in r.json()["detail"]
+
+
+def test_repeaterbook_needs_a_token_and_user_agent(site):
+    assert fetch("repeaterbook").status_code == 400
+    assert save("repeaterbook").status_code == 400
+    assert site.seen == []
+
+
+def test_repeaterbook_download(site):
+    site.answer = pages(book(), book(Callsign="W1DCS", PL="D023"), book(Callsign="W1OFF", **{"Operational Status": "Off-air"}),
+                        book(Callsign="W1DMR", **{"FM Analog": "No"}), book(Callsign="W1CAR", PL="CSQ"))
+    save("repeaterbook", "rbuapp_x", user_agent=UA)
+    assert "3 repeaters saved" in fetch("repeaterbook").json()["messages"][0]["text"]
+    sent = site.seen[0]
+    assert (sent.url.host, sent.url.params["state_id"]) == ("www.repeaterbook.com", "50")
+    assert (sent.headers["X-RB-App-Token"], sent.headers["User-Agent"]) == ("rbuapp_x", UA)
+    found = client.post("/api/search-analog", json={"locations": [{"city": "", "state": "Vermont"}]}).json()["repeaters"]
+    assert {r["callsign"]: r["ctcss_encode"] for r in found} == {"W1AAA": "100.0", "W1DCS": "D023N", "W1CAR": "None"}
+
+
+def test_repeaterbook_explains_a_refusal(site):
+    site.answer = lambda request: httpx.Response(403, json={"error": "ua_mismatch"})
+    save("repeaterbook", user_agent=UA)
+    assert "User-Agent does not match" in fetch("repeaterbook").json()["messages"][0]["text"]
+
+
+def test_repeaterbook_results_expire(site, monkeypatch):
+    site.answer = pages(book())
+    save("repeaterbook", user_agent=UA)
+    fetch("repeaterbook")
+    conn = repeater_db.get_connection()
+    with conn:
+        conn.execute("UPDATE fetched_analog SET imported_at = datetime('now', '-25 hours')")
+    monkeypatch.setenv("REPEATERBOOK_KEEP_HOURS", "48")
+    assert client.get("/api/data").json()["lists"]
+    monkeypatch.delenv("REPEATERBOOK_KEEP_HOURS")
+    assert client.get("/api/data").json() == {"lists": [], "repeaterbook_keep_hours": 24}
+    assert conn.execute("SELECT COUNT(*) FROM fetched_analog").fetchone()[0] == 0
+    conn.close()
+
+
+def test_brandmeister_download_fills_the_talkgroup_list(site):
+    site.answer = lambda request: httpx.Response(200, json=[{"id": 1, "callsign": "W1EEE", "tx": "441", "rx": "446"}]
+                                                 if "device" in request.url.path else {"91": "World-wide", "3150": "Vermont"})
+    assert fetch("brandmeister", {}).status_code == 400
+    save("brandmeister")
+    assert fetch("brandmeister", {}).json()["messages"][0]["text"].startswith("2 talkgroups and 1 repeater")
+    assert site.seen[0].headers["Authorization"] == "Bearer secret-key"
+    client.delete("/api/keys/brandmeister")
+    assert client.get("/api/hotspot-talkgroups").json()["groups"]
+
+
+def test_bad_brandmeister_key_does_not_break_search(site):
+    save("brandmeister")
+    site.answer = lambda request: pages(radioid(ipsc_network="BrandMeister"))(request) if "radioid" in request.url.host else httpx.Response(401)
+    r = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Vermont"}]})
+    assert r.status_code == 200 and len(r.json()["repeaters"]) == 1
+
+
+def test_bad_requests(site):
+    assert fetch("radioid", {"states": []}).status_code == 400
+    assert fetch("radioid", {"states": ["Nowhere"]}).status_code == 400
+    assert fetch("radioid", {"states": ["Vermont"] * 11}).status_code == 422
+    assert fetch("other").status_code == 404 and save("other").status_code == 404
+    assert site.seen == []
+
+
+def test_database_from_the_previous_version_is_upgraded(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("""CREATE TABLE uploaded_dmr (callsign TEXT NOT NULL, city TEXT NOT NULL, state TEXT NOT NULL, country TEXT,
+        rx_freq REAL NOT NULL, tx_freq REAL NOT NULL, color_code INTEGER NOT NULL, talkgroups TEXT NOT NULL,
+        imported_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (callsign, rx_freq, tx_freq, color_code, state, city))""")
+    old.execute("INSERT INTO uploaded_dmr VALUES ('W1EEE','Far','Vermont','',441,446,2,'[]','2026-01-01')")
+    old.commit()
+    old.close()
+    for _ in range(2):
+        conn = repeater_db.get_connection(path)
+        assert [r.network for r in repeater_db.search_uploaded_dmr(conn, "Vermont")] == ["Not listed"]
+        conn.close()
+
+
+@pytest.mark.parametrize("network,prefix", [("BM, DMR-MARC, M17", "BM"), ("Brandmeister/DMR-MARC/TGIF", "BM"), ("NEDECN", "DMR"),
+                                            ("TGIF", "DMR"), ("BrandMesiter", "BM"), ("Tristate", "MARC"), ("DMR-MARC", "MARC")])
+def test_network_prefix(network, prefix):
+    assert network_prefix(network) == prefix

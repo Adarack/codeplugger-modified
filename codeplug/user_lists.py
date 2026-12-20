@@ -30,7 +30,7 @@ class ListError(ValueError):
 
 def _number(text) -> float | None:
     try:
-        value = float((text or "").strip())
+        value = float(str(text or "").strip())
     except ValueError:
         return None
     return value if 0 < abs(value) < 10000 or value == 0 else None
@@ -51,30 +51,39 @@ def _within(freq: float, bands) -> bool:
 
 
 def _repeaterbook(row: dict) -> dict | None:
-    rx, tx = _number(row["Output Frequency"]), _number(row["Input Frequency"])
-    call, state = _text(row["Call Sign"]).upper(), _state(row["State"])
-    if rx is None or tx is None or not call or not state:
-        return None
-    if not (_within(rx, _ANALOG_BANDS) and _within(tx, _ANALOG_BANDS)):
-        return None
     raw, tone = (row["CTCSS Tones"] or "").strip(), None
     if re.fullmatch(r"\d{2,3}\.\d", raw):
         tone = raw
     elif re.fullmatch(r"\d{2,3}", raw) and re.match(r"o?D\d", row.get("Repeater Notes") or ""):
         tone = f"D{raw.zfill(3)}N"  # DCS, as the CPS writes it
-    return {"callsign": call, "city": _text((row["Location"] or "").split(",")[0]), "state": state,
-            "country": _text(row.get("Country")), "rx_freq": rx, "tx_freq": tx, "ctcss_encode": tone}
+    return _analog(row["Output Frequency"], row["Input Frequency"], row["Call Sign"], row["Location"],
+                   row["State"], row.get("Country"), tone)
+
+
+def repeaterbook_api_row(r: dict, state: str) -> dict | None:
+    """One result from the RepeaterBook export API."""
+    raw, tone = str(r.get("PL") or "").strip().upper(), None
+    if re.fullmatch(r"D\d{2,3}", raw):
+        tone = f"D{raw[1:].zfill(3)}N"
+    elif re.fullmatch(r"\d{2,3}(\.\d+)?", raw) and 60 <= float(raw) <= 260:
+        tone = f"{float(raw):.1f}"
+    return _analog(r.get("Frequency"), r.get("Input Freq"), r.get("Callsign"), r.get("Nearest City"),
+                   state, r.get("Country"), tone)
+
+
+def _analog(rx, tx, call, city, state, country, tone) -> dict | None:
+    rx, tx = _number(rx), _number(tx)
+    call, state = _text(call).upper(), _state(state)
+    if rx is None or tx is None or not call or not state:
+        return None
+    if not (_within(rx, _ANALOG_BANDS) and _within(tx, _ANALOG_BANDS)):
+        return None
+    return {"callsign": call, "city": _text((city or "").split(",")[0]), "state": state,
+            "country": _text(country), "rx_freq": rx, "tx_freq": tx, "ctcss_encode": tone}
 
 
 def _radioid(row: dict) -> dict | None:
-    rx, offset = _number(row["Frequency"]), _number(row["Offset"])
-    color, call = (row["Access"] or "").strip(), _text(row["Callsign"]).upper()
-    if (row.get("Type") or "DMR") != "DMR" or rx is None or offset is None or not call:
-        return None
-    if not (color.isdigit() and int(color) <= 15):
-        return None
-    tx = round(rx + offset, 5)
-    if not (_within(rx, _RADIO_BANDS) and _within(tx, _RADIO_BANDS)):
+    if (row.get("Type") or "DMR") != "DMR":
         return None
     details = re.sub(r"<br\s*/?>", "\n", row.get("Details") or "", flags=re.I)
     details = html.unescape(re.sub(r"<[^>]+>", "", details))
@@ -82,9 +91,32 @@ def _radioid(row: dict) -> dict | None:
     for slot, tg, label in _TALKGROUP.findall(details):
         label = re.split(r"\(|\*|\bPTT\b", label)[0].strip(" -=")
         groups.setdefault((int(slot), int(tg)), _text(label))
-    return {"callsign": call, "city": _text((row["City"] or "").split(",")[0]),
-            "state": _state(row["State / Province"]), "country": _text(row.get("Country")),
-            "rx_freq": rx, "tx_freq": tx, "color_code": int(color),
+    return _dmr(row["Frequency"], row["Offset"], row["Access"], row["Callsign"], row["City"],
+                row["State / Province"], row.get("Country"), "", groups)
+
+
+def radioid_api_row(r: dict) -> dict | None:
+    """One result from the RadioID repeater API."""
+    groups = {}
+    for tg in r.get("talkgroups") or []:
+        slot, number = str(tg.get("timeslot")), str(tg.get("talkgroup"))
+        if slot in ("1", "2") and number.isdigit():
+            groups.setdefault((int(slot), int(number)), _text(tg.get("description")))
+    return _dmr(r.get("frequency"), r.get("offset"), r.get("color_code"), r.get("callsign"), r.get("city"),
+                r.get("state"), r.get("country"), r.get("ipsc_network"), groups)
+
+
+def _dmr(rx, offset, color, call, city, state, country, network, groups) -> dict | None:
+    rx, offset, call = _number(rx), _number(offset), _text(call).upper()
+    color = "" if color is None else str(color).strip()
+    if rx is None or offset is None or not call or not (color.isdigit() and int(color) <= 15):
+        return None
+    tx = round(rx + offset, 5)
+    if not (_within(rx, _RADIO_BANDS) and _within(tx, _RADIO_BANDS)):
+        return None
+    return {"callsign": call, "city": _text((city or "").split(",")[0]), "state": _state(state),
+            "country": _text(country), "network": _text(network), "rx_freq": rx, "tx_freq": tx,
+            "color_code": int(color),
             "talkgroups": [[slot, tg, label] for (slot, tg), label in groups.items() if tg]}
 
 

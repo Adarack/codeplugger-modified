@@ -5,11 +5,13 @@ Docs: https://radioid.net/api/
 """
 
 import httpx
+from . import keys
 from .models import Repeater, Talkgroup
 
 
 BASE_URL = "https://radioid.net/api"
 _TIMEOUT = 15.0
+_USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified)"
 
 
 # ---------------------------------------------------------------------------
@@ -18,8 +20,11 @@ _TIMEOUT = 15.0
 
 def _get(path: str, params: dict) -> dict:
     url = f"{BASE_URL}{path}"
-    with httpx.Client(timeout=_TIMEOUT) as client:
-        resp = client.get(url, params=params)
+    headers = {"User-Agent": _USER_AGENT}
+    if key := keys.get("radioid"):  # optional for now; redirects are off, so only radioid.net gets it
+        headers["X-API-Token"] = key
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=False) as client:
+        resp = client.get(url, params=params, headers=headers)
     resp.raise_for_status()
     return resp.json()
 

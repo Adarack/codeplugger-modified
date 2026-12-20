@@ -10,9 +10,10 @@ Use --refresh-bm to force a fresh download.
 """
 
 import json
-import os
 import pathlib
 import httpx
+
+from . import keys
 
 BM_API_BASE = "https://api.brandmeister.network/v2"
 _TIMEOUT = 20.0
@@ -29,15 +30,7 @@ STATUS_DMO    = 4   # Direct Mode / simplex — hotspot or offline
 # ---------------------------------------------------------------------------
 
 def _load_api_key() -> str:
-    # Environment variable takes precedence (useful for web deployment)
-    env_key = os.environ.get("BM_API_KEY", "")
-    if env_key:
-        return env_key
-    cfg = pathlib.Path.home() / ".config" / "dmr-codeplug.json"
-    if cfg.exists():
-        data = json.loads(cfg.read_text())
-        return data.get("brandmeister_api_key", "")
-    return ""
+    return keys.get("brandmeister")
 
 
 def _headers(api_key: str) -> dict:
@@ -114,16 +107,16 @@ def get_all_talkgroups(api_key: str = "", force_refresh: bool = False) -> dict[i
     Return the BM talkgroup catalog as {tg_id (int): name (str)}.
     Cached indefinitely; use force_refresh=True to re-download.
     """
-    if not api_key:
-        api_key = _load_api_key()
-    if not api_key:
-        return {}
-    if not force_refresh and _TALKGROUPS_CACHE.exists():
+    if not force_refresh and _TALKGROUPS_CACHE.exists():  # still usable after the key is removed
         try:
             raw = json.loads(_TALKGROUPS_CACHE.read_text())
             return {int(k): v for k, v in raw.items()}
         except Exception:
             pass
+    if not api_key:
+        api_key = _load_api_key()
+    if not api_key:
+        return {}
     tgs = _fetch_all_talkgroups(api_key)
     _TALKGROUPS_CACHE.parent.mkdir(parents=True, exist_ok=True)
     _TALKGROUPS_CACHE.write_text(json.dumps({str(k): v for k, v in tgs.items()}))
