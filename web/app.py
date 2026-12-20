@@ -435,10 +435,9 @@ def search_repeaters(req: SearchRepeatersRequest):
     # BM verification
     bm_index: dict = {}
     bm_key = brandmeister._load_api_key()
-    if bm_key:
-        devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
-        if devices:
-            bm_index = brandmeister.build_repeater_index(devices)
+    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
+    if devices:
+        bm_index = brandmeister.build_repeater_index(devices)
 
     # Build response
     result: list[RepeaterInfo] = []
@@ -505,17 +504,16 @@ def generate(req: GenerateRequest):
     bm_talkgroups: dict[int, str] = bm_catalog_mod.load_tg_names()
     bm_key = brandmeister._load_api_key()
     bm_index: dict = {}
-    if bm_key:
-        # Merge API names (API wins for any overlap, but CSV covers most)
-        api_names = _from_brandmeister(brandmeister.get_all_talkgroups, bm_key)
-        bm_talkgroups.update(api_names)
-        devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
-        if devices:
-            bm_index = brandmeister.build_repeater_index(devices)
+    # Merge API names (API wins for any overlap, but CSV covers most)
+    api_names = _from_brandmeister(brandmeister.get_all_talkgroups, bm_key)
+    bm_talkgroups.update(api_names)
+    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
+    if devices:
+        bm_index = brandmeister.build_repeater_index(devices)
 
     # Enrich BM-verified repeaters that RadioID returned with no talkgroup data.
     # GET /v2/device/{id}/talkgroup/ returns the static TG config the sysop entered.
-    if bm_key and bm_index:
+    if bm_index:
         for rep in repeaters:
             if rep.talkgroups:
                 continue  # RadioID already gave us TG data — keep it

@@ -163,7 +163,7 @@ def main():
     bm_index: dict = {}
     bm_talkgroups: dict[int, str] = {}
     bm_key = brandmeister._load_api_key()
-    if bm_key:
+    if bm_key or args.refresh_bm or brandmeister._DEVICES_CACHE.exists():
         print("\nVerifying networks against BrandMeister API...")
         devices = brandmeister.get_all_devices(bm_key, force_refresh=args.refresh_bm)
         bm_talkgroups = brandmeister.get_all_talkgroups(bm_key, force_refresh=args.refresh_bm)
