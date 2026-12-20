@@ -159,3 +159,17 @@ def test_repeaterbook_export_with_modes():
     assert {c: (r["tx_freq"], r["ctcss_encode"], r["from_repeaterbook"]) for c, r in analog().items()} == {
         "W1AAA": (146.34, "100.0", True), "W1BBB": (448.2, "D073N", True), "W1CCC": (144.63, "None", True)}
     assert lists()["repeaterbook"]["count"] == 3
+
+
+def test_travel_plus_export_is_accepted_with_a_warning():
+    r = put(RB).json()
+    assert r["saved"] == 3 and "Travel Plus" in r["warning"] and "(1 in this file)" in r["warning"]
+    assert '"CSV" under "Maps and data"' in r["warning"]
+    assert put(RID).json()["warning"] == ""
+
+
+def test_best_export_has_no_warning_and_chirp_points_to_it():
+    plain = (b'Output Freq,Input Freq,Offset,Uplink Tone,Downlink Tone,Call,"Location",County,State,Modes,Digital Access\r\n'
+             b'146.940000,146.34000,-,100.0,,W1AAA,"Town",X,Vermont,FM ,\r\n')
+    assert put(plain).json()["warning"] == ""
+    assert "Maps and data" in put(b"Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq\n").json()["detail"]

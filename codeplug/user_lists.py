@@ -24,6 +24,9 @@ _TALKGROUP = re.compile(
 _NOT_A_LIST = "This is not a RepeaterBook CSV or a RadioID repeater CSV."
 
 
+_BEST_EXPORT = 'On RepeaterBook\'s export page, choose "CSV" under "Maps and data" instead.'
+
+
 class ListError(ValueError):
     """A problem with the file, worded for the user."""
 
@@ -61,7 +64,7 @@ def _repeaterbook(row: dict) -> dict | None:
 
 
 def _repeaterbook_modes(row: dict) -> dict | None:
-    """RepeaterBook's export with a Modes column. Digital-only repeaters have no talkgroups here, so skip them."""
+    """RepeaterBook's "CSV" export, the only one with a Modes column. Digital-only repeaters have no talkgroups here, so skip them."""
     if "FM" not in (row["Modes"] or "").split():
         return None
     return _analog(row["Output Freq"], row["Input Freq"], row["Call"], row["Location"], row["State"], "",
@@ -141,8 +144,8 @@ _LAYOUTS = (
 )
 
 
-def parse(raw: bytes) -> tuple[str, list[dict], int]:
-    """Return (kind, rows, number of unusable rows)."""
+def parse(raw: bytes) -> tuple[str, list[dict], int, str]:
+    """Return (kind, rows, number of unusable rows, warning or "")."""
     if b"\0" in raw:  # not text; Python versions disagree on how csv treats this
         raise ListError(_NOT_A_LIST)
     try:
@@ -154,7 +157,7 @@ def parse(raw: bytes) -> tuple[str, list[dict], int]:
         columns = set(reader.fieldnames or [])
         if {"Location", "Duplex", "rToneFreq"} <= columns:
             raise ListError("This is a CHIRP file, which does not say which state a repeater is in. "
-                            "Use one of RepeaterBook's CSV exports instead.")
+                            "" + _BEST_EXPORT + "")
         kind, parse_row = next(((k, f) for k, need, f in _LAYOUTS if need <= columns), (None, None))
         if kind is None:
             raise ListError(_NOT_A_LIST)
@@ -169,4 +172,10 @@ def parse(raw: bytes) -> tuple[str, list[dict], int]:
         raise ListError(f"This file could not be read as CSV ({e}).") from e
     if not rows:
         raise ListError("No usable repeaters were found in this file.")
-    return kind, rows, unusable
+    warning = ""
+    if parse_row is _repeaterbook:
+        toneless = sum(not r["ctcss_encode"] for r in rows)
+        warning = ("This is RepeaterBook's Travel Plus export, which does not say which repeaters are digital only, so some "
+                   f"may be saved as analog by mistake. Check the ones without a tone ({toneless} in this file). "
+                   + _BEST_EXPORT)
+    return kind, rows, unusable, warning

@@ -226,10 +226,11 @@ In Docker that is `/home/codeplugger/.config/codeplugger`, inside the Compose vo
 
 | File you download | Used for |
 |---|---|
-| RepeaterBook CSV export, either layout (`RepeaterBook_*.csv` or `RB_*.csv`) | Analog repeater search. Digital-only entries are left out, because the file has no talkgroups. |
+| RepeaterBook, "CSV" under "Maps and data" (`RB_Plain_CSV_*.csv`) | Analog repeater search. Digital-only entries are left out, because the file has no talkgroups. |
 | RadioID, repeater CSV | DMR repeater search, if you tick "Use my saved RadioID data" |
 
-A newer file updates the repeaters in it and keeps the rest. You can delete each list on the page. RepeaterBook's CHIRP
+A newer file updates the repeaters in it and keeps the rest. You can delete each list on the page. RepeaterBook's
+Travel Plus CSV also works, but it does not say which repeaters are digital only, so some can end up saved as analog. Its CHIRP
 export does not work here, because it does not say which state a repeater is in. RadioID's file does not name networks,
 so the network choice is ignored for it. DCS codes are assumed to be normal polarity.
 

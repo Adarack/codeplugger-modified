@@ -298,11 +298,12 @@ async def upload_data(request: Request):
             raise HTTPException(status_code=413, detail="This file is larger than 12 MB.")
 
     def work():
-        kind, rows, unusable = user_lists.parse(bytes(raw))
+        kind, rows, unusable, warning = user_lists.parse(bytes(raw))
         conn = repeater_db.get_connection()
         try:
             saved = repeater_db.save_upload(conn, kind, rows)
-            return {"kind": kind, "saved": saved, "unusable": unusable, "repeated": len(rows) - saved}
+            return {"kind": kind, "saved": saved, "unusable": unusable, "repeated": len(rows) - saved,
+                    "warning": warning}
         finally:
             conn.close()
     try:
