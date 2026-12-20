@@ -157,7 +157,7 @@ def parse(raw: bytes) -> tuple[str, list[dict], int, str]:
         columns = set(reader.fieldnames or [])
         if {"Location", "Duplex", "rToneFreq"} <= columns:
             raise ListError("This is a CHIRP file, which does not say which state a repeater is in. "
-                            "" + _BEST_EXPORT + "")
+                            + _BEST_EXPORT)
         kind, parse_row = next(((k, f) for k, need, f in _LAYOUTS if need <= columns), (None, None))
         if kind is None:
             raise ListError(_NOT_A_LIST)
