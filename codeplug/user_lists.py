@@ -11,6 +11,7 @@ import io
 import re
 import unicodedata
 
+from . import places
 from .builder import _STATE_ABBREV
 
 MAX_BYTES = 12 * 1024 * 1024
@@ -85,10 +86,16 @@ def _tone(value) -> str | None:
 def repeaterbook_api_row(r: dict, state: str) -> dict | None:
     """One result from the RepeaterBook export API."""
     return _analog(r.get("Frequency"), r.get("Input Freq"), r.get("Callsign"), r.get("Nearest City"),
-                   state, r.get("Country"), _tone(r.get("PL")))
+                   state, r.get("Country"), _tone(r.get("PL")), r.get("Lat"), r.get("Long"))
 
 
-def _analog(rx, tx, call, city, state, country, tone) -> dict | None:
+def _where(lat, lon) -> dict:
+    """A repeater's own coordinates, when the list has usable ones."""
+    found = places.coordinates(lat, lon)
+    return {"lat": found[0] if found else None, "lon": found[1] if found else None}
+
+
+def _analog(rx, tx, call, city, state, country, tone, lat=None, lon=None) -> dict | None:
     rx, tx = _number(rx), _number(tx)
     call, state = _text(call).upper(), _state(state)
     if rx is None or tx is None or not call or not state:
@@ -96,7 +103,7 @@ def _analog(rx, tx, call, city, state, country, tone) -> dict | None:
     if not (_within(rx, _ANALOG_BANDS) and _within(tx, _ANALOG_BANDS)):
         return None
     return {"callsign": call, "city": _text((city or "").split(",")[0]), "state": state,
-            "country": _text(country), "rx_freq": rx, "tx_freq": tx, "ctcss_encode": tone}
+            "country": _text(country), "rx_freq": rx, "tx_freq": tx, "ctcss_encode": tone, **_where(lat, lon)}
 
 
 def _groups_in_text(text) -> dict:
@@ -115,7 +122,7 @@ def _radioid(row: dict) -> dict | None:
         return None
     groups = _groups_in_text(row.get("Details"))
     return _dmr(row["Frequency"], row["Offset"], row["Access"], row["Callsign"], row["City"],
-                row["State / Province"], row.get("Country"), "", groups)
+                row["State / Province"], row.get("Country"), "", groups, row.get("Latitude"), row.get("Longitude"))
 
 
 def radioid_row(r: dict) -> dict | None:
@@ -130,7 +137,7 @@ def radioid_row(r: dict) -> dict | None:
                 r.get("state"), r.get("country"), r.get("ipsc_network"), groups)
 
 
-def _dmr(rx, offset, color, call, city, state, country, network, groups) -> dict | None:
+def _dmr(rx, offset, color, call, city, state, country, network, groups, lat=None, lon=None) -> dict | None:
     rx, offset, call = _number(rx), _number(offset), _text(call).upper()
     color = "" if color is None else str(color).strip()
     if rx is None or offset is None or not call or not (color.isdigit() and int(color) <= 15):
@@ -141,7 +148,7 @@ def _dmr(rx, offset, color, call, city, state, country, network, groups) -> dict
     return {"callsign": call, "city": _text((city or "").split(",")[0]), "state": _state(state),
             "country": _text(country), "network": _text(network), "rx_freq": rx, "tx_freq": tx,
             "color_code": int(color),
-            "talkgroups": [[slot, tg, label] for (slot, tg), label in groups.items() if tg]}
+            "talkgroups": [[slot, tg, label] for (slot, tg), label in groups.items() if tg], **_where(lat, lon)}
 
 
 def contact_row(r: dict) -> dict | None:

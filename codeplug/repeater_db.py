@@ -100,11 +100,11 @@ CREATE TABLE IF NOT EXISTS repeaterbook_pause (id INTEGER PRIMARY KEY CHECK (id 
 """
 
 
-def _add_column(conn: sqlite3.Connection, table: str, column: str) -> None:
+def _add_column(conn: sqlite3.Connection, table: str, column: str, kind: str = "TEXT DEFAULT ''") -> None:
     """Upgrade a database made by an earlier version."""
     if column not in {c["name"] for c in conn.execute(f"PRAGMA table_info({table})")}:
         try:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT DEFAULT ''")
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         except sqlite3.OperationalError as e:  # another request added it first
             if "duplicate column" not in str(e):
                 raise
@@ -117,6 +117,9 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
     _add_column(conn, "uploaded_dmr", "network")
     _add_column(conn, "repeaterbook_requests", "state")
+    for table in ("uploaded_dmr", "fetched_analog"):  # a repeater's own coordinates, when its list has them
+        _add_column(conn, table, "lat", "REAL")
+        _add_column(conn, table, "lon", "REAL")
     # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
     conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', '-24 hours')")
     conn.commit()
@@ -181,12 +184,12 @@ UPLOADS = {
 }
 
 _INSERT_DMR = """INSERT OR REPLACE INTO uploaded_dmr
-    (callsign, city, state, country, network, rx_freq, tx_freq, color_code, talkgroups)
-    VALUES (:callsign, :city, :state, :country, :network, :rx_freq, :tx_freq, :color_code, :talkgroups)"""
+    (callsign, city, state, country, network, rx_freq, tx_freq, color_code, talkgroups, lat, lon)
+    VALUES (:callsign, :city, :state, :country, :network, :rx_freq, :tx_freq, :color_code, :talkgroups, :lat, :lon)"""
 
 
 def _dmr_values(rows: list[dict]) -> list[dict]:
-    return [{**r, "talkgroups": json.dumps(r["talkgroups"])} for r in rows]
+    return [{"lat": None, "lon": None, **r, "talkgroups": json.dumps(r["talkgroups"])} for r in rows]
 
 
 def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[dict]) -> int:
@@ -203,8 +206,9 @@ def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[di
                    VALUES (:radio_id, :callsign, :name, :city, :state, :country)""", rows)
         else:
             conn.executemany(
-                """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode)
-                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode)""", rows)
+                """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, lat, lon)
+                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode, :lat, :lon)""",
+                [{"lat": None, "lon": None, **r} for r in rows])
         return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER(state) = LOWER(?)", (state,)).fetchone()[0]
 
 
@@ -300,6 +304,7 @@ def search_uploaded_dmr(conn: sqlite3.Connection, state: str) -> list[Repeater]:
         offset=round(r["tx_freq"] - r["rx_freq"], 5), color_code=r["color_code"],
         network=r["network"] or "Not listed",
         status="on-air", talkgroups=[Talkgroup(tg, slot, name) for slot, tg, name in json.loads(r["talkgroups"])],
+        lat=r["lat"], lon=r["lon"],
     ) for r in rows]
 
 
@@ -320,6 +325,8 @@ class RepeaterRecord:
     ctcss_encode: Optional[str]
     mode:         str
     notes:        str
+    lat:          Optional[float] = None
+    lon:          Optional[float] = None
 
 
 def _row_to_record(row: sqlite3.Row) -> RepeaterRecord:
@@ -335,6 +342,8 @@ def _row_to_record(row: sqlite3.Row) -> RepeaterRecord:
         ctcss_encode = row["ctcss_encode"],
         mode         = row["mode"],
         notes        = row["notes"],
+        lat          = row["lat"] if "lat" in row.keys() else None,
+        lon          = row["lon"] if "lon" in row.keys() else None,
     )
 
 

@@ -22,6 +22,8 @@ class Repeater:
     status: str             # "on-air", "off-air", etc.
     talkgroups: list[Talkgroup] = field(default_factory=list)
     locator: Optional[int] = None
+    lat: Optional[float] = None  # the repeater's own coordinates, when its list has them
+    lon: Optional[float] = None
 
     @property
     def tx_freq(self) -> float:
