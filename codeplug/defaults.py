@@ -167,6 +167,7 @@ NETWORK_PREFIX: dict[str, str] = {
     "Chicagoland-CC":  "BM",
     "Tristate":        "MARC",  # uses MARC-style TG numbering
     "TriState":        "MARC",
+    "Not listed":      "DMR",   # uploaded lists do not name the network
 }
 
 

@@ -1,0 +1,149 @@
+"""Uploading repeater lists. All repeaters here are made up."""
+import csv
+import io
+import zipfile
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from codeplug import repeater_db, user_lists
+from codeplug.builder import CodeplugBuilder
+from codeplug.models import CodeplugRequest, Repeater, Talkgroup
+from web.app import app
+
+client = TestClient(app)
+RB = (b'"Sequence Number",band,Country,State,Region,Location,"Output Frequency","Input Frequency","Call Sign",'
+      b'"Repeater Notes","CTCSS Tones",Sponsor\r\n'
+      b'1,x,US,VERMONT,,"Town, North Hill",146.940000,146.340000,W1AAA,o100.0,100.0,\r\n'
+      b'2,x,US,VERMONT,,Hill,443.200000,448.200000,W1BBB,oD073e,073,\r\n'
+      b'3,x,US,"NEW HAMPSHIRE",,Lake,145.230000,144.630000,W1CCC,o,,\r\n'
+      b'4,x,US,VERMONT,,Out,224.100000,222.500000,W1DDD,o100.0,100.0,\r\n')
+RID = (b'Type,Locator / ID,Callsign,City,State / Province,Country,Frequency,Offset,Access,Trustee / Source,Details,'
+       b'Latitude,Longitude,Status\r\n'
+       b'DMR,1,W1EEE,Far,Vermont,United States,441.00000,+5.000,2,,"Time Slot #1 Group Call 3 = North America (PTT)<br>'
+       b'Time Slot #2 - Group Call 8902 = Region 1 / QSO 1<br>Time Slot #2 - Group Call 8903 = Region 2 / QSO 2*",0,0,on-air\r\n'
+       b'DMR,2,W1FFF,<b>Bare</b>,Vermont,United States,442.00000,+5.000,1,,,0,0,on-air\r\n'
+       b'DMR,3,W1GGG,NoColor,Vermont,United States,443.00000,+5.000,,,,0,0,on-air\r\n'
+       b'DMR,4,W1HHH,NoFreq,Vermont,United States,,+5.000,1,,,0,0,on-air\r\n')
+VERMONT = {"locations": [{"city": "", "state": "Vermont"}]}
+
+
+@pytest.fixture(autouse=True)
+def database(tmp_path, monkeypatch):
+    monkeypatch.setattr(repeater_db.get_connection, "__defaults__", (tmp_path / "repeaters.db",))
+
+
+def put(raw):
+    return client.put("/api/data", content=raw)
+
+
+def analog():
+    return {r["callsign"]: r for r in client.post("/api/search-analog", json=VERMONT).json()["repeaters"]}
+
+
+def lists():
+    return {d["kind"]: d for d in client.get("/api/data").json()["lists"]}
+
+
+def test_repeaterbook_upload():
+    r = put(RB).json()
+    assert (r["kind"], r["saved"], r["unusable"]) == ("repeaterbook", 3, 1)
+    found = analog()
+    assert set(found) == {"W1AAA", "W1BBB"}
+    assert (found["W1AAA"]["name"], found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == ("Town", 146.34, "100.0")
+    assert found["W1BBB"]["ctcss_encode"] == "D073N"
+    assert lists()["repeaterbook"]["states"] == ["New Hampshire", "Vermont"]
+
+
+def test_second_upload_updates_and_keeps_the_rest():
+    put(RB)
+    put(b"\r\n".join(RB.split(b"\r\n")[:2]).replace(b"146.340000", b"147.540000").replace(b"100.0,100.0", b"88.5,88.5"))
+    found = analog()
+    assert set(found) == {"W1AAA", "W1BBB"}
+    assert (found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == (147.54, "88.5")
+    assert lists()["repeaterbook"]["count"] == 3
+
+
+def test_radioid_upload_search_and_generate():
+    assert (put(RID).json()["saved"], lists()["radioid"]["count"]) == (2, 2)
+    with patch("codeplug.radioid.search_repeaters", side_effect=AssertionError("went online")):
+        found = client.post("/api/search-repeaters", json={**VERMONT, "use_uploaded": True}).json()["repeaters"]
+        assert {r["callsign"]: (r["tx_freq"], r["color_code"], r["talkgroup_count"], r["selected"]) for r in found} == {
+            "W1EEE": (446.0, 2, 3, True), "W1FFF": (447.0, 1, 0, False)}
+        resp = client.post("/api/generate", json={
+            **VERMONT, "use_uploaded": True, "dmr_id": 1234567, "callsign": "W1ZZZ", "city": "", "state": "Vermont",
+            "networks": [], "selected_repeaters": [r["key"] for r in found if r["selected"]], "hotspot_tg_ids": [], "initials": "ZZ"})
+    assert resp.status_code == 200, resp.text
+    z = zipfile.ZipFile(io.BytesIO(resp.content))
+    rows = lambda n: list(csv.DictReader(io.StringIO(z.read(n).decode())))
+    ids = {r["Name"]: r["ID"] for r in rows("talk_groups.csv")}
+    sent = [(ids[c["TX Contact"]], c["Time Slot"], c["Color Code"]) for c in rows("channels.csv")]
+    assert sent[:3] == [("3", "Slot 1", "2"), ("8902", "Slot 2", "2"), ("8903", "Slot 2", "2")]
+
+
+def test_sites_sharing_a_callsign_and_frequency_are_kept_apart():
+    head, row = RID.split(b"\r\n")[:2]
+    bare = row.split(b',"Time')[0] + b",,0,0,on-air"          # same site, listed again without talkgroups
+    other = row.replace(b"Far,", b"Near,").replace(b"+5.000,2,", b"+5.000,7,")
+    r = put(b"\r\n".join([head, row, other, bare])).json()
+    assert (r["saved"], r["repeated"]) == (2, 1)
+    found = client.post("/api/search-repeaters", json={**VERMONT, "use_uploaded": True}).json()["repeaters"]
+    assert {(f["city"], f["color_code"], f["talkgroup_count"]) for f in found} == {("Far", 2, 3), ("Near", 7, 3)}
+    resp = client.post("/api/generate", json={
+        **VERMONT, "use_uploaded": True, "dmr_id": 1234567, "callsign": "W1ZZZ", "city": "", "state": "Vermont",
+        "networks": [], "hotspot_tg_ids": [], "initials": "ZZ",
+        "selected_repeaters": [f["key"] for f in found if f["city"] == "Near"]})
+    channels = zipfile.ZipFile(io.BytesIO(resp.content)).read("channels.csv").decode()
+    assert {c["Color Code"] for c in csv.DictReader(io.StringIO(channels))} == {"7"}
+
+
+def test_live_search_is_still_the_default():
+    put(RID)
+    with patch("codeplug.radioid.search_repeaters", return_value=[]) as live:
+        assert client.post("/api/search-repeaters", json=VERMONT).json() == {"repeaters": []}
+    assert live.called
+
+
+def test_delete_removes_only_that_list():
+    put(RB), put(RID)
+    conn = repeater_db.get_connection()
+    repeater_db.insert_repeater(conn, source="pdf:x", callsign="W1PDF", state="Vermont", rx_freq=147.0, tx_freq=147.6)
+    conn.commit()
+    conn.close()
+    assert client.delete("/api/data/repeaterbook").json()["removed"] == 3
+    assert set(analog()) == {"W1PDF"} and set(lists()) == {"radioid"}
+    assert client.delete("/api/data/nope").status_code == 404
+
+
+@pytest.mark.parametrize("raw,text", [
+    (b"a,b\n1,2\n", "not a RepeaterBook"), (b"", "not a RepeaterBook"), (b"\x00\xff\xfe", "not a"),
+    (b"Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq\n", "CHIRP"),
+    (RB.split(b"\r\n")[0] + b"\r\n", "No usable"),
+])
+def test_unusable_files(raw, text):
+    r = put(raw)
+    assert r.status_code == 400 and text in r.json()["detail"]
+    assert lists() == {}
+
+
+def test_too_large(monkeypatch):
+    monkeypatch.setattr(user_lists, "MAX_BYTES", 50)
+    assert put(RB).status_code == 413
+
+
+def test_other_sites_cannot_upload():
+    r = client.options("/api/data", headers={"Origin": "https://example.org", "Access-Control-Request-Method": "PUT"})
+    assert "access-control-allow-origin" not in r.headers
+    assert client.post("/api/data", content=RB).status_code == 405  # a form could send POST
+
+
+def test_talkgroups_with_the_same_short_name_keep_their_own_ids():
+    rep = Repeater("W1AAA", "Town", "Vermont", "United States", 441.0, 5.0, 1, "BrandMeister", "on-air",
+                   [Talkgroup(8902, 2, "Region 1"), Talkgroup(8903, 2, "Region 2"), Talkgroup(8904, 2, "Region 3")])
+    plug = CodeplugBuilder(CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="Vermont",
+                                           include_hotspot=False)).build([rep])
+    ids = {c.name: c.dmr_id for c in plug.contacts}
+    assert len(ids) == len(plug.contacts)
+    assert [ids[c.tx_contact] for c in plug.channels][:3] == [8902, 8903, 8904]
+    assert all(len(n) <= 12 for n in ids)
