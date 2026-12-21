@@ -1,3 +1,4 @@
+import re
 """
 Tests for web API generate endpoint and DMR ID referential integrity.
 
@@ -278,7 +279,7 @@ def test_web_generate_safe_filename_header(client):
     assert resp.status_code == 200
     cd = resp.headers.get("Content-Disposition", "")
     assert "\r" not in cd and "\n" not in cd
-    assert 'filename="codeplug_KQ9IX-InjectedBad.zip"' == cd.split(" ")[-1]
+    assert re.fullmatch(r'filename="codeplug_KQ9IX-InjectedBad_\d{4}-\d\d-\d\d_\d{4}\.zip"', cd.split(" ")[-1])
 
 
 def test_builder_zone_name_disambiguation():
