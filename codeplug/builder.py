@@ -24,11 +24,12 @@ from .defaults import (
 # Name generation helpers
 # ---------------------------------------------------------------------------
 
-# Strict display limit for channel names, zone names, and contact/talkgroup names.
-# The DM-32UV hardware allows 16 chars, but 12 keeps names readable on the radio LCD
-# and consistent across all three name fields.
+# Default limit for channel names, zone names, and contact/talkgroup names. The DM-32UV
+# allows 16; 12 is the default because it keeps names readable on the radio LCD. The user
+# can choose 8-16 (CodeplugRequest.name_length).
 # Note: RX group names are capped at 11 by a separate CPS bug (see make_rx_group_name).
 MAX_NAME_LEN = 12
+MIN_NAME_LEN, RADIO_NAME_LEN = 8, 16
 
 # US state abbreviations used in contact names
 _STATE_ABBREV: dict[str, str] = {
@@ -82,25 +83,26 @@ def _freq_suffix(rx_freq: float) -> str:
     return f"{frac:03d}"
 
 
-def _fit(city: str, freq: str, end: str) -> str:
-    """{city}{freq}{end} in MAX_NAME_LEN chars, shortening the town first, then the decimal point."""
-    if len(freq) + len(end) >= MAX_NAME_LEN:
+def _fit(city: str, freq: str, end: str, width: int = MAX_NAME_LEN) -> str:
+    """{city}{freq}{end} in width chars, shortening the town first, then the decimal point."""
+    if len(freq) + len(end) >= width:
         freq = freq.replace(".", "")
-    city_part = _city_abbrev(city, max(1, MAX_NAME_LEN - len(freq) - len(end)))
-    return (city_part + freq + end)[:MAX_NAME_LEN]
+    city_part = _city_abbrev(city, max(1, width - len(freq) - len(end)))
+    return (city_part + freq + end)[:width]
 
 
-def make_channel_name(city: str, freq: str, tg_id: int, timeslot: int, tg_desc: str = "") -> str:
+def make_channel_name(city: str, freq: str, tg_id: int, timeslot: int, tg_desc: str = "",
+                      width: int = MAX_NAME_LEN) -> str:
     """
     Build a channel name ≤ MAX_NAME_LEN chars: {city}{freq} {tg}, e.g. "Gunst443 WW".
     freq is the start of the frequency from freq_label, or "" when the town has one repeater.
     """
-    return _fit(city, freq, " " + tg_abbrev(tg_id, tg_desc))   # 1 + ≤6 chars
+    return _fit(city, freq, " " + tg_abbrev(tg_id, tg_desc), width)   # 1 + ≤6 chars
 
 
-def make_zone_name(city: str, freq: str, network: str) -> str:
+def make_zone_name(city: str, freq: str, network: str, width: int = MAX_NAME_LEN) -> str:
     """Zone name ≤ MAX_NAME_LEN chars: {city}{freq} {network}, e.g. "Gunsto443 BM"."""
-    return _fit(city, freq, " " + network_prefix(network))
+    return _fit(city, freq, " " + network_prefix(network), width)
 
 
 def make_rx_group_name(city: str, rx_freq: float, network: str,
@@ -136,7 +138,7 @@ def make_rx_group_name(city: str, rx_freq: float, network: str,
 # Contact name construction
 # ---------------------------------------------------------------------------
 
-def make_contact_name(prefix: str, tg_id: int, tg_desc: str = "") -> str:
+def make_contact_name(prefix: str, tg_id: int, tg_desc: str = "", width: int = MAX_NAME_LEN) -> str:
     """
     Build a contact/talkgroup name ≤ MAX_NAME_LEN chars.
 
@@ -151,15 +153,15 @@ def make_contact_name(prefix: str, tg_id: int, tg_desc: str = "") -> str:
         name = f"{prefix} {abbr}"
     else:
         name = f"{prefix} {abbr} {tg_id}"
-    return name[:MAX_NAME_LEN]
+    return name[:width]
 
 
-def make_hotspot_contact_name(tg_id: int) -> str:
-    """Build a hotspot contact/channel name ≤ MAX_NAME_LEN chars."""
+def make_hotspot_contact_name(tg_id: int, width: int = MAX_NAME_LEN) -> str:
+    """Build a hotspot contact/channel name ≤ width chars."""
     abbr = tg_abbrev(tg_id)
     if abbr.endswith(str(tg_id)) or len(abbr) > 3:
-        return f"HS {abbr}"[:MAX_NAME_LEN]
-    return f"HS {abbr} {tg_id}"[:MAX_NAME_LEN]
+        return f"HS {abbr}"[:width]
+    return f"HS {abbr} {tg_id}"[:width]
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +171,7 @@ def make_hotspot_contact_name(tg_id: int) -> str:
 class CodeplugBuilder:
     def __init__(self, request: CodeplugRequest, bm_talkgroups: dict[int, str] | None = None):
         self.req = request
+        self.width = max(MIN_NAME_LEN, min(RADIO_NAME_LEN, request.name_length))
         self.bm_talkgroups: dict[int, str] = bm_talkgroups or {}
         self._contacts: dict[str, Contact] = {}  # name → Contact (deduplication)
         self._rx_groups: list[RXGroup] = []
@@ -216,10 +219,10 @@ class CodeplugBuilder:
         Contact name that always leads to tg_id. Different talkgroups can shorten
         to the same name ("Region 1", "Region 2"); later ones are named by ID.
         """
-        name = make_contact_name(prefix, tg_id, desc)
+        name = make_contact_name(prefix, tg_id, desc, self.width)
         taken = self._contacts.get(name)
         if taken is not None and taken.dmr_id != tg_id:
-            name = f"{prefix} {tg_id}"[:MAX_NAME_LEN]
+            name = f"{prefix} {tg_id}"[:self.width]
         return name
 
     def _process_repeater(self, rep: Repeater, freq: str) -> None:
@@ -248,7 +251,7 @@ class CodeplugBuilder:
             if cname not in contact_names:
                 contact_names.append(cname)
 
-        zone_name = make_zone_name(rep.city, freq, rep.network)
+        zone_name = make_zone_name(rep.city, freq, rep.network, self.width)
 
         # --- RX Group (one per repeater, one contact per talkgroup) ---
         # Currently unused: a single shared RX group works fine when GroupCall
@@ -269,13 +272,13 @@ class CodeplugBuilder:
             bm_name = self.bm_talkgroups.get(tg.id, "")
             desc = bm_name or tg.description
             cname = self._contact_name(prefix, tg.id, desc)
-            ch_name = make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc)
+            ch_name = make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc, self.width)
 
             # Disambiguate duplicate channel names (shouldn't happen normally)
             base = ch_name
             counter = 2
             while ch_name in self._channel_names:
-                ch_name = base[:MAX_NAME_LEN - len(str(counter))] + str(counter)
+                ch_name = base[:self.width - len(str(counter))] + str(counter)
                 counter += 1
 
             ch = Channel(
@@ -308,12 +311,12 @@ class CodeplugBuilder:
                     dmr_id=DISCONNECT_TG,
                     call_type="Group Call",
                 )
-            disc_ch_name = make_channel_name(rep.city, freq, DISCONNECT_TG, 2, "Disconnect")
+            disc_ch_name = make_channel_name(rep.city, freq, DISCONNECT_TG, 2, "Disconnect", self.width)
             # Disambiguate
             base = disc_ch_name
             counter = 2
             while disc_ch_name in self._channel_names:
-                disc_ch_name = base[:MAX_NAME_LEN - len(str(counter))] + str(counter)
+                disc_ch_name = base[:self.width - len(str(counter))] + str(counter)
                 counter += 1
 
             self._channels.append(Channel(
@@ -335,7 +338,7 @@ class CodeplugBuilder:
         base_zone = zone_name
         z_counter = 2
         while zone_name in self._zone_names:
-            zone_name = base_zone[:MAX_NAME_LEN - len(str(z_counter))] + str(z_counter)
+            zone_name = base_zone[:self.width - len(str(z_counter))] + str(z_counter)
             z_counter += 1
         self._zone_names.add(zone_name)
         self._zones.append(Zone(name=zone_name, channels=channel_names[:64]))
@@ -352,7 +355,7 @@ class CodeplugBuilder:
         hs_tg_ids_seen: set[int] = set()
 
         for tg_id in self.req.hotspot_talkgroup_ids:
-            cname = make_hotspot_contact_name(tg_id)
+            cname = make_hotspot_contact_name(tg_id, self.width)
             if cname not in self._contacts:
                 self._contacts[cname] = Contact(
                     name=cname,
@@ -384,7 +387,7 @@ class CodeplugBuilder:
         # --- Hotspot disconnect channel (TG 4000) ---
         DISCONNECT_TG = 4000
         if DISCONNECT_TG not in hs_tg_ids_seen:
-            disc_cname = make_hotspot_contact_name(DISCONNECT_TG)
+            disc_cname = make_hotspot_contact_name(DISCONNECT_TG, self.width)
             if disc_cname not in self._contacts:
                 self._contacts[disc_cname] = Contact(
                     name=disc_cname,

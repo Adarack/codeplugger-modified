@@ -189,6 +189,10 @@ ones or ones named after a mountain, are marked "? mi"; tick "Hide repeaters who
 default) to leave them out. The app never asks a repeater site for nearby repeaters: it filters the states you
 downloaded.
 
+**Name length.** Under the distance limit, choose the longest channel, zone and talkgroup name, from 8 to 16
+characters (default 12). The DM-32UV shows 16; shorter names are easier to read. The codeplug makes every name at
+this length, so there is no need to search again after changing it.
+
 **Ham bands only.** DMR repeaters whose receive or transmit frequency falls outside the 2m (144–148 MHz) or 70cm
 (420–450 MHz) amateur bands, usually because of a wrong offset in the listing, are left out, and the search says how
 many.
