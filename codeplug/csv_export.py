@@ -415,7 +415,15 @@ def build_file_map(codeplug: Codeplug) -> dict[str, str]:
     return files
 
 
-def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: str = "") -> bytes:
+NEDECN_CREDIT = """
+NEDECN repeaters and talkgroups: from the New England Digital Emergency
+Communications Network's repeater list and repeater pages.
+https://nedecn.org/
+"""
+
+
+def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: str = "",
+              credit_nedecn: bool = False) -> bytes:
     """Return a ZIP archive containing the CSV files plus a README, dated when generated is given."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -425,6 +433,10 @@ def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: 
             readme = f"{first}\nGenerated {generated}\n{rest}"
         if credit_repeaterbook:
             readme = readme.rstrip("\n") + REPEATERBOOK_CREDIT
+        if credit_nedecn:
+            if "\nCREDITS\n" not in readme:
+                readme = readme.rstrip("\n") + "\n\n\nCREDITS\n-------"
+            readme = readme.rstrip("\n") + "\n" + NEDECN_CREDIT
         zf.writestr("README.txt", readme)
         for fname, content in build_file_map(codeplug).items():
             zf.writestr(fname, content)

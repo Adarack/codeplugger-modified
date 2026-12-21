@@ -699,6 +699,17 @@
             and downloads still work without one for now. Contacts are people by DMR ID, so the radio can show who is talking.</p>
         </div>
 
+        <div class="source" data-service="nedecn">
+          <label>NEDECN (New England) <span class="muted">· no key needed</span></label>
+          <div class="row">
+            <div class="btn-inline"><button class="secondary" data-act="fetch">Download NEDECN list</button></div>
+          </div>
+          <p class="muted">NEDECN's own <a href="https://nedecn.org/home/repeaters/">repeater list and pages</a>, which have newer
+            talkgroups than RadioID. Its repeaters replace RadioID's details and talkgroups, and ones RadioID lacks are added.
+            Takes about a minute, and can be downloaded once a day. Download your DMR repeaters first.
+            Data from <a href="https://nedecn.org/">NEDECN</a>.</p>
+        </div>
+
         <div class="source" data-service="repeaterbook">
           <label for="key-repeaterbook">RepeaterBook token <span class="key-state"></span></label>
           <div class="row">
@@ -1098,7 +1109,7 @@
     // Your repeater lists
     // -------------------------------------------------------------------------
     const LIST_NAMES = { repeaterbook: 'RepeaterBook (analog)', radioid: 'RadioID (DMR)',
-      repeaterbook_api: 'RepeaterBook download (analog)', radioid_contacts: 'RadioID contacts' };
+      repeaterbook_api: 'RepeaterBook download (analog)', radioid_contacts: 'RadioID contacts', nedecn: 'NEDECN list (DMR)' };
 
     async function loadLists() {
       const { lists } = await api('/api/data');
@@ -1171,6 +1182,7 @@
 
     function showKeys(status) {
       qsa('.source').forEach(el => {
+        if (!el.querySelector('.key-state')) return;  // a source without a key, such as NEDECN
         const from = status[el.dataset.service];
         el.querySelector('.key-state').textContent = KEY_STATES[from] || '(none)';
         el.querySelector('[data-act=remove]').classList.toggle('hidden', from !== 'saved');
@@ -1274,7 +1286,7 @@
         tr.innerHTML = `
           <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${r.selected ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
-          <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
+          <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${r.nedecn === 'listed' ? '<span class="badge badge-both" title="On NEDECN\'s own repeater list: details and talkgroups from its NEDECN page">NEDECN</span>' : ''}${r.nedecn === 'not listed' ? '<span class="badge badge-warn" title="RadioID lists this as a NEDECN repeater, but NEDECN\'s own list does not have it. It may be off the air or no longer on NEDECN.">Not on NEDECN\'s list</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td>${escapeHtml(r.city)}${milesText(r)}</td>
           <td class="hide-mobile">${escapeHtml(r.state)}</td>
           <td class="hide-mobile">${r.rx_freq.toFixed(4)}</td>
