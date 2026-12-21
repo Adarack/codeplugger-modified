@@ -69,6 +69,7 @@ class Settings(BaseModel):
     origin: Optional[str] = Field(default=None, max_length=80)
     max_miles: Optional[int] = Field(default=None, ge=0, le=3000)
     hide_unknown: Optional[bool] = None
+    name_length: Optional[int] = Field(default=None, ge=8, le=16)
 
     @field_validator("states")
     @classmethod
@@ -130,7 +131,7 @@ class SearchRepeatersResponse(BaseModel):
 
 
 class ManualTG(BaseModel):
-    name: str    # display name, already validated to ≤12 chars by the UI
+    name: str    # display name, cut to the request's name_length
     tg_id: int
 
 
@@ -160,6 +161,7 @@ class AnalogRepeaterInput(BaseModel):
     ctcss_encode: str
     state:        str = ""
     from_repeaterbook: bool = False
+    town:         str = ""  # sent by the page: the codeplug then names the channel at the chosen length
 
 
 class GenerateRequest(BaseModel):
@@ -177,6 +179,7 @@ class GenerateRequest(BaseModel):
     power: str = "High"
     country: str = "United States"
     initials: str
+    name_length: int = Field(default=12, ge=8, le=16)  # characters in channel, zone and talkgroup names
     include_contacts: bool = False  # add saved contacts for these states
     export: Literal["both", "digital", "analog"] = "both"
 
@@ -218,7 +221,7 @@ def read_settings():
         conn.close()
     return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
-            "hide_unknown": saved.get("hide_unknown", True)}
+            "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12)}
 
 
 @app.put("/api/settings")
@@ -272,7 +275,7 @@ def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
         by_town.setdefault(e["city"], []).append(round(e["rx"], 4))
     names, used = [], set()
     for e in raw:
-        abbrev, rx, town = _city_abbrev(e["city"]), round(e["rx"], 4), by_town[e["city"]]
+        abbrev, rx, town = _city_abbrev(e["city"], width), round(e["rx"], 4), by_town[e["city"]]
         suffix = ""
         if len(town) > 1:
             others = [f for f in town if f != rx]
@@ -287,6 +290,11 @@ def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
         used.add(name)
         names.append(name)
     return names
+
+
+def _saved_name_length() -> int:
+    """The analog table shows names at the saved length; the codeplug uses the length sent with it."""
+    return read_settings()["name_length"]
 
 
 @app.post("/api/search-analog")
@@ -343,7 +351,7 @@ def search_analog(req: SearchAnalogRequest):
 
     # Names: the town, plus the start of the frequency when a town has several repeaters
     results: list[AnalogRepeaterInfo] = []
-    for e, name in zip(raw, _analog_names(raw)):
+    for e, name in zip(raw, _analog_names(raw, _saved_name_length())):
 
         results.append(AnalogRepeaterInfo(
             name=name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
@@ -600,6 +608,14 @@ def search_repeaters(req: SearchRepeatersRequest):
     return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band}
 
 
+def _zone_title(choices: list[str], suffix: str, width: int) -> str:
+    """The first of these names that fits with its page number, else the last one cut to fit."""
+    for name in choices:
+        if len(name) + len(suffix) <= width:
+            return name + suffix
+    return choices[-1][: width - len(suffix)].rstrip() + suffix
+
+
 @app.post("/api/generate")
 def generate(req: GenerateRequest):
     if not req.initials or len(req.initials.strip()) < 2:
@@ -683,6 +699,7 @@ def generate(req: GenerateRequest):
         include_hotspot=bool(req.hotspot_tg_ids),
         hotspot_freq=req.hotspot_freq,
         hotspot_talkgroup_ids=req.hotspot_tg_ids,
+        name_length=req.name_length,
     )
 
     builder = CodeplugBuilder(cp_req, bm_talkgroups=bm_talkgroups)
@@ -728,14 +745,14 @@ def generate(req: GenerateRequest):
             ch_names = hs_cat_channels.get(cat, [])
             if not ch_names:
                 continue
-            base = bm_catalog_mod.CATEGORY_ZONE_NAMES.get(cat, f"HS {cat}")[:16]
+            base = bm_catalog_mod.CATEGORY_ZONE_NAMES.get(cat, f"HS {cat}")
             for page_idx, offset in enumerate(range(0, len(ch_names), 63)):
                 page = ch_names[offset:offset + 63]
                 if disc_ch_name:
                     page = page + [disc_ch_name]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
                 codeplug.zones.append(Zone(
-                    name=(base + suffix)[:16],
+                    name=_zone_title([base, base.removesuffix(" TGs")], suffix, req.name_length),
                     channels=page,
                 ))
 
@@ -746,7 +763,7 @@ def generate(req: GenerateRequest):
         new_channels: list[str] = []
 
         for mtg in req.manual_hotspot_tgs:
-            name = mtg.name.replace("|", "").replace(",", "").strip()[:12]
+            name = mtg.name.replace("|", "").replace(",", "").strip()[:req.name_length]
             if not name or mtg.tg_id < 1:
                 continue
             if name not in existing_contact_names:
@@ -799,7 +816,7 @@ def generate(req: GenerateRequest):
                 page = new_channels[offset:offset + 63] + [disc_ch_name]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
                 codeplug.zones.append(Zone(
-                    name=f"HS Manual TGs{suffix}"[:16],
+                    name=_zone_title(["HS Manual TGs", "HS Manual"], suffix, req.name_length),
                     channels=page,
                 ))
 
@@ -828,13 +845,15 @@ def generate(req: GenerateRequest):
             }
             return abbrevs.get(state_full, state_full[:2].upper())
 
+        renamed = iter(_analog_names([{"city": ar.town, "rx": ar.rx_freq} for ar in req.selected_analog if ar.town],
+                                     req.name_length))
         for ar in req.selected_analog:
-            name = ar.name.strip()[:12]
+            name = (next(renamed) if ar.town else ar.name.strip())[:req.name_length]
             if not name:
                 continue
             base, counter = name, 2
             while name in existing_channel_names:
-                name = f"{base[:12 - len(str(counter))]}{counter}"
+                name = f"{base[:req.name_length - len(str(counter))]}{counter}"
                 counter += 1
             existing_channel_names.add(name)
             codeplug.channels.append(Channel(
@@ -860,7 +879,7 @@ def generate(req: GenerateRequest):
             for page_idx, offset in enumerate(range(0, len(ch_names), 64)):
                 page = ch_names[offset:offset + 64]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
-                zone_name = f"{st} {band} Analog{suffix}"
+                zone_name = _zone_title([f"{st} {band} Analog", f"{st} {band} FM"], suffix, req.name_length)
                 codeplug.zones.append(Zone(name=zone_name, channels=page))
 
     warnings = codeplug.validate()

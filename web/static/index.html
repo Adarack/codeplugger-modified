@@ -656,6 +656,12 @@
         </div>
         <label class="mt-1"><input type="checkbox" id="hideUnknown" checked onchange="saveDistance()">
           Hide repeaters whose distance is unknown (portable, mobile, or named after a mountain)</label>
+        <div class="row mt-1">
+          <div><label for="nameLength">Name length (characters)</label>
+            <input type="number" id="nameLength" min="8" max="16" step="1" value="12" onchange="saveNameLength()"></div>
+          <div style="flex:2"><p class="muted" style="margin-top:1.4rem">Longest channel, zone and talkgroup name, 8 to 16.
+            The DM-32UV shows 16; 12 is easier to read. The codeplug uses it; searches don't.</p></div>
+        </div>
         <p class="muted">Distances are measured from the centre of each repeater's town, using US Census data that is downloaded once
           (about 3 MB), or from the repeater's own location when its list has one. Repeaters that can't be placed are still shown,
           marked "? mi", unless you tick the box above.</p>
@@ -826,7 +832,7 @@
             Add a talkgroup that isn't listed
           </summary>
           <p class="muted mt-1" style="margin-bottom:.5rem">
-            Name is what shows on the radio LCD — 12 characters max.
+            Name is what shows on the radio LCD, up to the name length set above.
           </p>
           <div id="manualTgList"></div>
           <button class="secondary mt-1" onclick="addManualTg()">+ Add talkgroup</button>
@@ -972,6 +978,15 @@
                hide_unknown: qs('#hideUnknown').checked };
     }
     function saveDistance() { saveSettings(distanceLimit()); }
+    function nameLength() {
+      const n = parseInt(qs('#nameLength').value, 10);
+      return Number.isInteger(n) ? Math.min(16, Math.max(8, n)) : 12;
+    }
+    function saveNameLength() {
+      qs('#nameLength').value = nameLength();
+      document.querySelectorAll('.manual-tg-name').forEach(el => { el.maxLength = nameLength(); el.value = el.value.slice(0, nameLength()); });
+      saveSettings({ name_length: nameLength() });
+    }
     function milesText(r) {
       if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
       return ` <span class="muted">· ${Math.round(r.distance_miles)} mi</span>`;
@@ -982,6 +997,7 @@
       qs('#origin').value = saved.origin || '';
       qs('#maxMiles').value = saved.max_miles || '';
       qs('#hideUnknown').checked = saved.hide_unknown !== false;
+      qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
@@ -1341,7 +1357,7 @@
         const r = analogData[parseInt(cb.dataset.idx)];
         return { name: r.name, callsign: r.callsign, rx_freq: r.rx_freq,
                  tx_freq: r.tx_freq, ctcss_encode: r.ctcss_encode,
-                 state: r.state || '', from_repeaterbook: r.from_repeaterbook };
+                 state: r.state || '', town: r.county_name || '', from_repeaterbook: r.from_repeaterbook };
       });
     }
 
@@ -1465,7 +1481,7 @@
       div.className = 'row manual-tg-row';
       div.style.marginBottom = '.4rem';
       div.innerHTML = `
-        <div style="flex:2"><input type="text" class="manual-tg-name" placeholder="Display name (12 max)" maxlength="12" value="${escapeHtml(name)}"></div>
+        <div style="flex:2"><input type="text" class="manual-tg-name" placeholder="Display name" maxlength="${nameLength()}" value="${escapeHtml(name)}"></div>
         <div style="flex:1"><input type="number" class="manual-tg-id" placeholder="TG number" min="1" value="${escapeHtml(tgId)}"></div>
         <div style="flex:0 0 auto;display:flex;align-items:center">
           <button class="secondary icon" onclick="this.closest('.manual-tg-row').remove(); updateSummary()"
@@ -1478,7 +1494,7 @@
     function getManualTgs() {
       const rows = [];
       qsa('.manual-tg-row').forEach(row => {
-        const name = row.querySelector('.manual-tg-name').value.trim().slice(0, 12);
+        const name = row.querySelector('.manual-tg-name').value.trim().slice(0, nameLength());
         const id   = parseInt(row.querySelector('.manual-tg-id').value, 10);
         if (name && id > 0) rows.push({ name, tg_id: id });
       });
@@ -1605,6 +1621,7 @@
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           power: qs('#power').value,
           initials: qs('#initials').value.trim().toUpperCase(),
+          name_length: nameLength(),
         });
 
         const resp = await fetch('/api/generate', {

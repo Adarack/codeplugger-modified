@@ -175,7 +175,7 @@ def test_best_export_has_no_warning_and_chirp_points_to_it():
 
 
 def test_settings_are_saved_on_the_server():
-    assert client.get("/api/settings").json() == {"dmr_id": None, "states": [], "origin": "", "max_miles": 0, "hide_unknown": True}
+    assert client.get("/api/settings").json() == {"dmr_id": None, "states": [], "origin": "", "max_miles": 0, "hide_unknown": True, "name_length": 12}
     assert client.put("/api/settings", json={"dmr_id": 3100001}).status_code == 200
     r = client.put("/api/settings", json={"states": ["Vermont", "Maine", "Vermont"]}).json()
     assert (r["dmr_id"], r["states"]) == (3100001, ["Vermont", "Maine"])
@@ -248,3 +248,37 @@ def test_dmr_names_use_the_start_of_the_frequency():
     assert make_channel_name("Gunstock Mtn", "442", 91, 1, "Worldwide") == "Gunsto442 WW"
     for freq in ("443.35", "443.375"):
         assert len(make_channel_name("Bow", freq, 310, 1, "TAC 310")) <= MAX_NAME_LEN
+
+
+def test_name_length_is_chosen_by_the_user():
+    from codeplug.builder import CodeplugBuilder
+    from codeplug.models import CodeplugRequest, Repeater, Talkgroup
+    from web.app import _analog_names
+    reps = [Repeater(callsign="W1ZZZ", city="Gunstock Mountain", state="New Hampshire", country="United States",
+                     rx_freq=f, offset=5.0, color_code=1, network="BrandMeister", status="on-air",
+                     talkgroups=[Talkgroup(id=91, timeslot=1, description="Worldwide")]) for f in (442.875, 443.35)]
+    for width in (8, 12, 16):
+        req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=width)
+        plug = CodeplugBuilder(req).build(list(reps))
+        names = [c.name for c in plug.channels] + [z.name for z in plug.zones] + [c.name for c in plug.contacts]
+        assert max(map(len, names)) <= width and len(set(c.name for c in plug.channels)) == len(plug.channels)
+    assert plug.zones[0].name == "GunstockMo442 BM" and plug.channels[0].name.startswith("GunstockMo442")
+    assert _analog_names([{"city": "Bridgeport", "rx": 441.7}, {"city": "Bridgeport", "rx": 146.4}], 16)[0] == "Bridgeport441"
+    assert client.put("/api/settings", json={"name_length": 16}).json()["name_length"] == 16
+    assert client.put("/api/settings", json={"name_length": 17}).status_code == 422
+
+
+def test_codeplug_names_analog_channels_at_the_chosen_length():
+    from web.app import GenerateRequest, AnalogRepeaterInput
+    import inspect, web.app as a
+    src = inspect.getsource(a.generate)
+    assert "_analog_names(" in src and "req.name_length" in src
+    assert AnalogRepeaterInput(name="x", callsign="W1ZZZ", rx_freq=146.94, tx_freq=146.34, ctcss_encode="None", town="Bridgeport").town
+
+
+def test_zone_names_fit_the_name_length():
+    from web.app import _zone_title
+    assert _zone_title(["CT 70cm Analog", "CT 70cm FM"], "", 16) == "CT 70cm Analog"
+    assert _zone_title(["CT 70cm Analog", "CT 70cm FM"], "2", 12) == "CT 70cm FM2"
+    assert _zone_title(["HS Regional TGs", "HS Regional"], "", 12) == "HS Regional"
+    assert _zone_title(["HS Regional TGs", "HS Regional"], "", 8) == "HS Regio"
