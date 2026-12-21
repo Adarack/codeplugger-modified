@@ -272,10 +272,10 @@ def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
     """
     by_town: dict[str, list[float]] = {}
     for e in raw:
-        by_town.setdefault(e["city"], []).append(round(e["rx"], 4))
+        by_town.setdefault(e["city"].casefold(), []).append(round(e["rx"], 4))  # "OTIS" is "Otis"
     names, used = [], set()
     for e in raw:
-        abbrev, rx, town = _city_abbrev(e["city"], width), round(e["rx"], 4), by_town[e["city"]]
+        abbrev, rx, town = _city_abbrev(e["city"], width), round(e["rx"], 4), by_town[e["city"].casefold()]
         suffix = ""
         if len(town) > 1:
             others = [f for f in town if f != rx]

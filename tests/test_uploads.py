@@ -282,3 +282,15 @@ def test_zone_names_fit_the_name_length():
     assert _zone_title(["CT 70cm Analog", "CT 70cm FM"], "2", 12) == "CT 70cm FM2"
     assert _zone_title(["HS Regional TGs", "HS Regional"], "", 12) == "HS Regional"
     assert _zone_title(["HS Regional TGs", "HS Regional"], "", 8) == "HS Regio"
+
+
+def test_towns_match_whatever_their_capitals():
+    from codeplug.builder import CodeplugBuilder
+    from codeplug.models import CodeplugRequest, Repeater, Talkgroup
+    from web.app import _analog_names
+    reps = [Repeater(callsign="N1ATP", city=town, state="Massachusetts", country="United States", rx_freq=f, offset=-5.0,
+                     color_code=1, network="BrandMeister", status="on-air", talkgroups=[Talkgroup(id=91, timeslot=1)])
+            for town, f in (("OTIS", 447.9375), ("Otis", 448.9375), ("Otis", 449.9375))]
+    zones = [z.name for z in CodeplugBuilder(CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="")).build(reps).zones]
+    assert zones == ["OTIS447 BM", "Otis448 BM", "Otis449 BM"]
+    assert _analog_names([{"city": "OTIS", "rx": 146.4}, {"city": "Otis", "rx": 447.1}]) == ["OTIS146", "Otis447"]

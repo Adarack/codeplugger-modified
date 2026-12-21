@@ -185,16 +185,18 @@ class CodeplugBuilder:
         repeaters_sorted = sorted(repeaters, key=lambda r: (r.city, r.rx_freq))
 
         # Detect cities with multiple repeaters (need freq suffix in names)
+        # Towns match whatever their capitals: one listing may say "OTIS", another "Otis".
         city_counts: dict[str, int] = {}
         for r in repeaters_sorted:
-            city_counts[r.city] = city_counts.get(r.city, 0) + 1
+            city_counts[r.city.casefold()] = city_counts.get(r.city.casefold(), 0) + 1
 
         town_freqs: dict[str, list[float]] = {}
         for r in repeaters_sorted:
-            town_freqs.setdefault(r.city, []).append(r.rx_freq)
+            town_freqs.setdefault(r.city.casefold(), []).append(r.rx_freq)
 
         for rep in repeaters_sorted:
-            freq = freq_label(rep.rx_freq, town_freqs[rep.city]) if city_counts[rep.city] > 1 else ""
+            town = rep.city.casefold()
+            freq = freq_label(rep.rx_freq, town_freqs[town]) if city_counts[town] > 1 else ""
             self._process_repeater(rep, freq)
 
         if self.req.include_hotspot and self.req.hotspot_talkgroup_ids:
