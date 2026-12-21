@@ -22,7 +22,8 @@ _STATES = {name.lower(): name for name in _STATE_ABBREV}
 HAM_BANDS = ((144.0, 148.0), (420.0, 450.0))
 _ANALOG_BANDS = HAM_BANDS
 _TALKGROUP = re.compile(
-    r"(?:Time\s*Slot|TS)\s*#?\s*([12])\s*[-,:]?\s*(?:Group\s*Call|TG)\s*#?\s*(\d{1,8})\s*[=-]?\s*([^\n]*)", re.I)
+    r"(?:Time\s*Slot|TS)\s*#?\s*([12])\s*[-\u2013\u2014,:]?\s*(?:Group\s*Call|TG)\s*#?\s*(\d{1,8})\*?\s*[=\-\u2013\u2014:]?\s*([^\n]*)",
+    re.I)  # NEDECN's pages use a long dash, and sometimes "8802* =" or "3181="
 
 
 _NOT_A_LIST = "This is not a RepeaterBook CSV or a RadioID repeater CSV."

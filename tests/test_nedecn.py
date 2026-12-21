@@ -1,0 +1,109 @@
+"""NEDECN's repeater sheet and pages. The samples are made up, in NEDECN's two page layouts."""
+
+import pytest
+
+from codeplug import nedecn
+from codeplug.models import Repeater, Talkgroup
+
+LINES_PAGE = """<div class="entry-content"><p><strong>Callsign: K1AAA<br>Frequency: 449.87500<br>Offset: -5.000<br>
+ColorCode: 1</strong></p><p>NEDECN</p>
+<p>Time Slot #1 &#8211; Group Call 759 = SKYWARN<br>Time Slot #1 &#8211; Group Call 3 = North America*<br>
+Time Slot #2 - Group Call 8802* = NETAC2*<br>Time Slot #2 - Group Call 3181= New England (Mon. 8 PM Net)</p>
+<p><strong>Callsign: K1AAA<br>Frequency: 145.26000<br>Offset: -0.600<br>ColorCode: 5</strong></p>
+<p>Time Slot #2 &#8211; Group Call 9 = Local Site</p></div>"""
+
+TABLE_PAGE = """<p>The 441.350 repeater sits atop a mountain.</p><table><tbody>
+<tr><td><strong>Callsign</strong></td><td>KB1BBB</td></tr><tr><td><strong>Frequency</strong></td><td>441.350 MHz</td></tr>
+<tr><td><strong>Offset</strong></td><td>+5.00 MHz</td></tr><tr><td><strong>Color Code</strong></td><td>7</td></tr>
+</tbody></table><h3>Timeslot 1 Talkgroups</h3><table><tbody>
+<tr><td><strong>Talkgroup ID</strong></td><td><strong>Link Status</strong></td><td><strong>Description</strong></td></tr>
+<tr><td>759</td><td>Full-Time</td><td>SKYWARN</td></tr><tr><td>3</td><td>PTT</td><td>North America</td></tr></tbody></table>
+<h3>Timeslot 2 Talkgroups</h3><table><tbody><tr><td>3150</td><td>Full-time</td><td>Vermont Statewide</td></tr>
+<tr><td></td><td></td><td></td></tr></tbody></table>"""
+
+SHEET = """STATE,SITE NAME,TOWN/CITY,LATITUDE (DECIMAL),LONGITUDE (DECIMAL),RPTR TX,RPTR RX,RX OFFSET,COLOR,CALLSIGN,Repeater Page,,Comments
+CT,SITE,COVENTRY,41.78,-72.31,449.875,444.875,-5,1,K1AAA,https://nedecn.org/home/repeaters/a/,,
+CT,SITE,COVENTRY,41.78,-72.31,145.26,144.66,-0.6,5,K1AAA,https://nedecn.org/home/repeaters/a/,,
+VT,MTN,MANCHESTER,43.16,-73.11,441.35,446.35,5,7,KB5BBB,https://nedecn.org/home/repeaters/b/,,
+CT,ELSEWHERE,NORTHFORD,41.37,-72.77,449.475,444.475,-5,1,N1CCC,none,,
+CT,BAD,BADTOWN,41.0,-72.0,446.0,451.0,5,1,N1DDD,https://example.com/x/,,
+,,,,,,,,,,,,
+"""
+
+
+def test_line_layout_with_long_dashes_and_slips():
+    first, second = nedecn.parse_page(LINES_PAGE)
+    assert (first["callsign"], first["rx_freq"], first["offset"], first["color_code"]) == ("K1AAA", 449.875, -5.0, 1)
+    assert first["talkgroups"] == [[1, 3, "North America"], [1, 759, "SKYWARN"], [2, 3181, "New England"], [2, 8802, "NETAC2"]]
+    assert (second["rx_freq"], second["color_code"], second["talkgroups"]) == (145.26, 5, [[2, 9, "Local Site"]])
+
+
+def test_table_layout():
+    (page,) = nedecn.parse_page(TABLE_PAGE)
+    assert (page["callsign"], page["rx_freq"], page["offset"], page["color_code"]) == ("KB1BBB", 441.35, 5.0, 7)
+    assert page["talkgroups"] == [[1, 3, "North America"], [1, 759, "SKYWARN"], [2, 3150, "Vermont Statewide"]]
+
+
+def test_sheet_only_links_to_nedecn_org():
+    rows = nedecn.parse_sheet(SHEET)
+    assert [r["callsign"] for r in rows] == ["K1AAA", "K1AAA", "KB5BBB", "N1CCC", "N1DDD"]
+    assert rows[0]["state"] == "Connecticut" and rows[0]["city"] == "Coventry" and rows[0]["lat"] == 41.78
+    assert rows[3]["page"] == "" and rows[4]["page"] == ""
+    with pytest.raises(nedecn.NedecnError):
+        nedecn.parse_sheet("STATE,CALLSIGN\n")
+
+
+def test_download_takes_details_from_the_pages(monkeypatch):
+    fetched = []
+
+    def get(client, url):
+        fetched.append(url)
+        return {nedecn.SHEET_URL: SHEET, "https://nedecn.org/home/repeaters/a/": LINES_PAGE,
+                "https://nedecn.org/home/repeaters/b/": TABLE_PAGE}[url]
+    monkeypatch.setattr(nedecn, "_get", get)
+    rows = {(r["callsign"], r["rx_freq"]): r for r in nedecn.download(sleep=lambda s: None)}
+    assert fetched == [nedecn.SHEET_URL, "https://nedecn.org/home/repeaters/a/", "https://nedecn.org/home/repeaters/b/"]
+    assert ("N1DDD", 446.0) not in rows  # transmits outside the ham bands
+    assert rows[("KB1BBB", 441.35)]["talkgroups"][-1] == [2, 3150, "Vermont Statewide"]  # the page's callsign wins
+    assert rows[("K1AAA", 145.26)]["tx_freq"] == 144.66 and rows[("K1AAA", 145.26)]["color_code"] == 5
+    assert rows[("N1CCC", 449.475)]["talkgroups"] == []
+
+
+def _rep(call, rx, offset, network, cc=1, groups=()):
+    return Repeater(callsign=call, city="Town", state="Connecticut", country="United States", rx_freq=rx, offset=offset,
+                    color_code=cc, network=network, status="on-air", talkgroups=[Talkgroup(t, s, "") for s, t in groups])
+
+
+def test_nedecn_list_replaces_radioid_details():
+    from web.app import _with_nedecn
+    listed = [{"callsign": "K1AAA", "city": "Coventry", "rx_freq": 449.875, "tx_freq": 444.875, "color_code": 1,
+               "lat": 41.78, "lon": -72.31, "talkgroups": [[2, 3181, "New England"]]},
+              {"callsign": "K1RJZ", "city": "Gilford", "rx_freq": 447.875, "tx_freq": 442.875, "color_code": 9,
+               "lat": 43.5, "lon": -71.4, "talkgroups": [[1, 759, "SKYWARN"]]},
+              {"callsign": "W1LAS", "city": "Prospect", "rx_freq": 448.175, "tx_freq": 443.175, "color_code": 1,
+               "lat": 41.5, "lon": -72.98, "talkgroups": []}]
+    saved = [_rep("K1AAA", 449.875, -5.0, "NEDECN", cc=2, groups=[(1, 113)]),
+             _rep("KK1RZ", 447.875, -5.0, "nedecn"),           # one of the two lists has a typo
+             _rep("KA1OA", 448.0, -5.0, "nedecn"),             # NEDECN does not list it
+             _rep("W1ZZZ", 447.875, -5.0, "BrandMeister")]     # same frequency, other network: left alone
+    out = {r.callsign: r for r in _with_nedecn("Connecticut", saved, listed)}
+    assert out["K1AAA"].color_code == 1 and [(t.timeslot, t.id) for t in out["K1AAA"].talkgroups] == [(2, 3181)]
+    assert out["K1AAA"].lat == 41.78 and out["K1AAA"].nedecn == "listed"
+    assert out["KK1RZ"].nedecn == "listed" and out["KK1RZ"].color_code == 9
+    assert out["KA1OA"].nedecn == "not listed" and out["W1ZZZ"].nedecn == "" and out["W1ZZZ"].color_code == 1
+    assert out["W1LAS"].nedecn == "listed" and out["W1LAS"].network == "NEDECN" and out["W1LAS"].tx_freq == 443.175
+
+
+def test_download_is_once_a_day(tmp_path, monkeypatch):
+    from codeplug import repeater_db
+    from tests.test_uploads import client
+    monkeypatch.setattr(repeater_db.get_connection, "__defaults__", (tmp_path / "repeaters.db",))
+    rows = [{"callsign": "K1AAA", "city": "Coventry", "state": "Connecticut", "rx_freq": 449.875, "tx_freq": 444.875,
+             "color_code": 1, "lat": 41.78, "lon": -72.31, "talkgroups": [[2, 3181, "New England"]], "page": ""}]
+    calls = []
+    monkeypatch.setattr(nedecn, "download", lambda: calls.append(1) or rows)
+    first = client.put("/api/fetch/nedecn", json={"states": ["Connecticut"]}).json()["messages"]
+    again = client.put("/api/fetch/nedecn", json={"states": ["Connecticut"]}).json()["messages"]
+    assert calls == [1] and "1 NEDECN repeaters saved, 1 with talkgroups" in first[0]["text"]
+    assert "less than a day ago" in again[0]["text"]
+    assert any(l["kind"] == "nedecn" for l in client.get("/api/data").json()["lists"])

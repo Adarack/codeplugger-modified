@@ -95,6 +95,21 @@ CREATE TABLE IF NOT EXISTS fetched_analog (
 );
 
 -- RepeaterBook request limits. Stored so that a restart does not reset them.
+-- NEDECN's repeater list, replaced on each download. Talkgroups are JSON [[timeslot, id, name], ...].
+CREATE TABLE IF NOT EXISTS nedecn_repeaters (
+    callsign      TEXT    NOT NULL,
+    city          TEXT    NOT NULL,
+    state         TEXT    NOT NULL,
+    rx_freq       REAL    NOT NULL,
+    tx_freq       REAL    NOT NULL,
+    color_code    INTEGER NOT NULL,
+    lat           REAL,
+    lon           REAL,
+    talkgroups    TEXT    NOT NULL,
+    page          TEXT    DEFAULT '',
+    imported_at   TEXT    DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS repeaterbook_requests (requested_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS repeaterbook_pause (id INTEGER PRIMARY KEY CHECK (id = 1), until REAL NOT NULL);
 """
@@ -181,6 +196,7 @@ UPLOADS = {
     "radioid":      ("uploaded_dmr", "1 = 1"),
     "repeaterbook_api": ("fetched_analog", "1 = 1"),
     "radioid_contacts": ("contacts", "1 = 1"),
+    "nedecn": ("nedecn_repeaters", "1 = 1"),
 }
 
 _INSERT_DMR = """INSERT OR REPLACE INTO uploaded_dmr
@@ -294,6 +310,28 @@ def get_settings(conn: sqlite3.Connection) -> dict:
 def save_settings(conn: sqlite3.Connection, values: dict) -> None:
     with conn:
         conn.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)", [(k, json.dumps(v)) for k, v in values.items()])
+
+
+def replace_nedecn(conn: sqlite3.Connection, rows: list[dict]) -> int:
+    """Store NEDECN's whole list, all or nothing."""
+    with conn:
+        conn.execute("DELETE FROM nedecn_repeaters")
+        conn.executemany(
+            """INSERT INTO nedecn_repeaters (callsign, city, state, rx_freq, tx_freq, color_code, lat, lon, talkgroups, page)
+               VALUES (:callsign, :city, :state, :rx_freq, :tx_freq, :color_code, :lat, :lon, :talkgroups, :page)""",
+            [{**r, "talkgroups": json.dumps(r["talkgroups"])} for r in rows])
+        return conn.execute("SELECT COUNT(*) FROM nedecn_repeaters").fetchone()[0]
+
+
+def nedecn_age(conn: sqlite3.Connection) -> float | None:
+    """Seconds since NEDECN's list was downloaded, or None if it never was."""
+    row = conn.execute("SELECT (julianday('now') - julianday(MAX(imported_at))) * 86400 FROM nedecn_repeaters").fetchone()
+    return row[0]
+
+
+def nedecn_in(conn: sqlite3.Connection, state: str) -> list[dict]:
+    rows = conn.execute("SELECT * FROM nedecn_repeaters WHERE LOWER(state) = LOWER(?)", (state,)).fetchall()
+    return [{**dict(r), "talkgroups": json.loads(r["talkgroups"])} for r in rows]
 
 
 def search_uploaded_dmr(conn: sqlite3.Connection, state: str) -> list[Repeater]:

@@ -193,6 +193,12 @@ downloaded.
 characters (default 12). The DM-32UV shows 16; shorter names are easier to read. The codeplug makes every name at
 this length, so there is no need to search again after changing it.
 
+**NEDECN.** "Download NEDECN list" reads the New England Digital Emergency Communications Network's public
+repeater sheet and each repeater's page on nedecn.org, about 85 requests spaced out over a minute, at most once a
+day. NEDECN's pages have newer talkgroups than RadioID, so where NEDECN lists a repeater (matched by callsign and
+frequency) its talkgroups, color code, offset and coordinates are used, and NEDECN repeaters that RadioID lacks are
+added. RadioID listings that say NEDECN but are not on NEDECN's list are marked "Not on NEDECN's list".
+
 **Ham bands only.** DMR repeaters whose receive or transmit frequency falls outside the 2m (144–148 MHz) or 70cm
 (420–450 MHz) amateur bands, usually because of a wrong offset in the listing, are left out, and the search says how
 many.
@@ -387,6 +393,8 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 - **[RadioID.net](https://radioid.net)** — DMR repeater and callsign data from their daily data files. RadioID is the global registry for DMR IDs. No RadioID data is included here.
 
 - **[US Census Bureau Gazetteer Files](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html)** — Town locations for the distance limit. Public domain, downloaded on first use.
+
+- **[NEDECN](https://nedecn.org/)** — New England repeater list and talkgroups, read from its public sheet and repeater pages when you press the button.
 
 - **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 

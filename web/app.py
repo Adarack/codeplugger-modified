@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import fetchers, keys, places, repeater_db, user_lists
+from codeplug import fetchers, keys, nedecn, places, repeater_db, user_lists
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start
 from codeplug.defaults import network_groups
@@ -124,6 +124,7 @@ class RepeaterInfo(BaseModel):
     also_fm: bool = False  # the same callsign and frequency is in the analog list
     distance_miles: Optional[float] = None  # None: no location given, or the town is unknown
     same_channel: List[str] = []  # other listings in the town on this frequency and color code
+    nedecn: str = ""  # "listed" or "not listed" on NEDECN's own repeater list; "" when it does not apply
 
 
 class SearchRepeatersResponse(BaseModel):
@@ -420,7 +421,7 @@ class FetchInput(BaseModel):
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister")
-_DOWNLOADS = (*_SERVICES, "radioid_contacts")
+_DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn")
 _fetching = threading.Lock()
 
 
@@ -472,6 +473,8 @@ def fetch_data(service: str, req: FetchInput):
     try:
         if service == "brandmeister":
             return {"messages": fetchers.fetch_brandmeister()}
+        if service == "nedecn":
+            return {"messages": _fetch_nedecn()}
         return {"messages": fetchers.fetch_states(service, states)}
     except fetchers.FetchError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -527,11 +530,82 @@ def _too_far(distance: Optional[float], req: DistanceLimit) -> bool:
     return req.hide_unknown if distance is None else distance > req.max_miles
 
 
-def _repeaters_in(state: str) -> list[Repeater]:
-    """Saved DMR repeaters in one state. Searching never goes online."""
+def _fetch_nedecn() -> list[dict]:
+    """NEDECN's sheet and repeater pages, at most once a day: they are a club's own website."""
     conn = repeater_db.get_connection()
     try:
-        return repeater_db.search_uploaded_dmr(conn, state)
+        age = repeater_db.nedecn_age(conn)
+    finally:
+        conn.close()
+    if age is not None and age < repeater_db.DAY:
+        hours = max(1, round((repeater_db.DAY - age) / 3600))
+        return [{"text": f"NEDECN's list was downloaded less than a day ago. It can be downloaded again in about {hours} h.",
+                 "error": False}]
+    try:
+        rows = nedecn.download()
+    except nedecn.NedecnError as e:
+        return [{"text": str(e), "error": True}]
+    except httpx.HTTPError as e:
+        return [{"text": f"Could not reach NEDECN ({e.__class__.__name__}). Try again later.", "error": True}]
+    conn = repeater_db.get_connection()
+    try:
+        saved = repeater_db.replace_nedecn(conn, rows)
+    finally:
+        conn.close()
+    with_groups = sum(1 for r in rows if r["talkgroups"])
+    return [{"text": f"{saved} NEDECN repeaters saved, {with_groups} with talkgroups from their NEDECN pages.", "error": False}]
+
+
+def _is_nedecn(network: str) -> bool:
+    return "nedecn" in (network or "").lower()
+
+
+def _with_nedecn(state: str, saved: list[Repeater], listed: list[dict]) -> list[Repeater]:
+    """
+    Use NEDECN's own list where it has the repeater: its talkgroups (RadioID's are older), color
+    code, transmit frequency and coordinates. Matched by callsign and frequency, or for a NEDECN
+    listing under a mistyped callsign, by both frequencies when only one listing has them.
+    NEDECN repeaters that RadioID does not have are added.
+    """
+    if not listed:
+        return saved
+    unused = list(listed)
+
+    def take(match: dict, r: Repeater) -> Repeater:
+        unused.remove(match)
+        r.offset = round(match["tx_freq"] - r.rx_freq, 5)
+        r.color_code, r.network, r.nedecn = match["color_code"], r.network or "NEDECN", "listed"
+        r.lat, r.lon = match["lat"], match["lon"]
+        if match["talkgroups"]:
+            r.talkgroups = [Talkgroup(tg, slot, name) for slot, tg, name in match["talkgroups"]]
+        return r
+
+    out = []
+    for r in saved:
+        same = [m for m in unused if m["callsign"] == r.callsign.upper() and abs(m["rx_freq"] - r.rx_freq) < 0.0006]
+        if not same and _is_nedecn(r.network):
+            both = [m for m in unused if abs(m["rx_freq"] - r.rx_freq) < 0.0006 and abs(m["tx_freq"] - r.tx_freq) < 0.0006]
+            same = both if len(both) == 1 else []
+        if same:
+            out.append(take(same[0], r))
+        else:
+            if _is_nedecn(r.network):
+                r.nedecn = "not listed"
+            out.append(r)
+    for m in unused:
+        out.append(Repeater(
+            callsign=m["callsign"], city=m["city"], state=state, country="United States", rx_freq=m["rx_freq"],
+            offset=round(m["tx_freq"] - m["rx_freq"], 5), color_code=m["color_code"], network="NEDECN", status="on-air",
+            talkgroups=[Talkgroup(tg, slot, name) for slot, tg, name in m["talkgroups"]],
+            lat=m["lat"], lon=m["lon"], nedecn="listed"))
+    return out
+
+
+def _repeaters_in(state: str) -> list[Repeater]:
+    """Saved DMR repeaters in one state, with NEDECN's list applied. Searching never goes online."""
+    conn = repeater_db.get_connection()
+    try:
+        return _with_nedecn(state, repeater_db.search_uploaded_dmr(conn, state), repeater_db.nedecn_in(conn, state))
     finally:
         conn.close()
 
@@ -617,6 +691,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             also_fm=_mode_key(r.callsign, r.rx_freq) in analog_keys,
             distance_miles=distances.get(_repeater_key(r)),
             same_channel=same_channel(r),
+            nedecn=r.nedecn,
         ))
 
     return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band}
@@ -911,7 +986,7 @@ def generate(req: GenerateRequest):
     now = datetime.now()
     zip_bytes = csv_export.write_zip(
         codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog),
-        generated=now.strftime("%Y-%m-%d %H:%M"))
+        generated=now.strftime("%Y-%m-%d %H:%M"), credit_nedecn=any(r.nedecn == "listed" for r in repeaters))
 
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"

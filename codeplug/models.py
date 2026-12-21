@@ -24,6 +24,7 @@ class Repeater:
     locator: Optional[int] = None
     lat: Optional[float] = None  # the repeater's own coordinates, when its list has them
     lon: Optional[float] = None
+    nedecn: str = ""        # "listed": on NEDECN's own list; "not listed": RadioID says NEDECN but NEDECN does not
 
     @property
     def tx_freq(self) -> float:
