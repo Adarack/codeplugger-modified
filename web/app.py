@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from codeplug.paths import ROOT as _PKG_ROOT
 
 import threading
+from datetime import datetime
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -122,6 +123,7 @@ class RepeaterInfo(BaseModel):
     selected: bool = True
     also_fm: bool = False  # the same callsign and frequency is in the analog list
     distance_miles: Optional[float] = None  # None: no location given, or the town is unknown
+    same_channel: List[str] = []  # other listings in the town on this frequency and color code
 
 
 class SearchRepeatersResponse(BaseModel):
@@ -565,6 +567,17 @@ def search_repeaters(req: SearchRepeatersRequest):
                 all_repeaters.append(r)
                 seen.add(key)
 
+    # A radio cannot tell apart two listings in one town on the same frequency and color code:
+    # usually one repeater listed twice, or one listing out of date.
+    channels: dict[tuple, list[Repeater]] = {}
+    for r in all_repeaters:
+        where = (round(r.rx_freq, 4), round(r.tx_freq, 4), r.color_code, r.state, r.city.casefold())
+        channels.setdefault(where, []).append(r)
+
+    def same_channel(r: Repeater) -> list[str]:
+        where = (round(r.rx_freq, 4), round(r.tx_freq, 4), r.color_code, r.state, r.city.casefold())
+        return [o.callsign for o in channels[where] if o is not r]
+
     # BM verification
     bm_index: dict = {}
     bm_key = brandmeister._load_api_key()
@@ -603,6 +616,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             selected=bool(r.talkgroups),
             also_fm=_mode_key(r.callsign, r.rx_freq) in analog_keys,
             distance_miles=distances.get(_repeater_key(r)),
+            same_channel=same_channel(r),
         ))
 
     return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band}
@@ -893,11 +907,15 @@ def generate(req: GenerateRequest):
         finally:
             conn.close()
 
+    # The server's local time (TZ in the compose file), in the README and the file name
+    now = datetime.now()
     zip_bytes = csv_export.write_zip(
-        codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog))
+        codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog),
+        generated=now.strftime("%Y-%m-%d %H:%M"))
 
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"
+    safe_callsign += now.strftime("_%Y-%m-%d_%H%M")
 
     return StreamingResponse(
         iter([zip_bytes]),

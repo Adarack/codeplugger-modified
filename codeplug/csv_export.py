@@ -415,11 +415,14 @@ def build_file_map(codeplug: Codeplug) -> dict[str, str]:
     return files
 
 
-def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False) -> bytes:
-    """Return a ZIP archive containing the CSV files plus a README."""
+def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: str = "") -> bytes:
+    """Return a ZIP archive containing the CSV files plus a README, dated when generated is given."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_readme(codeplug)
+        if generated:
+            first, _, rest = readme.partition("\n")
+            readme = f"{first}\nGenerated {generated}\n{rest}"
         if credit_repeaterbook:
             readme = readme.rstrip("\n") + REPEATERBOOK_CREDIT
         zf.writestr("README.txt", readme)

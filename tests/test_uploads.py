@@ -294,3 +294,24 @@ def test_towns_match_whatever_their_capitals():
     zones = [z.name for z in CodeplugBuilder(CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="")).build(reps).zones]
     assert zones == ["OTIS447 BM", "Otis448 BM", "Otis449 BM"]
     assert _analog_names([{"city": "OTIS", "rx": 146.4}, {"city": "Otis", "rx": 447.1}]) == ["OTIS146", "Otis447"]
+
+
+def test_listings_sharing_a_channel_are_flagged(monkeypatch):
+    import web.app as a
+    from codeplug.models import Repeater
+    rep = lambda call, town, net, cc=1: Repeater(callsign=call, city=town, state="Massachusetts", country="United States",
+                                                 rx_freq=448.0, offset=-5.0, color_code=cc, network=net, status="")
+    monkeypatch.setattr(a, "_repeaters_in", lambda state: [rep("KA1SUN", "Savoy", "BrandMeister"), rep("KA1OA", "savoy", "NEDECN"),
+                                                           rep("W1ZZZ", "Savoy", "DMR-MARC", cc=2), rep("W1YYY", "Otis", "BrandMeister")])
+    found = {r["callsign"]: r["same_channel"] for r in
+             client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Massachusetts"}]}).json()["repeaters"]}
+    assert found == {"KA1SUN": ["KA1OA"], "KA1OA": ["KA1SUN"], "W1ZZZ": [], "W1YYY": []}
+
+
+def test_codeplug_readme_is_dated():
+    import io, zipfile
+    from codeplug import csv_export
+    from codeplug.models import Codeplug
+    plug = Codeplug(contacts=[], rx_groups=[], channels=[], zones=[])
+    readme = zipfile.ZipFile(io.BytesIO(csv_export.write_zip(plug, generated="2026-12-20 19:36"))).read("README.txt").decode()
+    assert readme.splitlines()[1] == "Generated 2026-12-20 19:36"
