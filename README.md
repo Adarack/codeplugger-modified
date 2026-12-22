@@ -221,9 +221,10 @@ upload a CSV you exported instead. The app identifies itself with the User-Agent
 copy needs its own approval: change `REPEATERBOOK_USER_AGENT` in `codeplug/fetchers.py` to the one approved for it. Downloaded results are deleted after 24 hours, as RepeaterBook requires. Channels you
 put in your own codeplug can stay there.
 
-The app limits its own RepeaterBook requests: at most 10 in any 24 hours, and only one for each state, even if it fails or you
-delete the results. If RepeaterBook answers "too many requests", downloads are paused for as long as it
-asks, or one hour if it does not say. Restarting the app does not reset these limits.
+The app limits its own RepeaterBook requests: at most 10 in any 24 hours, 15 seconds apart, and only one for each
+state, even if it fails or you delete the results. If RepeaterBook answers "too many requests", nothing was sent, so that
+request doesn't count; downloads are paused for as long as it asks, or one hour if it does not say, and the state can
+then be requested again. Restarting the app does not reset these limits.
 
 A BrandMeister key can also change the settings of your own hotspots and repeaters, so it is safer not to save one. Without
 a key the app contacts BrandMeister only after you press the download button.
