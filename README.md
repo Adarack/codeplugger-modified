@@ -199,6 +199,12 @@ day. NEDECN's pages have newer talkgroups than RadioID, so where NEDECN lists a 
 frequency) its talkgroups, color code, offset and coordinates are used, and NEDECN repeaters that RadioID lacks are
 added. RadioID listings that say NEDECN but are not on NEDECN's list are marked "Not on NEDECN's list".
 
+**Network prefixes.** Talkgroup and zone names start with the repeater's network: BM (BrandMeister), DM (DMR-MARC),
+NE (NEDECN), CA (CT-ARES), BX (Bronx-TRBO), NY (NY-DMR), or DMR for any other; hotspot talkgroups start with HS.
+Common misspellings in RadioID's lists are recognised. Only BrandMeister and DMR-MARC repeaters get BrandMeister's
+talkgroup names, the private-call parrot and the TG 4000 disconnect channel; other networks keep the names from
+their own lists.
+
 **Ham bands only.** DMR repeaters whose receive or transmit frequency falls outside the 2m (144–148 MHz) or 70cm
 (420–450 MHz) amateur bands, usually because of a wrong offset in the listing, are left out, and the search says how
 many.

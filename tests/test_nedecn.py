@@ -107,3 +107,32 @@ def test_download_is_once_a_day(tmp_path, monkeypatch):
     assert calls == [1] and "1 NEDECN repeaters saved, 1 with talkgroups" in first[0]["text"]
     assert "less than a day ago" in again[0]["text"]
     assert any(l["kind"] == "nedecn" for l in client.get("/api/data").json()["lists"])
+
+
+def test_codeplug_uses_each_networks_own_names():
+    from codeplug.builder import CodeplugBuilder
+    from codeplug.models import CodeplugRequest
+    groups = [Talkgroup(1, 1, "World Wide"), Talkgroup(9998, 1, "Parrot"), Talkgroup(3181, 2, "New England (Mon. 8 PM Net)"),
+              Talkgroup(3125, 2, "MA SW"), Talkgroup(759, 1, "SKYWARN")]
+    ne = Repeater(callsign="KA1OAN", city="Northampton", state="Massachusetts", country="United States", rx_freq=449.525,
+                  offset=-5.0, color_code=1, network="NEDECN", status="on-air", talkgroups=groups)
+    bm = Repeater(callsign="W1BBB", city="Otis", state="Massachusetts", country="United States", rx_freq=447.9375,
+                  offset=-5.0, color_code=1, network="Brandmister", status="on-air", talkgroups=[Talkgroup(9998, 2, "")])
+    plug = CodeplugBuilder(CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=16),
+                           bm_talkgroups={3181: "POTA", 1: "Local 1"}).build([ne, bm])
+    contacts = {(c.name, c.dmr_id, c.call_type) for c in plug.contacts}
+    assert {("NE World", 1, "Group Call"), ("NE Parrot", 9998, "Group Call"), ("NE NewEng", 3181, "Group Call"),
+            ("NE MA 3125", 3125, "Group Call"), ("NE SKYWARN", 759, "Group Call")} <= contacts
+    assert ("BM Parrot", 9998, "Private Call") in contacts
+    assert [z.name for z in plug.zones] == ["Northampton NE", "Otis BM"]
+    ne_zone = next(z for z in plug.zones if z.name.endswith("NE"))
+    assert not any("Disc" in ch for ch in ne_zone.channels)            # no BrandMeister disconnect on NEDECN
+    assert any("Disc" in ch for ch in plug.zones[1].channels)
+
+
+def test_one_name_per_network_and_number():
+    from codeplug.defaults import tg_abbrev
+    assert [tg_abbrev(8801, d, True) for d in ("NETAC1", "NETAC 1", "NE TAC1")] == ["NETAC1"] * 3
+    assert tg_abbrev(8802, "NE Tac 2", True) == "NETAC2"
+    assert [tg_abbrev(1, d, True) for d in ("Northeast", "North America*", "Audio Watch", "Worldwide")] == [
+        "NEast", "NAmer", "AudioW", "World"]
