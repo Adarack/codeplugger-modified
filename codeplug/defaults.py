@@ -136,6 +136,36 @@ _OWN_SHORT = [("northeast", "NEast"), ("north america", "NAmer"), ("audio watch"
               ("world wide", "World"), ("worldwide", "World")]
 
 
+def _clean(description: str) -> str:
+    """The description without notes: "Region 1 / QSO 1 (PTT on demand)" gives "Region 1"."""
+    text = re.sub(r"\(.*?\)|\*", " ", description)
+    return re.split(r"\s+[/\-\u2013\u2014]\s+", text)[0].strip()
+
+
+def _state_code(text: str) -> str:
+    """ "NH" for "New Hampshire" or "New Hampshire Statewide"; "" when it doesn't start with a state."""
+    from .builder import _STATE_ABBREV  # builder imports this module
+    low = " ".join(text.lower().split())
+    for name in sorted(_STATE_ABBREV, key=len, reverse=True):  # "West Virginia" before "Virginia"
+        if low == name.lower() or low.startswith(name.lower() + " "):
+            return _STATE_ABBREV[name]
+    return ""
+
+
+def _numbered(text: str) -> str:
+    """
+    A word that has a small number or a letter after it keeps it: "Region 1" gives "Region1",
+    "JOTA Tac 2" "JOTA2", "XRF088 B" "XRF088B".
+    """
+    words = re.findall(r"[A-Za-z0-9]+", text)
+    if len(words) == 2 and len(words[1]) == 1 and words[1].isupper():  # "XRF088 A" gives "XRF088A"
+        return words[0][:6] + words[1]
+    if len(words) < 2 or not words[0].isalpha() or (words[0].isupper() and len(words[0]) <= 3):
+        return ""  # "CT Statewide 2" stays "CT"
+    number = next((w for w in words[1:] if w.isdigit() and len(w) <= 2), "")
+    return words[0][:7 - len(number)] + number if number else ""
+
+
 def _own_abbrev(description: str) -> str:
     """
     A short name from a network's own description: "New England (Mon. 8 PM Net)" gives "NewEng",
@@ -147,7 +177,10 @@ def _own_abbrev(description: str) -> str:
     for start, short in _OWN_SHORT:
         if plain.startswith(start):
             return short
-    words = re.findall(r"[A-Za-z0-9]+", re.sub(r"\(.*?\)|\*", " ", description))
+    clean = _clean(description)
+    if short := _state_code(clean) or _numbered(clean):
+        return short
+    words = re.findall(r"[A-Za-z0-9]+", clean)
     if not words:
         return ""
     first = words[0]
@@ -166,9 +199,12 @@ def tg_abbrev(tg_id: int, description: str = "", own_name: bool = False) -> str:
     if tg_id in TG_ABBREV:
         return TG_ABBREV[tg_id]
     if description:
-        # Use first word of the description, cleaned of non-alphanum chars
-        import re
-        word = re.sub(r"[^A-Za-z0-9]", "", description.split()[0]) if description.split() else ""
+        clean = _clean(description)
+        # US talkgroups (31xx) named after a state take its code; "Georgia" 282 is the country
+        if (str(tg_id).startswith("31") and (state := _state_code(clean))) or (state := _numbered(clean)):
+            return state
+        # Otherwise the first word of the description, cleaned of non-alphanum chars
+        word = re.sub(r"[^A-Za-z0-9]", "", clean.split()[0]) if clean.split() else ""
         if word:
             return word[:6]
     return str(tg_id)  # the whole number: cut short, 312525 would read as 31252
