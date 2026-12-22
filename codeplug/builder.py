@@ -16,6 +16,7 @@ from .defaults import (
     PRIVATE_CALL_TGS,
     defaults_for_network,
     network_prefix,
+    network_style,
     tg_abbrev,
 )
 
@@ -92,12 +93,12 @@ def _fit(city: str, freq: str, end: str, width: int = MAX_NAME_LEN) -> str:
 
 
 def make_channel_name(city: str, freq: str, tg_id: int, timeslot: int, tg_desc: str = "",
-                      width: int = MAX_NAME_LEN) -> str:
+                      width: int = MAX_NAME_LEN, own_name: bool = False) -> str:
     """
     Build a channel name ≤ MAX_NAME_LEN chars: {city}{freq} {tg}, e.g. "Gunst443 WW".
     freq is the start of the frequency from freq_label, or "" when the town has one repeater.
     """
-    return _fit(city, freq, " " + tg_abbrev(tg_id, tg_desc), width)   # 1 + ≤6 chars
+    return _fit(city, freq, " " + tg_abbrev(tg_id, tg_desc, own_name), width)   # 1 + ≤7 chars
 
 
 def make_zone_name(city: str, freq: str, network: str, width: int = MAX_NAME_LEN) -> str:
@@ -116,7 +117,7 @@ def make_rx_group_name(city: str, rx_freq: float, network: str,
     Format with freq:   {city}{freq}{prefix_short}  e.g. 'Chi975BM'
     Format without:     {city} {prefix}              e.g. 'Skokie BM'
     """
-    prefix = network_prefix(network)  # 'BM' or 'MARC'
+    prefix = network_prefix(network)  # 'BM', 'DM', 'NE'...
     MAX = 11
 
     if use_freq:
@@ -138,7 +139,8 @@ def make_rx_group_name(city: str, rx_freq: float, network: str,
 # Contact name construction
 # ---------------------------------------------------------------------------
 
-def make_contact_name(prefix: str, tg_id: int, tg_desc: str = "", width: int = MAX_NAME_LEN) -> str:
+def make_contact_name(prefix: str, tg_id: int, tg_desc: str = "", width: int = MAX_NAME_LEN,
+                      own_name: bool = False) -> str:
     """
     Build a contact/talkgroup name ≤ MAX_NAME_LEN chars.
 
@@ -148,7 +150,7 @@ def make_contact_name(prefix: str, tg_id: int, tg_desc: str = "", width: int = M
     Exception: abbreviations that already encode the ID ("TAC310") skip it via
     the endsWith check, regardless of length.
     """
-    abbr = tg_abbrev(tg_id, tg_desc)
+    abbr = tg_abbrev(tg_id, tg_desc, own_name)
     if abbr.endswith(str(tg_id)) or len(abbr) > 3:
         name = f"{prefix} {abbr}"
     else:
@@ -174,6 +176,7 @@ class CodeplugBuilder:
         self.width = max(MIN_NAME_LEN, min(RADIO_NAME_LEN, request.name_length))
         self.bm_talkgroups: dict[int, str] = bm_talkgroups or {}
         self._contacts: dict[str, Contact] = {}  # name → Contact (deduplication)
+        self._names: dict[tuple[str, int], str] = {}  # (network prefix, talkgroup) → contact name
         self._rx_groups: list[RXGroup] = []
         self._channels: list[Channel] = []
         self._channel_names: set[str] = set()
@@ -216,20 +219,27 @@ class CodeplugBuilder:
 
     # -----------------------------------------------------------------------
 
-    def _contact_name(self, prefix: str, tg_id: int, desc: str) -> str:
+    def _contact_name(self, prefix: str, tg_id: int, desc: str, own_name: bool = False) -> str:
         """
         Contact name that always leads to tg_id. Different talkgroups can shorten
         to the same name ("Region 1", "Region 2"); later ones are named by ID.
         """
-        name = make_contact_name(prefix, tg_id, desc, self.width)
+        if (prefix, tg_id) in self._names:  # one name per network and number, however lists spell it
+            return self._names[(prefix, tg_id)]
+        name = make_contact_name(prefix, tg_id, desc, self.width, own_name)
         taken = self._contacts.get(name)
         if taken is not None and taken.dmr_id != tg_id:
             name = f"{prefix} {tg_id}"[:self.width]
+        self._names[(prefix, tg_id)] = name
         return name
 
     def _process_repeater(self, rep: Repeater, freq: str) -> None:
         """Build contacts, RX group, channels, and zone for one repeater."""
         prefix = network_prefix(rep.network)
+        # Networks with their own numbering (NEDECN, CT-ARES...) keep their own talkgroup names,
+        # and have no BrandMeister parrot or disconnect.
+        style = network_style(rep.network)
+        own = style != "BM"
 
         # Use API talkgroups if available, otherwise fall back to network defaults
         tgs = rep.talkgroups if rep.talkgroups else defaults_for_network(rep.network)
@@ -240,15 +250,16 @@ class CodeplugBuilder:
         # --- Contacts ---
         contact_names: list[str] = []
         for tg in tgs:
-            # Prefer official BM name over RadioID description
+            # BrandMeister repeaters take BrandMeister's names; others their own list's
             bm_name = self.bm_talkgroups.get(tg.id, "")
-            desc = bm_name or tg.description
-            cname = self._contact_name(prefix, tg.id, desc)
+            desc = (tg.description or bm_name) if own else (bm_name or tg.description)
+            cname = self._contact_name(prefix, tg.id, desc, own)
             if cname not in self._contacts:
                 self._contacts[cname] = Contact(
                     name=cname,
                     dmr_id=tg.id,
-                    call_type="Private Call" if tg.id in PRIVATE_CALL_TGS else "Group Call",
+                    # BrandMeister's parrot answers only a private call; NEDECN's is a group call
+                    call_type="Private Call" if tg.id in PRIVATE_CALL_TGS and style == "BM" else "Group Call",
                 )
             if cname not in contact_names:
                 contact_names.append(cname)
@@ -272,9 +283,9 @@ class CodeplugBuilder:
         tg_ids_seen: set[int] = set()
         for tg in tgs:
             bm_name = self.bm_talkgroups.get(tg.id, "")
-            desc = bm_name or tg.description
-            cname = self._contact_name(prefix, tg.id, desc)
-            ch_name = make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc, self.width)
+            desc = (tg.description or bm_name) if own else (bm_name or tg.description)
+            cname = self._contact_name(prefix, tg.id, desc, own)
+            ch_name = make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc, self.width, own)
 
             # Disambiguate duplicate channel names (shouldn't happen normally)
             base = ch_name
@@ -305,7 +316,7 @@ class CodeplugBuilder:
         # TG 4000 is "Disconnect" in the BrandMeister catalog and disconnects
         # reflectors/talkgroups on both BrandMeister and DMR-MARC.
         DISCONNECT_TG = 4000
-        if DISCONNECT_TG not in tg_ids_seen:
+        if DISCONNECT_TG not in tg_ids_seen and style in ("BM", "MARC"):
             disc_cname = self._contact_name(prefix, DISCONNECT_TG, "Disconnect")
             if disc_cname not in self._contacts:
                 self._contacts[disc_cname] = Contact(

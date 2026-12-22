@@ -131,8 +131,38 @@ TG_ABBREV: dict[int, str] = {
 }
 
 
-def tg_abbrev(tg_id: int, description: str = "") -> str:
-    """Return a ≤6-char abbreviation for a talkgroup ID."""
+# Readable short forms for names that would otherwise be cut badly ("Northeast" to "Northea").
+_OWN_SHORT = [("northeast", "NEast"), ("north america", "NAmer"), ("audio watch", "AudioW"),
+              ("world wide", "World"), ("worldwide", "World")]
+
+
+def _own_abbrev(description: str) -> str:
+    """
+    A short name from a network's own description: "New England (Mon. 8 PM Net)" gives "NewEng",
+    "World Wide" gives "World", "MA SW" gives "MA", "SKYWARN" gives "SKYWARN". At most 7 characters.
+    """
+    plain = " ".join(re.findall(r"[a-z0-9]+", re.sub(r"\(.*?\)|\*", " ", description.lower())))
+    if tac := re.match(r"ne ?tac ?(\d)", plain):  # NEDECN writes "NETAC1", "NETAC 1" and "NE TAC1"
+        return "NETAC" + tac.group(1)
+    for start, short in _OWN_SHORT:
+        if plain.startswith(start):
+            return short
+    words = re.findall(r"[A-Za-z0-9]+", re.sub(r"\(.*?\)|\*", " ", description))
+    if not words:
+        return ""
+    first = words[0]
+    if len(first) <= 3 and not first.isupper() and len(words) > 1:  # "New England", not "MA SW"
+        return (first + words[1])[:6]
+    return first[:7]
+
+
+def tg_abbrev(tg_id: int, description: str = "", own_name: bool = False) -> str:
+    """
+    Return a ≤7-char abbreviation for a talkgroup ID. The table is BrandMeister's numbering;
+    own_name puts the network's own description first, for networks that number differently.
+    """
+    if own_name and description and (own := _own_abbrev(description)):
+        return own
     if tg_id in TG_ABBREV:
         return TG_ABBREV[tg_id]
     if description:
@@ -157,30 +187,43 @@ PRIVATE_CALL_TGS: set[int] = {9990, 9998, 310997}
 
 
 # ---------------------------------------------------------------------------
-# Network-prefix mapping  (RadioID ipsc_network → short prefix)
+# Networks. RadioID keeps them as typed: "BM, DMR-MARC, M17", "Brandmister", "NEDECN".
 # ---------------------------------------------------------------------------
-NETWORK_PREFIX: dict[str, str] = {
-    "BrandMeister":    "BM",
-    "Brandmeister":    "BM",
-    "BM":              "BM",
-    "DMR-MARC":        "MARC",
-    "MARC":            "MARC",
-    "ChicagoLand-CC":  "BM",   # uses BM-style TG numbering
-    "Chicagoland-CC":  "BM",
-    "Tristate":        "MARC",  # uses MARC-style TG numbering
-    "TriState":        "MARC",
-    "Not listed":      "DMR",   # uploaded lists do not name the network
-}
+_BRANDMEISTER = r"\bbran?d?\s*[mn][aeiy]|\bBM\b"   # also "branmister", "BrandNeister", "Brandmaster"
+_MARC = r"marc"                                         # "DMR-MARC", "DMRMARC", "DMR MARC"
+
+# Prefix on talkgroup and zone names, in the order tried; the network named first wins.
+NETWORK_LABELS: list[tuple[str, str]] = [
+    ("BM", _BRANDMEISTER),
+    ("DM", _MARC),
+    ("NE", r"ne[dc]ecn"),                # NEDECN, and the typo "NECECN"
+    ("CA", r"\bct[\s-]*ares"),           # CT-ARES
+    ("BX", r"bronx"),                    # Bronx-TRBO in all its spellings
+    ("NY", r"\bny[\s-]*dmr\b"),          # NY-DMR
+]
+
+# Which talkgroup numbering a network follows, for its default talkgroups.
+_STYLE_BY_NAME = {"chicagoland-cc": "BM", "tristate": "MARC"}
 
 
 def network_prefix(network: str) -> str:
-    """Return the short contact name prefix for a network string."""
-    if not network or network in NETWORK_PREFIX or any(network in names for names in NETWORK_ALIASES.values()):
-        return NETWORK_PREFIX.get(network, "BM")
-    # Saved RadioID data keeps networks as typed, e.g. "BM, DMR-MARC, M17" or "NEDECN".
-    if re.search(r"brand\s*m|\bBM\b", network, re.I):
-        return "BM"
-    return "MARC" if re.search(r"\bMARC\b", network, re.I) else "DMR"
+    """The short label for a network on talkgroup and zone names: BM, DM, NE, CA, BX, NY, or DMR."""
+    found = [(m.start(), label) for label, pattern in NETWORK_LABELS
+             if (m := re.search(pattern, network or "", re.I))]
+    return min(found)[1] if found else "DMR"
+
+
+def network_style(network: str) -> str:
+    """
+    "BM" or "MARC" for networks that use BrandMeister's or DMR-MARC's talkgroup numbering, else "".
+    BrandMeister's talkgroup names, parrot and disconnect apply only to those.
+    """
+    if not network:
+        return "BM"  # the CLI's default network
+    if style := _STYLE_BY_NAME.get(network.strip().lower()):
+        return style
+    label = network_prefix(network)
+    return {"BM": "BM", "DM": "MARC"}.get(label, "")
 
 
 # RadioID ipsc_network spellings are self-reported and wildly inconsistent.
@@ -200,9 +243,9 @@ NETWORK_ALIASES: dict[str, list[str]] = {
 def network_groups(network: str) -> set[str]:
     """Which of the page's network choices a free-text network name belongs to."""
     groups = set()
-    if re.search(r"brand\s*m|\bBM\b", network, re.I):
+    if re.search(_BRANDMEISTER, network, re.I):
         groups.add("BrandMeister")
-    if re.search(r"\bMARC\b", network, re.I):
+    if re.search(_MARC, network, re.I):
         groups.add("DMR-MARC")
     if re.search(r"tri-?state", network, re.I):
         groups.add("Tristate")
@@ -263,8 +306,7 @@ NETWORK_DEFAULTS: dict[str, list[Talkgroup]] = {
 
 
 def defaults_for_network(network: str) -> list[Talkgroup]:
-    prefix = network_prefix(network)
-    return NETWORK_DEFAULTS.get(prefix, BM_SIMPLE_DEFAULTS)
+    return NETWORK_DEFAULTS.get(network_style(network), BM_SIMPLE_DEFAULTS)
 
 
 # ---------------------------------------------------------------------------

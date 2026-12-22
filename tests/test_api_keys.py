@@ -235,8 +235,13 @@ def test_database_from_the_previous_version_is_upgraded(tmp_path):
         conn.close()
 
 
-@pytest.mark.parametrize("network,prefix", [("BM, DMR-MARC, M17", "BM"), ("Brandmeister/DMR-MARC/TGIF", "BM"), ("NEDECN", "DMR"),
-                                            ("TGIF", "DMR"), ("BrandMesiter", "BM"), ("Tristate", "MARC"), ("DMR-MARC", "MARC")])
+@pytest.mark.parametrize("network,prefix", [("BM, DMR-MARC, M17", "BM"), ("Brandmeister/DMR-MARC/TGIF", "BM"), ("NEDECN", "NE"),
+                                            ("TGIF", "DMR"), ("BrandMesiter", "BM"), ("Tristate", "DMR"), ("DMR-MARC", "DM"),
+                                            ("branmister", "BM"), ("BrandNeister", "BM"), ("Brandmaster", "BM"), ("DMRMARC", "DM"),
+                                            ("nedecn", "NE"), ("NECECN", "NE"), ("CT-ARES-PVRA", "CA"), ("CT ARES", "CA"),
+                                            ("Bronx-Turbo", "BX"), ("BRONXTRBO", "BX"), ("NY-DMR", "NY"), ("DMR- NYNJ", "DMR"),
+                                            ("cnharcNET BrandMeister", "BM"), ("DMR-MARC/BrandMeister", "DM"), ("", "DMR"),
+                                            ("Not listed", "DMR"), ("Upstate NY", "DMR")])
 def test_network_prefix(network, prefix):
     assert network_prefix(network) == prefix
 
