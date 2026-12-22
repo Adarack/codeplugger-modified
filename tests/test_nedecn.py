@@ -155,5 +155,21 @@ def test_hotspot_names_from_catalog_and_no_clash():
     names = {c.dmr_id: c.name for c in plug.contacts}
     assert names[50297] == "HS JOTA"
     assert len({names[50297], names[9071], names[9072]}) == 3          # no two numbers share a name
-    assert all(str(i) in names[i] for i in (9071, 9072))
+    assert (names[9071], names[9072]) == ("HS JOTA1", "HS JOTA2")
     assert names[4000] == "HS Disc"
+
+
+def test_state_and_numbered_names():
+    from codeplug.defaults import tg_abbrev
+    from codeplug.builder import make_contact_name
+    assert make_contact_name("HS", 3133, "New Hampshire", 16) == "HS NH 3133"
+    assert make_contact_name("HS", 3154, "West Virginia - 10 Minute Limit", 16) == "HS WV 3154"
+    assert make_contact_name("HS", 3151, "Virginia", 16) == "HS VA 3151"
+    assert tg_abbrev(282, "Georgia") == "Georgi"                       # the country, not the state
+    ct = "Region 3 / QSO 3 (PTT on demand 10 minute inactivity timeout)"
+    assert make_contact_name("CA", 8904, ct, 16, own_name=True) == "CA Region3"
+    assert make_contact_name("CA", 8901, "CT Statewide 2", 16, own_name=True) == "CA CT 8901"
+    assert tg_abbrev(9072, "JOTA Tac 2") == "JOTA2"
+    assert [tg_abbrev(2049881, "XRF088 A"), tg_abbrev(2049882, "XRF088 B")] == ["XRF088A", "XRF088B"]
+    assert tg_abbrev(3181, "New England (Mon. 8 PM Net)", True) == "NewEng"
+    assert tg_abbrev(1, "World Wide (PTT on demand 5 min inactivity timeout)", True) == "World"
