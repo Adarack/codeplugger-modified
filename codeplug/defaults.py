@@ -171,7 +171,7 @@ def tg_abbrev(tg_id: int, description: str = "", own_name: bool = False) -> str:
         word = re.sub(r"[^A-Za-z0-9]", "", description.split()[0]) if description.split() else ""
         if word:
             return word[:6]
-    return f"T{tg_id}"[:6]
+    return str(tg_id)  # the whole number: cut short, 312525 would read as 31252
 
 
 # ---------------------------------------------------------------------------

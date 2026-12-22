@@ -136,3 +136,24 @@ def test_one_name_per_network_and_number():
     assert tg_abbrev(8802, "NE Tac 2", True) == "NETAC2"
     assert [tg_abbrev(1, d, True) for d in ("Northeast", "North America*", "Audio Watch", "Worldwide")] == [
         "NEast", "NAmer", "AudioW", "World"]
+
+
+def test_unnamed_talkgroups_show_the_whole_number():
+    from codeplug.defaults import tg_abbrev
+    from codeplug.builder import make_contact_name
+    assert tg_abbrev(312525) == "312525"
+    assert make_contact_name("BM", 312525, "", 16) == "BM 312525"
+    assert make_contact_name("BM", 3143216, "", 16) == "BM 3143216"
+
+
+def test_hotspot_names_from_catalog_and_no_clash():
+    from codeplug.builder import CodeplugBuilder
+    from codeplug.models import CodeplugRequest
+    req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=16,
+                          hotspot_talkgroup_ids=[50297, 9071, 9072])
+    plug = CodeplugBuilder(req, bm_talkgroups={50297: "JOTA Malaysia", 9071: "JOTA Tac 1", 9072: "JOTA Tac 2"}).build([])
+    names = {c.dmr_id: c.name for c in plug.contacts}
+    assert names[50297] == "HS JOTA"
+    assert len({names[50297], names[9071], names[9072]}) == 3          # no two numbers share a name
+    assert all(str(i) in names[i] for i in (9071, 9072))
+    assert names[4000] == "HS Disc"
