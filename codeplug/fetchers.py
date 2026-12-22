@@ -7,6 +7,7 @@ a schedule or retried: both sites ask for that, and RepeaterBook requires it.
 
 import math
 import time
+from time import monotonic as _monotonic, sleep as _sleep
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -14,7 +15,11 @@ import httpx
 from . import brandmeister, keys, radioid, repeater_db, user_lists
 
 MAX_STATES = 10
-REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, whatever the outcome
+REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, except those refused as too many
+# Seconds between RepeaterBook requests. Six states sent within 13 seconds got the sixth refused as
+# too many; RepeaterBook does not publish its rate limit, so this is cautious.
+REPEATERBOOK_SPACING = 15.0
+_last_request = float("-inf")  # monotonic time of the last RepeaterBook request
 REPEATERBOOK_URL = "https://www.repeaterbook.com/api/export.php"
 # Approved by RepeaterBook for this app only (agreement App #179). RepeaterBook refuses any other value.
 # A modified copy needs its own approval and its own User-Agent.
@@ -80,8 +85,8 @@ def _retry_after(value: str, now: float) -> float:
     return max(60.0, seconds)
 
 
-def _allow_repeaterbook(state: str) -> None:
-    """Enforce the request limits, and count the request that is about to be made."""
+def _allow_repeaterbook(state: str) -> float:
+    """Enforce the request limits, and count the request that is about to be made. Returns its time."""
     now = time.time()
     conn = repeater_db.get_connection()
     try:
@@ -95,6 +100,16 @@ def _allow_repeaterbook(state: str) -> None:
             raise FetchError(f"the limit of {REPEATERBOOK_DAILY_REQUESTS} RepeaterBook requests in 24 hours is reached. "
                              "Try again later.")
         repeater_db.log_repeaterbook_request(conn, state, now)
+    finally:
+        conn.close()
+    return now
+
+
+def _forget_repeaterbook(state: str, at: float) -> None:
+    """A request refused as too many returned nothing: it doesn't use up the state's one a day."""
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.forget_repeaterbook_request(conn, state, at)
     finally:
         conn.close()
 
@@ -113,14 +128,20 @@ def _pause_repeaterbook(retry_after: str) -> float:
 def _repeaterbook(state: str) -> list[dict]:
     if state not in _FIPS:
         raise FetchError(f"RepeaterBook search is not available for {state}.")
-    _allow_repeaterbook(state)
+    global _last_request
+    if (wait := _last_request + REPEATERBOOK_SPACING - _monotonic()) > 0:
+        _sleep(wait)
+    at = _allow_repeaterbook(state)
+    _last_request = _monotonic()
     # Redirects stay off so the token can only ever reach repeaterbook.com.
     with httpx.Client(timeout=30.0, follow_redirects=False) as client:
         resp = client.get(REPEATERBOOK_URL, params={"state_id": _FIPS[state], "mode": "analog"}, headers={
             "X-RB-App-Token": keys.get("repeaterbook"), "User-Agent": REPEATERBOOK_USER_AGENT})
     if resp.status_code == 429 or (resp.status_code != 200 and "rate_limited" in resp.text[:2000]):
         seconds = _pause_repeaterbook(resp.headers.get("Retry-After", ""))
-        raise FetchError(f"RepeaterBook says there were too many requests. Downloads are paused for {_wait(seconds)}.")
+        _forget_repeaterbook(state, at)
+        raise FetchError(f"RepeaterBook says there were too many requests. Downloads are paused for {_wait(seconds)}; "
+                         f"{state} can be requested again after that.")
     for code, reason in _REPEATERBOOK_ERRORS.items():
         if code in resp.text[:2000]:
             raise FetchError(f"RepeaterBook refused the request: {reason}.")

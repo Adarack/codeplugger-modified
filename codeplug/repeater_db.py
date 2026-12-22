@@ -265,6 +265,11 @@ def log_repeaterbook_request(conn: sqlite3.Connection, state: str, now: float) -
         conn.execute("INSERT INTO repeaterbook_requests (requested_at, state) VALUES (?, ?)", (now, state))
 
 
+def forget_repeaterbook_request(conn: sqlite3.Connection, state: str, at: float) -> None:
+    with conn:
+        conn.execute("DELETE FROM repeaterbook_requests WHERE state = ? AND requested_at = ?", (state, at))
+
+
 def pause_repeaterbook(conn: sqlite3.Connection, until: float) -> None:
     with conn:
         conn.execute("INSERT OR REPLACE INTO repeaterbook_pause VALUES (1, ?)", (until,))

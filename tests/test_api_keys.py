@@ -332,6 +332,27 @@ def test_pause_after_too_many_requests(site, clock, header, seconds):
     assert "saved" in texts(fetch("repeaterbook", {"states": ["Maine"]}))
 
 
+def test_requests_are_spaced_out(site, no_waiting):
+    from codeplug.fetchers import REPEATERBOOK_SPACING
+    site.answer = pages(book())
+    save("repeaterbook")
+    fetch("repeaterbook", {"states": ["Vermont", "Maine", "Texas"]})
+    assert len(site.seen) == 3 and len(no_waiting) == 2
+    assert all(0 < w <= REPEATERBOOK_SPACING for w in no_waiting) and REPEATERBOOK_SPACING >= 15
+
+
+def test_a_request_refused_as_too_many_can_be_repeated_after_the_pause(site, clock):
+    site.answer = lambda request: httpx.Response(429, headers={"Retry-After": "60"})
+    save("repeaterbook")
+    r = texts(fetch("repeaterbook", {"states": ["Vermont", "Maine"]}))
+    assert "paused" in r and "Vermont can be requested again" in r
+    site.answer = pages(book())
+    clock.offset = 70
+    assert "Vermont: 1 repeaters saved" in texts(fetch("repeaterbook"))
+    assert "already requested" in texts(fetch("repeaterbook"))      # the one that answered still counts
+    assert len(site.seen) == 2
+
+
 def test_retry_after_can_be_a_date():
     from codeplug.fetchers import _retry_after
     assert _retry_after("Thu, 01 Jan 1970 02:00:00 GMT", 0) == 7200
