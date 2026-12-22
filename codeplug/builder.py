@@ -182,6 +182,7 @@ class CodeplugBuilder:
         self._channel_names: set[str] = set()
         self._zones: list[Zone] = []
         self._zone_names: set[str] = set()
+        self.hotspot_channels: list[str] = []
 
     def build(self, repeaters: list[Repeater]) -> Codeplug:
         # Sort by city for predictable output; stable within a city by frequency
@@ -229,7 +230,9 @@ class CodeplugBuilder:
         name = make_contact_name(prefix, tg_id, desc, self.width, own_name)
         taken = self._contacts.get(name)
         if taken is not None and taken.dmr_id != tg_id:
-            name = f"{prefix} {tg_id}"[:self.width]
+            # "HS JOTA" is taken by another talkgroup: add the number, or use it alone if that won't fit
+            longer = f"{name} {tg_id}"
+            name = longer if len(longer) <= self.width and longer not in self._contacts else f"{prefix} {tg_id}"[:self.width]
         self._names[(prefix, tg_id)] = name
         return name
 
@@ -368,7 +371,8 @@ class CodeplugBuilder:
         hs_tg_ids_seen: set[int] = set()
 
         for tg_id in self.req.hotspot_talkgroup_ids:
-            cname = make_hotspot_contact_name(tg_id, self.width)
+            # Named from BrandMeister's catalog, and never sharing a name with another number
+            cname = self._contact_name("HS", tg_id, self.bm_talkgroups.get(tg_id, ""))
             if cname not in self._contacts:
                 self._contacts[cname] = Contact(
                     name=cname,
@@ -432,3 +436,5 @@ class CodeplugBuilder:
         # self._rx_groups.append(hs_rx_group)
         self._zone_names.add("Hotspot")
         self._zones.append(Zone(name="Hotspot", channels=channel_names[:64]))
+        # Every hotspot channel, for the web app to split into category zones of up to 64
+        self.hotspot_channels = channel_names

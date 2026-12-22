@@ -812,7 +812,9 @@ def generate(req: GenerateRequest):
     if hotspot_zone:
         codeplug.zones.remove(hotspot_zone)
 
-        for ch_name in hotspot_zone.channels:
+        # All of them: the builder's own zone stops at 64, but the category zones page them
+        all_hotspot = builder.hotspot_channels or hotspot_zone.channels
+        for ch_name in all_hotspot:
             ch = next((c for c in codeplug.channels if c.name == ch_name), None)
             if ch and _contact_to_tgid.get(ch.tx_contact) == 4000:
                 disc_ch_name = ch_name
@@ -820,7 +822,7 @@ def generate(req: GenerateRequest):
 
         # Group content channels by category (excluding disconnect)
         hs_cat_channels: dict[str, list[str]] = {}
-        for ch_name in hotspot_zone.channels:
+        for ch_name in all_hotspot:
             if ch_name == disc_ch_name:
                 continue
             ch = next((c for c in codeplug.channels if c.name == ch_name), None)
