@@ -158,6 +158,53 @@ def make_contact_name(prefix: str, tg_id: int, tg_desc: str = "", width: int = M
     return name[:width]
 
 
+_TRAILING = {"of", "the", "and", "for", "&", "-", "+"}
+
+
+def _code_states(text: str) -> str:
+    """ "New York TAC" gives "NY TAC"."""
+    for state in sorted(_STATE_ABBREV, key=len, reverse=True):  # "West Virginia" before "Virginia"
+        text = re.sub(rf"\b{state}\b", _STATE_ABBREV[state], text, flags=re.I)
+    return text
+
+
+def _fit_words(words: list[str], width: int) -> tuple[str, bool]:
+    """ "HS" and as many whole words as fit; True when all of them did."""
+    name, used = "HS", 0
+    for word in words:
+        if len(name) + 1 + len(word) > width:
+            break
+        name, used = f"{name} {word}", used + 1
+    while used > 1 and name.rsplit(" ", 1)[1].lower() in _TRAILING:  # not "HS Kings of"
+        name, used = name.rsplit(" ", 1)[0], used - 1
+    return name, used == len(words)
+
+
+def make_hotspot_full_name(tg_id: int, description: str, width: int = MAX_NAME_LEN) -> str:
+    """
+    A hotspot name from BrandMeister's whole name, as many words as fit: "Amateur Radio" gives
+    "HS Amateur Radio". Hotspot channels carry no town, so they have room. When a US name doesn't
+    fit, states become codes: "New Hampshire North" gives "HS NH North". Without a name, the number.
+    """
+    text = re.sub(r"\(.*?\)|[*']", "", description or "")
+    before, _, after = (re.split(r"\s+([-\u2013\u2014])\s+", text, maxsplit=1) + ["", ""])[:3]
+    if after and len(before.strip()) <= 3:  # "USA - Area 1" keeps "Area 1"; "Alaska - 10 Minute Limit" doesn't
+        text = f"{before} {after}"
+    else:
+        text = before
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9&.+-]*", text)
+    if not words:
+        return make_contact_name("HS", tg_id, "", width)
+    name, whole = _fit_words(words, width)
+    if not whole and str(tg_id).startswith("31"):
+        coded = _code_states(" ".join(words))
+        if coded != " ".join(words):
+            name, _ = _fit_words(coded.split(), width)
+            if len(name) <= 5:  # only "HS NH" fits
+                return make_contact_name("HS", tg_id, description, width)
+    return name if name != "HS" else f"HS {words[0]}"[:width]
+
+
 def make_hotspot_contact_name(tg_id: int, width: int = MAX_NAME_LEN) -> str:
     """Build a hotspot contact/channel name ≤ width chars."""
     abbr = tg_abbrev(tg_id)
@@ -220,19 +267,28 @@ class CodeplugBuilder:
 
     # -----------------------------------------------------------------------
 
-    def _contact_name(self, prefix: str, tg_id: int, desc: str, own_name: bool = False) -> str:
+    def _contact_name(self, prefix: str, tg_id: int, desc: str, own_name: bool = False,
+                      name: str = "") -> str:
         """
         Contact name that always leads to tg_id. Different talkgroups can shorten
         to the same name ("Region 1", "Region 2"); later ones are named by ID.
         """
         if (prefix, tg_id) in self._names:  # one name per network and number, however lists spell it
             return self._names[(prefix, tg_id)]
-        name = make_contact_name(prefix, tg_id, desc, self.width, own_name)
+        name = name or make_contact_name(prefix, tg_id, desc, self.width, own_name)
         taken = self._contacts.get(name)
         if taken is not None and taken.dmr_id != tg_id:
-            # "HS JOTA" is taken by another talkgroup: add the number, or use it alone if that won't fit
-            longer = f"{name} {tg_id}"
-            name = longer if len(longer) <= self.width and longer not in self._contacts else f"{prefix} {tg_id}"[:self.width]
+            # "HS JOTA" is taken by another talkgroup: add the number, shortening the name to make room
+            number = f" {tg_id}"
+            room = self.width - len(number)
+            if str(tg_id).startswith("31"):  # "HS NY TAC 31431", not "HS New 31431"
+                name = _code_states(name)
+            cut = name[:room].rsplit(" ", 1)[0] if len(name) > room and " " in name[:room] else name[:room]
+            if cut == prefix:  # one long word: cut inside it
+                cut = name[:room]
+            longer = cut.rstrip() + number
+            name = longer if longer not in self._contacts and len(longer) > len(prefix) + len(number) \
+                else f"{prefix}{number}"[:self.width]
         self._names[(prefix, tg_id)] = name
         return name
 
@@ -372,7 +428,9 @@ class CodeplugBuilder:
 
         for tg_id in self.req.hotspot_talkgroup_ids:
             # Named from BrandMeister's catalog, and never sharing a name with another number
-            cname = self._contact_name("HS", tg_id, self.bm_talkgroups.get(tg_id, ""))
+            bm_name = self.bm_talkgroups.get(tg_id, "")
+            cname = self._contact_name("HS", tg_id, bm_name,
+                                       name=make_hotspot_full_name(tg_id, bm_name, self.width))
             if cname not in self._contacts:
                 self._contacts[cname] = Contact(
                     name=cname,

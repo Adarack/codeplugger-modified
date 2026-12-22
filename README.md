@@ -201,6 +201,8 @@ added. RadioID listings that say NEDECN but are not on NEDECN's list are marked 
 
 **Network prefixes.** Talkgroup and zone names start with the repeater's network: BM (BrandMeister), DM (DMR-MARC),
 NE (NEDECN), CA (CT-ARES), BX (Bronx-TRBO), NY (NY-DMR), or DMR for any other; hotspot talkgroups start with HS.
+Hotspot channels carry no town, so they use as much of BrandMeister's name as fits ("HS Amateur Radio");
+state names become codes when the whole name won't fit ("HS NH North").
 Common misspellings in RadioID's lists are recognised. Only BrandMeister and DMR-MARC repeaters get BrandMeister's
 talkgroup names, the private-call parrot and the TG 4000 disconnect channel; other networks keep the names from
 their own lists.
