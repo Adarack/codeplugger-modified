@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -390,11 +390,19 @@ def search_analog(req: SearchAnalogRequest):
 # Uploads use PUT and DELETE: a browser will not let another website send those here.
 @app.get("/api/data")
 def list_data():
+    """Everyone's saved lists. Anyone can delete their own uploads; only an admin can delete the rest."""
+    uid = users.user_id()
+    admin = users.is_admin(uid)
     conn = repeater_db.get_connection()
     try:
-        return {"lists": repeater_db.list_uploads(conn), "stale_days": repeater_db.STALE_DAYS}
+        lists = repeater_db.list_uploads(conn)
     finally:
         conn.close()
+    for entry in lists:
+        for row in entry["per_state"]:
+            row["mine"] = row["added_by"] is not None and row["added_by"] == uid
+            row["can_delete"] = admin or row["mine"]
+    return {"lists": lists, "stale_days": repeater_db.STALE_DAYS}
 
 
 @app.put("/api/data")
@@ -406,11 +414,13 @@ async def upload_data(request: Request):
         if len(raw) > user_lists.MAX_BYTES:
             raise HTTPException(status_code=413, detail="This file is larger than 12 MB.")
 
+    uid = users.user_id()
+
     def work():
         kind, rows, unusable, warning = user_lists.parse(bytes(raw))
         conn = repeater_db.get_connection()
         try:
-            saved = repeater_db.save_upload(conn, kind, rows)
+            saved = repeater_db.save_upload(conn, kind, rows, uid)
             return {"kind": kind, "saved": saved, "unusable": unusable, "repeated": len(rows) - saved,
                     "warning": warning}
         finally:
@@ -422,13 +432,31 @@ async def upload_data(request: Request):
 
 
 @app.delete("/api/data/{kind}")
-def delete_data(kind: str, state: Optional[str] = None):
-    """Delete a saved list, or with ?state= only that state of it."""
+def delete_data(kind: str, state: Optional[str] = None, by: Optional[str] = Query(default=None, max_length=20)):
+    """
+    Delete a saved list, or with ?state= only that state of it. ?by= picks whose rows: "site" for what a site
+    sent, or an account's id for its uploads. Without it, an admin deletes all of them and anyone else their own.
+    """
     if kind not in repeater_db.UPLOADS:
         raise HTTPException(status_code=404, detail="No such list")
+    uid = users.user_id()
+    admin = users.is_admin(uid)
+    if by is None:
+        owner = repeater_db.ANYONE if admin else uid
+    elif by == "site":
+        owner = None
+    elif by.isdigit():
+        owner = int(by)
+    else:
+        raise HTTPException(status_code=400, detail="by must be site or an account's id")
+    if kind not in repeater_db.UPLOADABLE and owner is not repeater_db.ANYONE:
+        owner = None  # these lists only come from a site
+    if not admin and owner != uid:
+        raise HTTPException(status_code=403, detail="Only an admin can delete a list downloaded from a site "
+                                                    "or uploaded by someone else.")
     conn = repeater_db.get_connection()
     try:
-        return {"removed": repeater_db.delete_upload(conn, kind, state)}
+        return {"removed": repeater_db.delete_upload(conn, kind, state, owner)}
     finally:
         conn.close()
 
@@ -464,7 +492,8 @@ def who_am_i():
         me = users.get(conn, users.user_id()) or {}
     finally:
         conn.close()
-    return {"username": me.get("username", ""), "is_admin": bool(me.get("is_admin")), "auth": users.mode()}
+    return {"id": me.get("id"), "username": me.get("username", ""), "is_admin": bool(me.get("is_admin")),
+            "auth": users.mode()}
 
 
 @app.get("/api/keys")
@@ -590,15 +619,19 @@ def _fetch_nedecn() -> list[dict]:
         hours = max(1, round((repeater_db.DAY - age) / 3600))
         return [{"text": f"NEDECN's list was downloaded less than a day ago. It can be downloaded again in about {hours} h.",
                  "error": False}]
+    uid = users.user_id()
     try:
         rows = nedecn.download(progress=_report)
     except nedecn.NedecnError as e:
+        fetchers._log(uid, "nedecn", "", False)
         return [{"text": str(e), "error": True}]
     except httpx.HTTPError as e:
+        fetchers._log(uid, "nedecn", "", False)
         return [{"text": f"Could not reach NEDECN ({e.__class__.__name__}). Try again later.", "error": True}]
     conn = repeater_db.get_connection()
     try:
         saved = repeater_db.replace_nedecn(conn, rows)
+        repeater_db.log_download(conn, uid, "nedecn", "", True)
     finally:
         conn.close()
     with_groups = sum(1 for r in rows if r["talkgroups"])

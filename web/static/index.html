@@ -697,7 +697,8 @@
       <section class="step" id="sources">
         <h2>Your API keys <span class="optional-tag">Optional</span></h2>
         <p class="step-hint" style="margin-left:0">Use your own accounts to download the states from step 2 into this app's database.
-          Keys are stored on the server running this app and are never shown again. Everyone who can open this page can use them.</p>
+          Keys belong to your account, are stored encrypted on the server running this app, and are never shown again.
+          Repeaters anyone has downloaded are shared, so you need a key only to ask for a new download.</p>
 
         <div class="source" data-service="radioid">
           <label for="key-radioid">RadioID key <span class="key-state"></span></label>
@@ -709,7 +710,7 @@
             <div class="btn-inline"><button class="secondary" data-act="fetch" data-download="radioid_contacts">Download contacts</button></div>
           </div>
           <p class="muted">From your <a href="https://radioid.net/data-access-guide">RadioID account</a>. A free personal key is enough,
-            and downloads still work without one for now. Contacts are people by DMR ID, so the radio can show who is talking.</p>
+            and downloads need one. Contacts are people by DMR ID, so the radio can show who is talking.</p>
         </div>
 
         <div class="source" data-service="nedecn">
@@ -746,7 +747,8 @@
             <div class="btn-inline"><button data-act="fetch">Download talkgroups</button></div>
           </div>
           <p class="muted">From your <a href="https://help.brandmeister.network/hotspots/api-manager/">BrandMeister profile</a>. <strong>You don't need a key here:</strong>
-            the download works without one. A BrandMeister key can also change your hotspot's settings, so it is safer not to save it.</p>
+            the download works without one. A BrandMeister key can also change your hotspot's settings, so it is safer not to save it.
+            Talkgroups are shared, so they can be downloaded once a day.</p>
         </div>
         <div id="sourceMessages" class="mt-1" role="status"></div>
       </section>
@@ -1140,14 +1142,19 @@
         row.className = 'summary-row' + (s.stale ? ' stale' : '');
         const text = document.createElement('span');
         const noun = l.kind === 'radioid_contacts' ? 'people' : 'repeaters';
+        const who = s.added_by == null ? (s.by ? ` · Downloaded by ${s.by}.` : '')
+          : ` · Uploaded by ${s.mine ? 'you' : (s.by || 'someone')}.`;
         text.textContent = `${LIST_NAMES[l.kind]}: ${s.count} ${noun}, updated ${(s.updated || '').slice(0, 10)}. ${s.state || 'No state'}`
-          + (s.stale ? ` · Out of date: over ${staleDays} days old.` : '');
-        const del = document.createElement('button');
-        del.className = 'secondary';
-        del.textContent = 'Delete';
-        del.setAttribute('aria-label', `Delete ${LIST_NAMES[l.kind]} list for ${s.state || 'no state'}`);
-        del.onclick = () => deleteList(l.kind, s.state);
-        row.append(text, del);
+          + who + (s.stale ? ` · Out of date: over ${staleDays} days old.` : '');
+        row.append(text);
+        if (s.can_delete) {  // anyone can delete their own uploads; only an admin the rest
+          const del = document.createElement('button');
+          del.className = 'secondary';
+          del.textContent = 'Delete';
+          del.setAttribute('aria-label', `Delete ${LIST_NAMES[l.kind]} list for ${s.state || 'no state'}`);
+          del.onclick = () => deleteList(l.kind, s.state, s.added_by == null ? 'site' : String(s.added_by));
+          row.append(del);
+        }
         return row;
       })));
       const rows = savedLists.flatMap(l => l.per_state || []);
@@ -1183,7 +1190,7 @@
           const r = await api('/api/data', { method: 'PUT', headers: { 'Content-Type': 'text/csv' }, body: f });
           listMessage(`${f.name}: ${r.saved} repeaters saved.`
             + (r.unusable ? ` Rows left out because details are missing, the radio cannot use them, or a RepeaterBook entry is digital only: ${r.unusable}.` : '')
-            + (r.repeated ? ` Rows that repeat another one: ${r.repeated}.` : ''));
+            + (r.repeated ? ` Rows already in the shared lists or repeated in the file: ${r.repeated}.` : ''));
           if (r.warning) listMessage(`${f.name}: ${r.warning}`, true);
         } catch (e) {
           listMessage(`${f.name}: ${typeof e === 'string' ? e : 'Upload failed'}`, true);
@@ -1206,18 +1213,19 @@
       box.classList.toggle('hidden', !old.length);
     }
 
-    async function deleteList(kind, state) {
-      if (!confirm(`Delete the saved ${LIST_NAMES[kind]} list for ${state || 'no state'}?`)) return;
+    async function deleteList(kind, state, by) {
+      if (!confirm(`Delete the saved ${LIST_NAMES[kind]} list for ${state || 'no state'}? Everyone using this app shares it.`)) return;
       qs('#listMessages').replaceChildren();
-      const query = state === undefined ? '' : '?state=' + encodeURIComponent(state);
-      try { await api('/api/data/' + kind + query, { method: 'DELETE' }); clearResults(); await loadLists(); }
-      catch (e) { listMessage('Could not delete the list.', true); }
+      const query = new URLSearchParams({ state: state || '', by });
+      try { await api('/api/data/' + kind + '?' + query, { method: 'DELETE' }); clearResults(); await loadLists(); }
+      catch (e) { listMessage(typeof e === 'string' ? e : 'Could not delete the list.', true); }
     }
 
     // -------------------------------------------------------------------------
     // Your API keys
     // -------------------------------------------------------------------------
     const KEY_STATES = { saved: '(saved)', environment: '(set by the server)', file: '(from an older settings file)' };
+    const NEEDS_KEY = new Set(['radioid', 'repeaterbook']);
 
     function showKeys(status) {
       qsa('.source').forEach(el => {
@@ -1225,6 +1233,12 @@
         const from = status[el.dataset.service];
         el.querySelector('.key-state').textContent = KEY_STATES[from] || '(none)';
         el.querySelector('[data-act=remove]').classList.toggle('hidden', from !== 'saved');
+        if (NEEDS_KEY.has(el.dataset.service)) {  // a new download needs your own key; saved repeaters do not
+          el.querySelectorAll('[data-act=fetch]').forEach(b => {
+            b.disabled = !from;
+            b.title = from ? '' : 'Save your own key first. Repeaters already downloaded work without one.';
+          });
+        }
       });
     }
 

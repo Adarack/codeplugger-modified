@@ -176,9 +176,9 @@ you picked. Downloads run only when you press a button.
 
 | Site | What you need | What it adds |
 |---|---|---|
-| [RadioID](https://radioid.net/data-access-guide) | A free personal key. Optional for now. | DMR repeaters with networks and talkgroups, your own DMR ID, and an optional contact list. Uses RadioID's daily files, not its API. |
+| [RadioID](https://radioid.net/data-access-guide) | A free personal key, needed to download | DMR repeaters with networks and talkgroups, your own DMR ID, and an optional contact list. Uses RadioID's daily files, not its API. |
 | [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Analog repeaters, deleted after 24 hours |
-| [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
+| [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
 
 **Distance limit.** Under the states, enter "Within ___ miles of" a town such as `Boxford, MA` or a grid square such
 as `FN42`. It starts as your DMR ID's town. Distances are measured from the centre of each repeater's town, using the
@@ -237,6 +237,16 @@ the first account (`owner`) once, and the file is left as it was, so you can del
 Sign-in is still off (`CODEPLUGGER_AUTH=none`, the only mode so far), so anyone who can open the page uses that account
 and can use, replace or remove its keys: keep the app on your own network. With sign-in off you can also set keys in the
 environment, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN` and `BM_API_KEY`.
+
+**Shared lists.** Everything downloaded or uploaded is shared by everyone using the app, and searching it or making a
+codeplug needs no key. A key is needed only to ask a site for a new download, and each download uses the key of the
+person who asked: RepeaterBook and RadioID need one, NEDECN and BrandMeister don't. The download limits above are for
+the whole app, not for each person, and BrandMeister's talkgroups can be downloaded once a day. "Your repeater lists"
+shows who uploaded each list, or who last asked for a download. Anyone can delete their own uploads; only an admin can
+delete a list a site sent or someone else uploaded. An upload never changes a repeater a site sent or someone else
+uploaded: such rows are counted as already in the shared lists. A new download replaces only that site's rows for the
+state, so uploads stay. RadioID CSVs uploaded before accounts can't be told apart from downloads, so they count as a
+site's; RepeaterBook CSVs uploaded then become the first account's.
 
 ---
 
