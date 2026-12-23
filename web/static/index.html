@@ -579,6 +579,30 @@
       .repeater-table .hide-mobile { display: none; }
       .site-header { padding: 1.25rem 1rem 1rem; }
     }
+
+    /* Signed-in account and account dialogs (only with sign-in on) */
+    .account-bar { display: flex; flex-wrap: wrap; gap: .35rem .9rem; justify-content: center; align-items: center;
+      margin-top: .8rem; font-size: .88rem; color: var(--text-dim); }
+    .account-bar strong { color: var(--text); }
+    button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 600;
+      cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+    button.link:hover:not(:disabled) { background: none; color: var(--accent-hover); }
+    dialog.account { background: var(--card); color: var(--text); border: 1px solid var(--border-strong);
+      border-radius: var(--radius); padding: 1.25rem 1.4rem; width: min(760px, calc(100vw - 2rem)); box-shadow: var(--shadow); }
+    dialog.account.narrow { width: min(400px, calc(100vw - 2rem)); }
+    dialog.account::backdrop { background: rgba(0,0,0,.6); }
+    dialog.account h2 { margin: 0 0 .6rem; font-size: 1.2rem; }
+    dialog.account label { display: block; margin: .7rem 0 .25rem; font-size: .88rem; font-weight: 600; }
+    dialog.account .dialog-actions { display: flex; gap: .6rem; justify-content: flex-end; margin-top: 1rem; }
+    .users-table { width: 100%; border-collapse: collapse; font-size: .88rem; margin-bottom: 1rem; }
+    .users-table th, .users-table td { text-align: left; padding: .45rem .4rem; border-bottom: 1px solid var(--border); }
+    .users-table td input[type="text"] { padding: .3rem .45rem; font-size: .85rem; }
+    .users-table td.actions { white-space: nowrap; text-align: right; }
+    .users-table td.actions button { margin-left: .3rem; }
+    .add-user { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: .5rem; align-items: end; }
+    .add-user label { margin: 0 0 .25rem; }
+    @media (max-width: 640px) { .add-user { grid-template-columns: 1fr; } }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -587,7 +611,52 @@
     <h1>CodePlugger Modified</h1>
     <p class="tagline">Build a DMR codeplug from live repeater data — no spreadsheets.</p>
     <span class="radio-badge">Baofeng DM-32UV</span>
+    <div id="accountBar" class="account-bar hidden">
+      <span>Signed in as <strong id="whoName"></strong><span id="whoAdmin"></span></span>
+      <button type="button" class="link" id="btnPassword">Change password</button>
+      <button type="button" class="link hidden" id="btnUsers">Manage users</button>
+      <button type="button" class="link" id="btnSignOut">Sign out</button>
+    </div>
   </header>
+
+  <dialog id="passwordDialog" class="account narrow" aria-labelledby="passwordTitle">
+    <form method="dialog" id="passwordForm" novalidate>
+      <h2 id="passwordTitle">Change your password</h2>
+      <label for="pwCurrent">Current password</label>
+      <input type="password" id="pwCurrent" autocomplete="current-password" maxlength="1024">
+      <label for="pwNew">New password <span class="muted">(at least 10 characters)</span></label>
+      <input type="password" id="pwNew" autocomplete="new-password" maxlength="1024">
+      <label for="pwNew2">New password again</label>
+      <input type="password" id="pwNew2" autocomplete="new-password" maxlength="1024">
+      <p class="error" id="pwError" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" value="cancel" id="pwCancel">Cancel</button>
+        <button type="submit" id="pwSave">Change password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="usersDialog" class="account" aria-labelledby="usersTitle">
+    <h2 id="usersTitle">Manage users</h2>
+    <p class="muted">Everyone shares the repeater lists. Settings and API keys belong to each account.
+      An email address lets a later Authentik sign-in find this account.</p>
+    <table class="users-table">
+      <thead><tr><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Admin</th><th scope="col">Disabled</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody id="usersBody"></tbody>
+    </table>
+    <form id="addUserForm" novalidate>
+      <h3 style="margin:.2rem 0 .5rem;font-size:1rem">Add a user</h3>
+      <div class="add-user">
+        <div><label for="auName">Username</label><input type="text" id="auName" maxlength="64" autocomplete="off"></div>
+        <div><label for="auEmail">Email <span class="muted">(optional)</span></label><input type="text" id="auEmail" maxlength="254" autocomplete="off"></div>
+        <div><label for="auPass">Temporary password</label><input type="password" id="auPass" maxlength="1024" autocomplete="new-password"></div>
+        <div><button type="submit">Add</button></div>
+      </div>
+      <label style="font-weight:400"><input type="checkbox" id="auAdmin"> Admin: can manage users and delete any list</label>
+    </form>
+    <p class="error" id="usersError" role="alert"></p>
+    <div class="dialog-actions"><button type="button" class="secondary" id="usersClose">Close</button></div>
+  </dialog>
 
   <nav class="rail-wrap" aria-label="Progress">
     <div class="rail" id="rail">
@@ -1056,7 +1125,11 @@
     function clearError(id) { hide(qs('#' + id)); }
     function api(path, opts) {
       return fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts })
-        .then(r => { if (!r.ok) return r.json().then(j => Promise.reject(j.detail || r.statusText)); return r.json(); });
+        .then(r => {
+          if (r.status === 401) { location.reload(); return Promise.reject('Sign in first.'); }  // signed out: show the sign-in page
+          if (!r.ok) return r.json().then(j => Promise.reject(typeof j.detail === 'string' ? j.detail : r.statusText));
+          return r.json();
+        });
     }
     function busy(btn, label) {
       btn.disabled = true;
@@ -1760,6 +1833,114 @@
           || e.target.classList.contains('manual-tg-id')) updateSummary();
     });
 
+    // -------------------------------------------------------------------------
+    // Account: shown only when the app has sign-in turned on
+    // -------------------------------------------------------------------------
+    let me = { auth: 'none' };
+
+    async function loadMe() {
+      me = await api('/api/me');
+      if (me.auth === 'none') return;
+      qs('#whoName').textContent = me.username;
+      qs('#whoAdmin').textContent = me.is_admin ? ' (admin)' : '';
+      qs('#btnUsers').classList.toggle('hidden', !me.is_admin);
+      qs('#accountBar').classList.remove('hidden');
+    }
+
+    qs('#btnSignOut').onclick = async () => {
+      try { await api('/api/auth/logout', { method: 'PUT' }); } catch (e) { /* signed out either way */ }
+      location.replace('/');
+    };
+
+    qs('#btnPassword').onclick = () => {
+      ['#pwCurrent', '#pwNew', '#pwNew2'].forEach(s => { qs(s).value = ''; });
+      qs('#pwError').textContent = '';
+      qs('#passwordDialog').showModal();
+    };
+    qs('#pwCancel').onclick = () => qs('#passwordDialog').close();
+    qs('#passwordForm').onsubmit = async e => {
+      e.preventDefault();
+      const error = qs('#pwError');
+      error.textContent = '';
+      if (qs('#pwNew').value !== qs('#pwNew2').value) { error.textContent = 'The two new passwords are different.'; return; }
+      try {
+        await api('/api/auth/password', { method: 'PUT', body: JSON.stringify({ current: qs('#pwCurrent').value, new: qs('#pwNew').value }) });
+        qs('#passwordDialog').close();
+        alert('Password changed. Other devices signed in to this account have been signed out.');
+      } catch (err) { error.textContent = typeof err === 'string' ? err : 'Could not change the password.'; }
+    };
+
+    function showUsers(list) {
+      qs('#usersBody').replaceChildren(...list.map(u => {
+        const tr = document.createElement('tr');
+        const name = document.createElement('td');
+        name.textContent = u.username + (u.id === me.id ? ' (you)' : '');
+        const emailCell = document.createElement('td');
+        const email = document.createElement('input');
+        email.type = 'text'; email.value = u.email; email.maxLength = 254;
+        email.setAttribute('aria-label', `Email for ${u.username}`);
+        email.onchange = () => changeUser(u.id, { email: email.value });
+        emailCell.append(email);
+        const flag = (key, label) => {
+          const td = document.createElement('td');
+          const box = document.createElement('input');
+          box.type = 'checkbox'; box.checked = u[key];
+          box.setAttribute('aria-label', `${label}: ${u.username}`);
+          box.onchange = () => changeUser(u.id, { [key]: box.checked });
+          td.append(box);
+          return td;
+        };
+        const actions = document.createElement('td');
+        actions.className = 'actions';
+        const reset = document.createElement('button');
+        reset.className = 'secondary icon'; reset.textContent = 'Reset password';
+        reset.onclick = () => {
+          const password = prompt(`New temporary password for ${u.username} (at least 10 characters). They are signed out everywhere.`);
+          if (password) changeUser(u.id, { password });
+        };
+        const del = document.createElement('button');
+        del.className = 'secondary icon'; del.textContent = 'Delete';
+        del.onclick = () => {
+          if (confirm(`Delete ${u.username}? Their settings and keys are deleted; lists they uploaded stay.`)) changeUser(u.id, null);
+        };
+        if (u.id !== me.id) actions.append(reset, del);
+        tr.append(name, emailCell, flag('is_admin', 'Admin'), flag('disabled', 'Disabled'), actions);
+        return tr;
+      }));
+    }
+
+    async function changeUser(id, change) {
+      qs('#usersError').textContent = '';
+      try {
+        const r = change === null ? await api('/api/users/' + id, { method: 'DELETE' })
+          : await api('/api/users/' + id, { method: 'PATCH', body: JSON.stringify(change) });
+        showUsers(r.users);
+      } catch (err) {
+        qs('#usersError').textContent = typeof err === 'string' ? err : 'That change did not work.';
+        showUsers((await api('/api/users')).users);  // put the boxes back as they are on the server
+      }
+    }
+
+    qs('#btnUsers').onclick = async () => {
+      qs('#usersError').textContent = '';
+      try { showUsers((await api('/api/users')).users); qs('#usersDialog').showModal(); }
+      catch (err) { alert(typeof err === 'string' ? err : 'Could not read the users.'); }
+    };
+    qs('#usersClose').onclick = () => qs('#usersDialog').close();
+    qs('#addUserForm').onsubmit = async e => {
+      e.preventDefault();
+      qs('#usersError').textContent = '';
+      try {
+        const r = await api('/api/users', { method: 'PUT', body: JSON.stringify({
+          username: qs('#auName').value.trim(), email: qs('#auEmail').value.trim(),
+          password: qs('#auPass').value, is_admin: qs('#auAdmin').checked }) });
+        showUsers(r.users);
+        ['#auName', '#auEmail', '#auPass'].forEach(s => { qs(s).value = ''; });
+        qs('#auAdmin').checked = false;
+      } catch (err) { qs('#usersError').textContent = typeof err === 'string' ? err : 'Could not add the user.'; }
+    };
+
+    loadMe().catch(() => {});
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     api('/api/keys').then(showKeys).catch(() => {});
     // The lists section stays as it was left: open or closed.

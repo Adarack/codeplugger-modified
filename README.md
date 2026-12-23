@@ -234,9 +234,9 @@ if set (a Fernet key), otherwise `secret.key` in the data folder, made on first 
 that runs the app. Keep that secret with your backups: without it, saved keys cannot be read and must be entered again.
 Keys are never sent back to the page. An install from before accounts had its keys in `keys.json`; they are moved into
 the first account (`owner`) once, and the file is left as it was, so you can delete it after checking.
-Sign-in is still off (`CODEPLUGGER_AUTH=none`, the only mode so far), so anyone who can open the page uses that account
-and can use, replace or remove its keys: keep the app on your own network. With sign-in off you can also set keys in the
-environment, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN` and `BM_API_KEY`.
+With sign-in off (`CODEPLUGGER_AUTH=none`, the default), anyone who can open the page uses that one account and can
+use, replace or remove its keys: keep the app on your own network, or turn sign-in on (below). With sign-in off you can
+also set keys in the environment, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN` and `BM_API_KEY`.
 
 **Shared lists.** Everything downloaded or uploaded is shared by everyone using the app, and searching it or making a
 codeplug needs no key. A key is needed only to ask a site for a new download, and each download uses the key of the
@@ -247,6 +247,31 @@ delete a list a site sent or someone else uploaded. An upload never changes a re
 uploaded: such rows are counted as already in the shared lists. A new download replaces only that site's rows for the
 state, so uploads stay. RadioID CSVs uploaded before accounts can't be told apart from downloads, so they count as a
 site's; RepeaterBook CSVs uploaded then become the first account's.
+
+## Optional: sign-in and several users
+
+Set `CODEPLUGGER_AUTH=local` in the container's environment to turn on the app's own sign-in form.
+
+1. Restart the app and open it. It asks for a **setup code**, which it prints to its log
+   (`docker logs codeplugger-modified`, a line starting `[setup]`). Only whoever runs the server can see it, so nobody
+   else can make themselves the first admin. The code changes each time the app starts, until an admin is set up.
+2. Choose the admin's username and password. The account that held the settings and keys while sign-in was off becomes
+   this admin, so nothing has to be entered again.
+3. Under **Manage users** at the top of the page, an admin adds people with a temporary password, makes them admins,
+   disables them, resets passwords or deletes them. People can't sign themselves up. Everyone can change their own
+   password; doing so, or an admin resetting it or disabling the account, signs that account out on other devices.
+
+Rules: the app always keeps an active admin, and admins can't remove their own admin rights, disable or delete
+themselves. Deleting an account deletes its settings and keys; lists it uploaded stay, and an admin can delete them.
+Without signing in, only the sign-in page opens.
+
+Passwords are stored as salted scrypt hashes. A session is a random token in an HttpOnly, SameSite=Lax cookie that
+lasts 30 days from last use; the database keeps only its SHA-256. The cookie is marked Secure when the page is served
+over HTTPS, including behind a proxy that sends `X-Forwarded-Proto: https`. After 5 failed sign-ins for a name (or 20
+from one address) in 15 minutes, signing in waits for the rest of those 15 minutes. Changes sent from another website's
+page are refused.
+
+To turn sign-in off again, remove the setting: everything then belongs to the first admin's account again.
 
 ---
 

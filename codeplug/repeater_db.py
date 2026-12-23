@@ -92,6 +92,12 @@ CREATE TABLE IF NOT EXISTS user_settings (
     value   TEXT    NOT NULL,
     PRIMARY KEY (user_id, name)
 );
+CREATE TABLE IF NOT EXISTS sessions (
+    token      TEXT    PRIMARY KEY,         -- SHA-256 of the cookie's value, never the value itself
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at REAL    NOT NULL,
+    last_seen  REAL    NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_keys (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     service TEXT    NOT NULL,
