@@ -373,7 +373,7 @@ def search_analog(req: SearchAnalogRequest):
 def list_data():
     conn = repeater_db.get_connection()
     try:
-        return {"lists": repeater_db.list_uploads(conn)}
+        return {"lists": repeater_db.list_uploads(conn), "stale_days": repeater_db.STALE_DAYS}
     finally:
         conn.close()
 
@@ -403,12 +403,13 @@ async def upload_data(request: Request):
 
 
 @app.delete("/api/data/{kind}")
-def delete_data(kind: str):
+def delete_data(kind: str, state: Optional[str] = None):
+    """Delete a saved list, or with ?state= only that state of it."""
     if kind not in repeater_db.UPLOADS:
         raise HTTPException(status_code=404, detail="No such list")
     conn = repeater_db.get_connection()
     try:
-        return {"removed": repeater_db.delete_upload(conn, kind)}
+        return {"removed": repeater_db.delete_upload(conn, kind, state)}
     finally:
         conn.close()
 

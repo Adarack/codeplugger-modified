@@ -189,6 +189,16 @@
       color: var(--text-dim);
       font-size: .87rem;
     }
+    details.collapsible > summary { list-style: none; cursor: pointer; }
+    details.collapsible > summary::-webkit-details-marker { display: none; }
+    details.collapsible > summary h2::before { content: "▸"; display: inline-block; width: 1.1em; transition: transform .15s; }
+    details.collapsible[open] > summary h2::before { transform: rotate(90deg); }
+    .lists-badge { font-size: .8rem; font-weight: 400; }
+    .notice {
+      font-size: .85rem; margin-top: .5rem; padding: .5rem .7rem; border-radius: 8px;
+      color: var(--warning); background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.35);
+    }
+    .summary-row.stale span { color: var(--warning); }
     .optional-tag {
       margin-left: auto;
       font-size: .68rem; font-weight: 600;
@@ -743,7 +753,9 @@
 
       <!-- YOUR LISTS -->
       <section class="step" id="lists">
-        <h2>Your repeater lists <span class="optional-tag">Optional</span></h2>
+        <details id="listsDetails" class="collapsible">
+        <summary><h2>Your repeater lists <span id="listsBadge" class="muted lists-badge"></span>
+          <span class="optional-tag">Optional</span></h2></summary>
         <p class="step-hint" style="margin-left:0">Add CSV files you downloaded: RepeaterBook for analog repeaters, RadioID for DMR.
           On <a href="https://www.repeaterbook.com/repeaters/downloads/rbplus_exporter.php">RepeaterBook's export page</a>, choose
           <strong>CSV</strong> under <strong>Maps and data</strong>.
@@ -754,6 +766,7 @@
         <div id="listSummary"></div>
         <p class="muted">Check that each site allows your use, and don't share the results. Data courtesy of
           <a href="https://www.repeaterbook.com/">RepeaterBook.com</a>. DMR repeater and callsign data from <a href="https://radioid.net/">RadioID.net</a>.</p>
+        </details>
       </section>
 
       <!-- STEP 4 -->
@@ -946,6 +959,7 @@
             Generate &amp; download
           </button>
           <div id="genError" class="error hidden"></div>
+          <div id="staleNotice" class="notice hidden" role="status"></div>
         </div>
       </div>
 
@@ -1114,24 +1128,33 @@
     const LIST_NAMES = { repeaterbook: 'RepeaterBook (analog)', radioid: 'RadioID (DMR)',
       repeaterbook_api: 'RepeaterBook download (analog)', radioid_contacts: 'RadioID contacts', nedecn: 'NEDECN list (DMR)' };
 
+    let savedLists = [], staleDays = 30;
+
     async function loadLists() {
-      const { lists } = await api('/api/data');
+      const data = await api('/api/data');
+      savedLists = data.lists; staleDays = data.stale_days || 30;
       const box = qs('#listSummary');
-      box.replaceChildren(...lists.map(l => {
+      // One row for each state of each list, so each has its own count, date and Delete button.
+      box.replaceChildren(...savedLists.flatMap(l => (l.per_state || []).map(s => {
         const row = document.createElement('div');
-        row.className = 'summary-row';
+        row.className = 'summary-row' + (s.stale ? ' stale' : '');
         const text = document.createElement('span');
-        const states = l.states.length > 8 ? `${l.states.length} states or provinces` : l.states.join(', ');
-        text.textContent = `${LIST_NAMES[l.kind]}: ${l.count} ${l.kind === 'radioid_contacts' ? 'people' : 'repeaters'}, updated ${l.updated.slice(0, 10)}. ${states}`;
+        const noun = l.kind === 'radioid_contacts' ? 'people' : 'repeaters';
+        text.textContent = `${LIST_NAMES[l.kind]}: ${s.count} ${noun}, updated ${(s.updated || '').slice(0, 10)}. ${s.state || 'No state'}`
+          + (s.stale ? ` · Out of date: over ${staleDays} days old.` : '');
         const del = document.createElement('button');
         del.className = 'secondary';
         del.textContent = 'Delete';
-        del.setAttribute('aria-label', `Delete ${LIST_NAMES[l.kind]} list`);
-        del.onclick = () => deleteList(l.kind);
+        del.setAttribute('aria-label', `Delete ${LIST_NAMES[l.kind]} list for ${s.state || 'no state'}`);
+        del.onclick = () => deleteList(l.kind, s.state);
         row.append(text, del);
         return row;
-      }));
-      const has = lists.some(l => l.kind === 'radioid_contacts');
+      })));
+      const rows = savedLists.flatMap(l => l.per_state || []);
+      const old = rows.filter(s => s.stale).length;
+      qs('#listsBadge').textContent = rows.length ? `· ${rows.length} list${rows.length === 1 ? '' : 's'}` + (old ? ` · ${old} out of date` : '') : '';
+      showStaleNotice();
+      const has = savedLists.some(l => l.kind === 'radioid_contacts');
       qs('#includeContacts').disabled = !has;
       if (!has) qs('#includeContacts').checked = false;
     }
@@ -1171,10 +1194,23 @@
       loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     }
 
-    async function deleteList(kind) {
-      if (!confirm(`Delete the saved ${LIST_NAMES[kind]} list?`)) return;
+    /** Warn, without blocking, when a list for one of the chosen states is out of date. */
+    function showStaleNotice() {
+      const chosen = new Set(getSelectedStates().map(s => s.toLowerCase()));
+      const old = savedLists.flatMap(l => (l.per_state || [])
+        .filter(s => s.stale && chosen.has((s.state || '').toLowerCase()))
+        .map(s => `${LIST_NAMES[l.kind]} for ${s.state} (updated ${(s.updated || '').slice(0, 10)})`));
+      const box = qs('#staleNotice');
+      box.textContent = old.length ? `Out of date, over ${staleDays} days old: ${old.join('; ')}. `
+        + 'Download or upload it again for newer repeaters. You can still make a codeplug.' : '';
+      box.classList.toggle('hidden', !old.length);
+    }
+
+    async function deleteList(kind, state) {
+      if (!confirm(`Delete the saved ${LIST_NAMES[kind]} list for ${state || 'no state'}?`)) return;
       qs('#listMessages').replaceChildren();
-      try { await api('/api/data/' + kind, { method: 'DELETE' }); clearResults(); await loadLists(); }
+      const query = state === undefined ? '' : '?state=' + encodeURIComponent(state);
+      try { await api('/api/data/' + kind + query, { method: 'DELETE' }); clearResults(); await loadLists(); }
       catch (e) { listMessage('Could not delete the list.', true); }
     }
 
@@ -1559,6 +1595,7 @@
     function updateSummary() {
       const states     = getSelectedStates();
       saveSettings({ states });
+      showStaleNotice();
       // Count only what the chosen export includes.
       const mode = qs('#exportMode').value;
       const repChecked = mode === 'analog' ? [] : qsa('.rep-cb:checked');
@@ -1711,6 +1748,12 @@
 
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     api('/api/keys').then(showKeys).catch(() => {});
+    // The lists section stays as it was left: open or closed.
+    (() => {
+      const box = qs('#listsDetails');
+      box.open = localStorage.getItem('listsOpen') === '1';
+      box.addEventListener('toggle', () => localStorage.setItem('listsOpen', box.open ? '1' : '0'));
+    })();
     loadTalkgroups();
     restoreSettings();
     updateSummary();

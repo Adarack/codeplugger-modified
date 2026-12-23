@@ -9,6 +9,8 @@ Queried by state for analog repeater search.
 """
 
 import json
+import time
+from datetime import datetime, timezone
 import sqlite3
 import pathlib
 from dataclasses import dataclass
@@ -275,19 +277,40 @@ def pause_repeaterbook(conn: sqlite3.Connection, until: float) -> None:
         conn.execute("INSERT OR REPLACE INTO repeaterbook_pause VALUES (1, ?)", (until,))
 
 
-def list_uploads(conn: sqlite3.Connection) -> list[dict]:
+STALE_DAYS = 30  # a state's list older than this is shown as out of date; codeplugs can still be made
+
+
+def _is_stale(updated: str | None, now: float | None = None) -> bool:
+    """imported_at is SQLite's datetime('now'): UTC, "YYYY-MM-DD HH:MM:SS"."""
+    if not updated:
+        return False
+    try:
+        when = datetime.strptime(updated[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return False
+    return (now if now is not None else time.time()) - when > STALE_DAYS * DAY
+
+
+def list_uploads(conn: sqlite3.Connection, now: float | None = None) -> list[dict]:
+    """Each saved list, with a row for each state: how many, when it was last updated, and if that is out of date."""
     out = []
     for kind, (table, where) in UPLOADS.items():
         count, updated = conn.execute(f"SELECT COUNT(*), MAX(imported_at) FROM {table} WHERE {where}").fetchone()
         if count:
-            states = conn.execute(f"SELECT DISTINCT state FROM {table} WHERE {where} ORDER BY state").fetchall()
-            out.append({"kind": kind, "count": count, "updated": updated, "states": [s[0] for s in states]})
+            per_state = [{"state": state or "", "count": n, "updated": last, "stale": _is_stale(last, now)}
+                         for state, n, last in conn.execute(
+                             f"SELECT state, COUNT(*), MAX(imported_at) FROM {table} WHERE {where} GROUP BY state ORDER BY state")]
+            out.append({"kind": kind, "count": count, "updated": updated,
+                        "states": [s["state"] for s in per_state], "per_state": per_state})
     return out
 
 
-def delete_upload(conn: sqlite3.Connection, kind: str) -> int:
+def delete_upload(conn: sqlite3.Connection, kind: str, state: str | None = None) -> int:
+    """Delete a saved list, or only one state of it."""
     table, where = UPLOADS[kind]
     with conn:
+        if state is not None:
+            return conn.execute(f"DELETE FROM {table} WHERE {where} AND COALESCE(state, '') = ?", (state,)).rowcount
         return conn.execute(f"DELETE FROM {table} WHERE {where}").rowcount
 
 
