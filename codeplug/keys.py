@@ -1,9 +1,12 @@
 """
-The user's own API keys.
+Each account's own API keys.
 
-Looked up in the environment first, then in keys.json in the data folder, which
-only its owner can read. Keys go to the site they belong to and nowhere else:
-never log them or return them to the browser.
+Saved in the database, encrypted with this server's secret (CODEPLUGGER_SECRET, or secret.key in
+the data folder, which only its owner can read). Keys go to the site they belong to and nowhere
+else: never log them or return them to the browser.
+
+With sign-in turned off there is one account, and as before a key can also come from the
+environment, or for BrandMeister from the file an earlier version used.
 """
 
 import json
@@ -11,9 +14,13 @@ import os
 import pathlib
 import re
 
+from cryptography.fernet import Fernet, InvalidToken
+
+from . import repeater_db, users
 from .paths import DATA_DIR
 
-KEYS_PATH = DATA_DIR / "keys.json"
+KEYS_PATH = DATA_DIR / "keys.json"      # where a single-user install kept its keys; read once, to move them
+SECRET_PATH = DATA_DIR / "secret.key"
 
 # name -> environment variable
 NAMES = {
@@ -23,12 +30,45 @@ NAMES = {
 }
 
 
-def _saved() -> dict:
+def _fernet() -> Fernet:
+    if secret := os.environ.get("CODEPLUGGER_SECRET", "").strip():
+        return Fernet(secret.encode())
     try:
-        data = json.loads(KEYS_PATH.read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        return Fernet(SECRET_PATH.read_bytes().strip())
+    except FileNotFoundError:
+        pass
+    SECRET_PATH.parent.mkdir(parents=True, exist_ok=True)
+    secret = Fernet.generate_key()
+    try:
+        with os.fdopen(os.open(SECRET_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write(secret)
+    except FileExistsError:  # made by another request at the same moment
+        return Fernet(SECRET_PATH.read_bytes().strip())
+    return Fernet(secret)
+
+
+def _check(name: str, value: str) -> None:
+    if name not in NAMES or not re.fullmatch(r"[!-~]{0,4096}", value):
+        raise ValueError("That does not look like a valid key.")
+
+
+def _store(conn, uid: int, name: str, value: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO user_keys (user_id, service, value) VALUES (?, ?, ?)",
+                 (uid, name, _fernet().encrypt(value.encode())))
+
+
+def _saved(uid: int, name: str) -> str:
+    conn = repeater_db.get_connection()
+    try:
+        row = conn.execute("SELECT value FROM user_keys WHERE user_id = ? AND service = ?", (uid, name)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return ""
+    try:
+        return _fernet().decrypt(row[0]).decode()
+    except InvalidToken:  # saved under another secret: as good as no key
+        return ""
 
 
 def _older_file() -> str:
@@ -42,11 +82,12 @@ def _older_file() -> str:
 
 def find(name: str) -> tuple[str, str]:
     """Return (key, where it came from): "environment", "saved", "file" or "" when there is none."""
-    if value := os.environ.get(NAMES[name], "").strip():
+    single = users.mode() == "none"  # with accounts, everyone uses their own key
+    if single and (value := os.environ.get(NAMES[name], "").strip()):
         return value, "environment"
-    if value := _saved().get(name, ""):
+    if value := _saved(users.user_id(), name):
         return value, "saved"
-    if name == "brandmeister" and (value := _older_file()):
+    if single and name == "brandmeister" and (value := _older_file()):
         return value, "file"
     return "", ""
 
@@ -56,14 +97,36 @@ def get(name: str) -> str:
 
 
 def save(values: dict[str, str]) -> None:
-    """Save keys. An empty value removes that key."""
+    """Save the current account's keys. An empty value removes that key."""
     for name, value in values.items():
-        if name not in NAMES or not re.fullmatch(r"[!-~]{0,4096}", value):
-            raise ValueError("That does not look like a valid key.")
-    data = {k: v for k, v in {**_saved(), **values}.items() if v and k in NAMES}  # drops old settings
-    KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    temporary = KEYS_PATH.with_suffix(".tmp")
-    temporary.unlink(missing_ok=True)
-    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-        json.dump(data, f)
-    temporary.replace(KEYS_PATH)
+        _check(name, value)
+    uid = users.user_id()
+    conn = repeater_db.get_connection()
+    try:
+        with conn:
+            for name, value in values.items():
+                if value:
+                    _store(conn, uid, name, value)
+                else:
+                    conn.execute("DELETE FROM user_keys WHERE user_id = ? AND service = ?", (uid, name))
+    finally:
+        conn.close()
+
+
+def migrate_file(conn, uid: int) -> None:
+    """Move the keys a single-user install saved in keys.json to this account. The file is left as it was."""
+    try:
+        data = json.loads(KEYS_PATH.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    with conn:
+        for name, value in data.items():
+            if name in NAMES and isinstance(value, str) and value:
+                try:
+                    _check(name, value)
+                except ValueError:
+                    continue
+                if not conn.execute("SELECT 1 FROM user_keys WHERE user_id = ? AND service = ?", (uid, name)).fetchone():
+                    _store(conn, uid, name, value)

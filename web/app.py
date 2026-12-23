@@ -32,13 +32,32 @@ from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import fetchers, keys, nedecn, places, repeater_db, user_lists
+from codeplug import fetchers, keys, nedecn, places, repeater_db, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
 app = FastAPI(title="CodePlugger Modified")
+
+
+class _AccountMiddleware:
+    """Note whose request this is, so settings and keys come from that account."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        token = users.current.set(await run_in_threadpool(users.for_request, scope))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            users.current.reset(token)
+
+
+app.add_middleware(_AccountMiddleware)
 
 
 @app.exception_handler(httpx.HTTPError)
@@ -220,7 +239,7 @@ def hotspot_talkgroups():
 def read_settings():
     conn = repeater_db.get_connection()
     try:
-        saved = repeater_db.get_settings(conn)
+        saved = users.get_settings(conn, users.user_id())
     finally:
         conn.close()
     return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
@@ -232,7 +251,7 @@ def read_settings():
 def write_settings(req: Settings):
     conn = repeater_db.get_connection()
     try:
-        repeater_db.save_settings(conn, req.model_dump(exclude_none=True))
+        users.save_settings(conn, users.user_id(), req.model_dump(exclude_none=True))
     finally:
         conn.close()
     return read_settings()
@@ -435,6 +454,17 @@ def _report(done: int, total: int, text: str, wait: float = 0.0) -> None:
 def _known_service(service: str) -> None:
     if service not in _SERVICES:
         raise HTTPException(status_code=404, detail="No such service")
+
+
+@app.get("/api/me")
+def who_am_i():
+    """The signed-in account, and how this app signs people in."""
+    conn = repeater_db.get_connection()
+    try:
+        me = users.get(conn, users.user_id()) or {}
+    finally:
+        conn.close()
+    return {"username": me.get("username", ""), "is_admin": bool(me.get("is_admin")), "auth": users.mode()}
 
 
 @app.get("/api/keys")

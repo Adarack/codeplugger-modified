@@ -229,10 +229,14 @@ then be requested again. Restarting the app does not reset these limits.
 A BrandMeister key can also change the settings of your own hotspots and repeaters, so it is safer not to save one. Without
 a key the app contacts BrandMeister only after you press the download button.
 
-Keys are kept in `keys.json` in the data folder, readable only by the account that runs the app. They are never sent back
-to the page. There is no login, so anyone who can open the page can use, replace or remove them: keep the app on your own
-network. You can set keys in the environment instead, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN`
-and `BM_API_KEY`.
+Keys belong to an account and are kept in the app's database, encrypted with this server's secret: `CODEPLUGGER_SECRET`
+if set (a Fernet key), otherwise `secret.key` in the data folder, made on first use and readable only by the account
+that runs the app. Keep that secret with your backups: without it, saved keys cannot be read and must be entered again.
+Keys are never sent back to the page. An install from before accounts had its keys in `keys.json`; they are moved into
+the first account (`owner`) once, and the file is left as it was, so you can delete it after checking.
+Sign-in is still off (`CODEPLUGGER_AUTH=none`, the only mode so far), so anyone who can open the page uses that account
+and can use, replace or remove its keys: keep the app on your own network. With sign-in off you can also set keys in the
+environment, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN` and `BM_API_KEY`.
 
 ---
 

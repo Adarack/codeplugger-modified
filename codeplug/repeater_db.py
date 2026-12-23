@@ -73,7 +73,31 @@ CREATE TABLE IF NOT EXISTS contacts (
 );
 
 -- The page's own settings, such as the DMR ID and chosen states. Values are JSON.
-CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);  -- before accounts; read once
+
+-- Accounts. Repeater lists are shared; settings and keys belong to one account (see users.py).
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY,
+    username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    email         TEXT    COLLATE NOCASE,
+    password_hash TEXT,                    -- none for accounts that sign in through Authentik only
+    is_admin      INTEGER NOT NULL DEFAULT 0,
+    disabled      INTEGER NOT NULL DEFAULT 0,
+    source        TEXT    NOT NULL DEFAULT 'local',   -- 'local' or 'authentik'
+    created_at    TEXT    DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name    TEXT    NOT NULL,
+    value   TEXT    NOT NULL,
+    PRIMARY KEY (user_id, name)
+);
+CREATE TABLE IF NOT EXISTS user_keys (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    service TEXT    NOT NULL,
+    value   BLOB    NOT NULL,              -- encrypted with the server's secret (keys.py)
+    PRIMARY KEY (user_id, service)
+);
 
 -- DMR IDs the user looked up, so that asking again needs no download.
 CREATE TABLE IF NOT EXISTS own_ids (
