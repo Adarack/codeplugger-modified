@@ -3,6 +3,8 @@ import sqlite3
 import stat
 
 import httpx
+import pathlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -21,6 +23,7 @@ def site(tmp_path, monkeypatch):
     """Fake internet. Set .answer to a function of the request; .seen records requests."""
     monkeypatch.setattr(repeater_db.get_connection, "__defaults__", (tmp_path / "repeaters.db",))
     monkeypatch.setattr(keys, "KEYS_PATH", tmp_path / "data" / "keys.json")
+    monkeypatch.setattr(keys, "SECRET_PATH", tmp_path / "data" / "secret.key")
     monkeypatch.setattr(radioid_files, "CACHE_DIR", tmp_path / "radioid-files")
     monkeypatch.setattr(brandmeister, "_DEVICES_CACHE", tmp_path / "devices.json")
     monkeypatch.setattr(brandmeister, "_TALKGROUPS_CACHE", tmp_path / "talkgroups.json")
@@ -80,7 +83,9 @@ def fetch(service, body=STATES):
 def test_key_is_stored_privately_and_never_returned():
     r = save("radioid")
     assert r.json() == {"radioid": "saved", "repeaterbook": "", "brandmeister": ""}
-    assert stat.S_IMODE(keys.KEYS_PATH.stat().st_mode) == 0o600
+    assert stat.S_IMODE(keys.SECRET_PATH.stat().st_mode) == 0o600
+    database = pathlib.Path(repeater_db.get_connection.__defaults__[0]).read_bytes()
+    assert b"secret-key" not in database and keys.get("radioid") == "secret-key"     # encrypted at rest
     assert "secret-key" not in r.text + client.get("/api/keys").text + client.get("/api/data").text
     assert client.delete("/api/keys/radioid").json()["radioid"] == "" and keys.get("radioid") == ""
 
@@ -95,7 +100,7 @@ def test_environment_wins_and_cannot_be_overwritten(monkeypatch):
 @pytest.mark.parametrize("key", ["", "  ", "two words", "line\r\nX-Evil: 1", "x" * 5000])
 def test_bad_keys_are_refused(key):
     assert save("radioid", key).status_code in (400, 422)
-    assert not keys.KEYS_PATH.exists()
+    assert client.get("/api/keys").json()["radioid"] == ""
 
 
 def test_other_sites_cannot_change_keys_or_start_downloads(site):
@@ -533,4 +538,55 @@ def test_only_the_approved_user_agent_is_sent(site, monkeypatch):
     save("repeaterbook")
     fetch("repeaterbook")
     assert site.seen[0].headers["User-Agent"] == UA
-    assert json.loads(keys.KEYS_PATH.read_text()) == {"repeaterbook": "secret-key"}
+    assert json.loads(keys.KEYS_PATH.read_text()) == {"repeaterbook_user_agent": "Old/1.0"}   # left as it was
+
+
+# --- Accounts ---
+
+def test_a_single_user_install_moves_into_the_owner_account(site):
+    import json
+    from codeplug import users
+    keys.KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    keys.KEYS_PATH.write_text(json.dumps({"radioid": "old-radioid", "repeaterbook": "rbuapp_old", "bad": "x"}))
+    conn = repeater_db.get_connection()
+    with conn:
+        conn.execute("INSERT INTO settings VALUES ('dmr_id', '3100001'), ('states', '[\"Vermont\"]')")
+    conn.close()
+    assert client.get("/api/settings").json()["dmr_id"] == 3100001
+    assert client.get("/api/keys").json() == {"radioid": "saved", "repeaterbook": "saved", "brandmeister": ""}
+    assert keys.get("repeaterbook") == "rbuapp_old"
+    assert client.get("/api/me").json() == {"username": "owner", "is_admin": True, "auth": "none"}
+    client.delete("/api/keys/radioid")
+    assert keys.get("radioid") == "" and keys.KEYS_PATH.exists()       # moved once; the file is left alone
+    conn = repeater_db.get_connection()
+    assert [r[0] for r in conn.execute("SELECT username FROM users")] == ["owner"]
+    conn.close()
+
+
+def test_settings_and_keys_belong_to_one_account(site, monkeypatch):
+    from codeplug import users
+    conn = repeater_db.get_connection()
+    owner = users.owner_id(conn)
+    with conn:
+        other = conn.execute("INSERT INTO users (username) VALUES ('second')").lastrowid
+    conn.close()
+    save("repeaterbook", "rbuapp_owner")
+    client.put("/api/settings", json={"dmr_id": 3100001})
+    monkeypatch.setattr(users, "for_request", lambda scope: other)       # the next requests are the second account's
+    assert client.get("/api/keys").json()["repeaterbook"] == ""
+    assert client.get("/api/settings").json()["dmr_id"] is None
+    save("repeaterbook", "rbuapp_second")
+    client.put("/api/settings", json={"dmr_id": 3100002})
+    site.answer = pages(book())
+    fetch("repeaterbook")
+    assert site.seen[0].headers["X-RB-App-Token"] == "rbuapp_second"    # the download uses the asker's own key
+    monkeypatch.setattr(users, "for_request", lambda scope: owner)
+    assert client.get("/api/settings").json()["dmr_id"] == 3100001
+    assert keys.get("repeaterbook") == "rbuapp_owner"
+
+
+def test_other_sign_in_modes_are_refused_until_they_exist(monkeypatch):
+    from codeplug import users
+    monkeypatch.setenv("CODEPLUGGER_AUTH", "proxy")
+    with pytest.raises(RuntimeError):
+        users.mode()
