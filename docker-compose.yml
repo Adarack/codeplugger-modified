@@ -4,7 +4,9 @@ services:
     image: codeplugger-modified:latest
     container_name: codeplugger-modified
     ports:
-      - "127.0.0.1:8000:8000"  # no login, so only this computer
+      - "127.0.0.1:8000:8000"  # sign-in is off by default, so only this computer
+    # environment:
+    #   - CODEPLUGGER_AUTH=local   # the app's own sign-in; then other computers may reach it (see README)
     volumes:
       # The repeater database (codeplugger/repeaters.db) and the BrandMeister
       # caches live under $HOME/.config. Keep them in a volume.

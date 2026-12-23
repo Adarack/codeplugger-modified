@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · CodePlugger Modified</title>
+  <style>
+    :root {
+      --bg: #0b0d12; --card: #161a23; --text: #e9ecf3; --text-dim: #a4adc0; --accent: #ff6b35;
+      --accent-hover: #ff8455; --danger: #f87171; --border: #242a36; --border-strong: #333b4a;
+      --focus: 0 0 0 3px rgba(255,107,53,.35);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text);
+      font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding: 1rem; }
+    main { width: 100%; max-width: 380px; background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 1.75rem; box-shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6); }
+    h1 { margin: 0 0 .25rem; font-size: 1.4rem; }
+    p { margin: .25rem 0 1rem; color: var(--text-dim); font-size: .92rem; }
+    label { display: block; margin: .9rem 0 .3rem; font-size: .9rem; font-weight: 600; }
+    input { width: 100%; padding: .6rem .7rem; border-radius: 6px; border: 1px solid var(--border-strong);
+      background: #0f1218; color: var(--text); font-size: 1rem; }
+    input:focus { outline: none; box-shadow: var(--focus); border-color: var(--accent); }
+    button { margin-top: 1.25rem; width: 100%; padding: .7rem; border: 0; border-radius: 6px; background: var(--accent);
+      color: #111; font-weight: 700; font-size: 1rem; cursor: pointer; }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: .6; cursor: wait; }
+    button:focus-visible { outline: none; box-shadow: var(--focus); }
+    .error { color: var(--danger); margin: 1rem 0 0; min-height: 1.2em; }
+    .hidden { display: none; }
+    code { background: #0f1218; padding: .05rem .3rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <form id="signIn" class="hidden" novalidate>
+      <h1>CodePlugger Modified</h1>
+      <p>Sign in to make codeplugs and use your saved keys.</p>
+      <label for="user">Username</label>
+      <input id="user" autocomplete="username" required maxlength="64" autofocus>
+      <label for="pass">Password</label>
+      <input id="pass" type="password" autocomplete="current-password" required maxlength="1024">
+      <button type="submit">Sign in</button>
+      <p class="error" role="alert"></p>
+      <p>Forgot your password? Ask an admin to reset it.</p>
+    </form>
+
+    <form id="setUp" class="hidden" novalidate>
+      <h1>Set up the first admin</h1>
+      <p>Nobody can sign in yet. The setup code is in the server's log, for example
+        <code>docker logs codeplugger-modified</code>. Settings and keys saved before sign-in was turned on become this account's.</p>
+      <label for="code">Setup code</label>
+      <input id="code" autocomplete="off" required maxlength="40" spellcheck="false">
+      <label for="newUser">Admin username</label>
+      <input id="newUser" autocomplete="username" required maxlength="64">
+      <label for="newPass">Password <span style="font-weight:400;color:var(--text-dim)">(at least 10 characters)</span></label>
+      <input id="newPass" type="password" autocomplete="new-password" required minlength="10" maxlength="1024">
+      <label for="newPass2">Password again</label>
+      <input id="newPass2" type="password" autocomplete="new-password" required minlength="10" maxlength="1024">
+      <button type="submit">Create admin and sign in</button>
+      <p class="error" role="alert"></p>
+    </form>
+  </main>
+  <script>
+    const qs = s => document.querySelector(s);
+    function put(path, body) {
+      return fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        .then(r => r.ok ? r.json() : r.json().then(j => Promise.reject(typeof j.detail === 'string' ? j.detail : 'Check the fields and try again.'),
+                                                   () => Promise.reject('That did not work. Try again.')));
+    }
+    function wire(form, send) {
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const button = form.querySelector('button'), error = form.querySelector('.error');
+        error.textContent = '';
+        button.disabled = true;
+        try { await send(); location.replace('/'); }
+        catch (message) { error.textContent = message; button.disabled = false; }
+      };
+    }
+    wire(qs('#signIn'), () => put('/api/auth/login', { username: qs('#user').value.trim(), password: qs('#pass').value }));
+    wire(qs('#setUp'), () => {
+      if (qs('#newPass').value !== qs('#newPass2').value) return Promise.reject('The two passwords are different.');
+      return put('/api/auth/setup', { code: qs('#code').value.trim(), username: qs('#newUser').value.trim(),
+                                      password: qs('#newPass').value });
+    });
+    fetch('/api/auth/status').then(r => r.json()).then(s => {
+      if (s.signed_in) return location.replace('/');
+      const form = s.needs_setup ? qs('#setUp') : qs('#signIn');
+      form.classList.remove('hidden');
+      form.querySelector('input').focus();
+    }).catch(() => { qs('#signIn').classList.remove('hidden'); });
+  </script>
+</body>
+</html>

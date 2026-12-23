@@ -24,15 +24,16 @@ import time
 from datetime import datetime
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
+from urllib.parse import urlsplit
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import fetchers, keys, nedecn, places, repeater_db, user_lists, users
+from codeplug import auth, fetchers, keys, nedecn, places, repeater_db, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start
 from codeplug.defaults import network_groups
@@ -41,8 +42,19 @@ from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgro
 app = FastAPI(title="CodePlugger Modified")
 
 
+# Open to someone not signed in: the sign-in page and what it needs.
+_PUBLIC = ("/", "/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/setup", "/api/auth/logout")
+
+
+def _header(scope, name: bytes) -> str:
+    return next((v.decode("latin-1") for k, v in scope.get("headers", []) if k == name), "")
+
+
 class _AccountMiddleware:
-    """Note whose request this is, so settings and keys come from that account."""
+    """
+    Note whose request this is, so settings and keys come from that account. With sign-in on, only the
+    sign-in page is open to someone not signed in. A change sent from another website's page is refused.
+    """
 
     def __init__(self, app):
         self.app = app
@@ -50,7 +62,15 @@ class _AccountMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        token = users.current.set(await run_in_threadpool(users.for_request, scope))
+        origin = _header(scope, b"origin")
+        if scope["method"] not in ("GET", "HEAD", "OPTIONS") and origin and \
+                urlsplit(origin).netloc.lower() != _header(scope, b"host").lower():
+            return await JSONResponse({"detail": "Changes must come from this app's own page."}, 403)(scope, receive, send)
+        uid = await run_in_threadpool(users.for_request, scope)
+        path = scope["path"]
+        if uid == users.ANONYMOUS and not (path in _PUBLIC or path.startswith("/static/")):
+            return await JSONResponse({"detail": "Sign in first."}, 401)(scope, receive, send)
+        token = users.current.set(uid)
         try:
             await self.app(scope, receive, send)
         finally:
@@ -213,7 +233,151 @@ class GenerateRequest(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 async def index():
-    return FileResponse(STATIC_DIR / "index.html")
+    if users.user_id() == users.ANONYMOUS:
+        return FileResponse(STATIC_DIR / "signin.html", headers={"Cache-Control": "no-store"})
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------------------
+# Signing in (CODEPLUGGER_AUTH=local) and managing accounts
+# ---------------------------------------------------------------------------
+
+class SignIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=auth.MAX_PASSWORD)
+
+
+class SetUp(SignIn):
+    code: str = Field(min_length=1, max_length=40)
+
+
+class NewPassword(BaseModel):
+    current: str = Field(min_length=1, max_length=auth.MAX_PASSWORD)
+    new: str = Field(min_length=1, max_length=auth.MAX_PASSWORD)
+
+
+class NewAccount(SignIn):
+    email: str = Field(default="", max_length=254)
+    is_admin: bool = False
+
+
+class AccountChange(BaseModel):
+    is_admin: Optional[bool] = None
+    disabled: Optional[bool] = None
+    email: Optional[str] = Field(default=None, max_length=254)
+    password: Optional[str] = Field(default=None, min_length=1, max_length=auth.MAX_PASSWORD)
+
+
+def _sign_in_on():
+    if users.mode() == "none":
+        raise HTTPException(status_code=409, detail="Sign-in is off. Set CODEPLUGGER_AUTH=local to use accounts.")
+
+
+def _admin() -> int:
+    _sign_in_on()
+    uid = users.user_id()
+    if not users.is_admin(uid):
+        raise HTTPException(status_code=403, detail="Only an admin can manage accounts.")
+    return uid
+
+
+def _with_db(work):
+    conn = repeater_db.get_connection()
+    try:
+        return work(conn)
+    except users.AccountError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        conn.close()
+
+
+def _start_session(request: Request, response: Response, uid: int) -> None:
+    token = _with_db(lambda conn: auth.new_session(conn, uid))
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax",
+                        secure=secure, path="/")
+
+
+@app.get("/api/auth/status")
+def auth_status():
+    """How this app signs people in, and whether the first admin still has to be set up."""
+    mode = users.mode()
+    if mode == "none":
+        return {"mode": mode, "signed_in": True, "needs_setup": False}
+    setup = _with_db(users.needs_setup)
+    if setup:
+        auth.setup_code()  # printed to the server's log
+    return {"mode": mode, "signed_in": users.user_id() != users.ANONYMOUS, "needs_setup": setup}
+
+
+@app.put("/api/auth/setup")
+def set_up(req: SetUp, request: Request, response: Response):
+    _sign_in_on()
+    if not auth.check_setup_code(req.code):
+        raise HTTPException(status_code=403, detail="That setup code is not right. It is in the server's log.")
+    uid = _with_db(lambda conn: users.set_up_first_admin(conn, req.username.strip(), req.password))
+    auth.forget_setup_code()
+    _start_session(request, response, uid)
+    return {"ok": True}
+
+
+@app.put("/api/auth/login")
+def log_in(req: SignIn, request: Request, response: Response):
+    _sign_in_on()
+    name, address = req.username.strip(), request.client.host if request.client else ""
+    if wait := auth.blocked_for(name, address):
+        raise HTTPException(status_code=429, detail=f"Too many failed sign-ins. Try again in {max(1, round(wait / 60))} min.")
+    uid = _with_db(lambda conn: users.sign_in(conn, name, req.password))
+    if not uid:
+        auth.note_failure(name, address)
+        raise HTTPException(status_code=401, detail="That username and password don't match an active account.")
+    auth.forget_failures(name)
+    _start_session(request, response, uid)
+    return {"ok": True}
+
+
+@app.put("/api/auth/logout")
+def log_out(request: Request, response: Response):
+    if token := request.cookies.get(auth.COOKIE):
+        _with_db(lambda conn: auth.end_session(conn, token))
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.put("/api/auth/password")
+def change_password(req: NewPassword, request: Request):
+    _sign_in_on()
+    uid = users.user_id()
+    keep = request.cookies.get(auth.COOKIE, "")
+    _with_db(lambda conn: users.change_own_password(conn, uid, req.current, req.new, keep))
+    return {"ok": True}
+
+
+@app.get("/api/users")
+def list_accounts():
+    _admin()
+    return {"users": _with_db(users.accounts)}
+
+
+@app.put("/api/users")
+def add_account(req: NewAccount):
+    _admin()
+    uid = _with_db(lambda conn: users.create(conn, req.username.strip(), req.password, req.is_admin, req.email))
+    return {"id": uid, "users": _with_db(users.accounts)}
+
+
+@app.patch("/api/users/{uid}")
+def change_account(uid: int, req: AccountChange):
+    me = _admin()
+    _with_db(lambda conn: users.update(conn, uid, me, **req.model_dump(exclude_none=True)))
+    return {"users": _with_db(users.accounts)}
+
+
+@app.delete("/api/users/{uid}")
+def delete_account(uid: int):
+    me = _admin()
+    _with_db(lambda conn: users.delete(conn, uid, me))
+    return {"users": _with_db(users.accounts)}
 
 
 @app.get("/api/health")
