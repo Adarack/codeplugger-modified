@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from codeplug.paths import ROOT as _PKG_ROOT
 
 import threading
+import time
 from datetime import datetime
 
 import httpx
@@ -423,6 +424,11 @@ class FetchInput(BaseModel):
 _SERVICES = ("radioid", "repeaterbook", "brandmeister")
 _DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn")
 _fetching = threading.Lock()
+_progress: dict = {"running": False}  # how far the running download is, for the page's progress bar
+
+
+def _report(done: int, total: int, text: str, wait: float = 0.0) -> None:
+    _progress.update(done=done, total=total, text=text, wait_until=time.time() + wait if wait else 0.0)
 
 
 def _known_service(service: str) -> None:
@@ -470,16 +476,28 @@ def fetch_data(service: str, req: FetchInput):
         raise HTTPException(status_code=400, detail="Unknown state")
     if not _fetching.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A download is already running.")
+    _progress.clear()
+    _progress.update(running=True, service=service, done=0, total=0, text="Starting", wait_until=0.0)
     try:
         if service == "brandmeister":
-            return {"messages": fetchers.fetch_brandmeister()}
+            return {"messages": fetchers.fetch_brandmeister(_report)}
         if service == "nedecn":
             return {"messages": _fetch_nedecn()}
-        return {"messages": fetchers.fetch_states(service, states)}
+        return {"messages": fetchers.fetch_states(service, states, _report)}
     except fetchers.FetchError as e:
         raise HTTPException(status_code=400, detail=str(e))
     finally:
+        _progress["running"] = False
         _fetching.release()
+
+
+@app.get("/api/fetch-progress")
+def fetch_progress():
+    """How far the running download is: done of total steps (0 total: not known yet) and any wait."""
+    p = dict(_progress)
+    wait_until = p.pop("wait_until", 0.0)
+    wait = max(0.0, wait_until - time.time()) if p.get("running") else 0.0
+    return {"running": False, **p, "wait": round(wait)}
 
 
 def _repeater_key(r: Repeater) -> str:
@@ -542,7 +560,7 @@ def _fetch_nedecn() -> list[dict]:
         return [{"text": f"NEDECN's list was downloaded less than a day ago. It can be downloaded again in about {hours} h.",
                  "error": False}]
     try:
-        rows = nedecn.download()
+        rows = nedecn.download(progress=_report)
     except nedecn.NedecnError as e:
         return [{"text": str(e), "error": True}]
     except httpx.HTTPError as e:

@@ -48,7 +48,45 @@ _REPEATERBOOK_ERRORS = {
 
 
 class FetchError(Exception):
-    """A problem worded for the user. Stops the whole run."""
+    """A problem worded for the user. Stops the whole run, unless it says how long to wait first."""
+
+    def __init__(self, text: str, retry_after: float | None = None):
+        super().__init__(text)
+        self.retry_after = retry_after
+
+
+# A download that is asked to wait is tried again by itself, if the wait is short.
+AUTO_RETRY_MAX_WAIT = 300.0  # seconds; a longer pause is reported instead
+AUTO_RETRIES = 3
+
+
+def _no_progress(done: int, total: int, text: str, wait: float = 0.0) -> None:
+    """Progress callback: done of total steps, what is happening, and seconds of waiting ahead."""
+
+
+def _asked_wait(error: Exception) -> float | None:
+    """Seconds the site asked to wait before trying again, or None when it didn't ask."""
+    if isinstance(error, FetchError):
+        return error.retry_after
+    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429:
+        value = error.response.headers.get("Retry-After", "").strip()
+        return float(value) if value.isdigit() else 60.0
+    return None
+
+
+def _with_retries(call, label: str, site: str, progress, done: int, total: int):
+    """Run call, waiting and trying again when the site asks for a short pause."""
+    for attempt in range(AUTO_RETRIES + 1):
+        try:
+            return call()
+        except (FetchError, httpx.HTTPStatusError) as e:
+            wait = _asked_wait(e)
+            if wait is None or wait > AUTO_RETRY_MAX_WAIT or attempt == AUTO_RETRIES:
+                raise
+            wait = max(1.0, wait) + 1
+            progress(done, total, f"{label}: {site} asked for a pause. Trying again by itself.", wait)
+            _sleep(wait)
+            progress(done, total, label)
 
 
 def explain(site: str, error: Exception) -> str:
@@ -92,7 +130,8 @@ def _allow_repeaterbook(state: str) -> float:
     try:
         paused_until, used, repeated = repeater_db.repeaterbook_limits(conn, state, now)
         if paused_until > now:
-            raise FetchError(f"RepeaterBook asked for a pause. Try again in {_wait(paused_until - now)}.")
+            raise FetchError(f"RepeaterBook asked for a pause. Try again in {_wait(paused_until - now)}.",
+                             retry_after=paused_until - now)
         if repeated:  # even if it failed or the list was deleted: RepeaterBook's agreement allows one a day
             raise Skip("already requested in the last 24 hours. RepeaterBook allows one request per state in 24 hours, "
                        "so nothing was changed.")
@@ -141,7 +180,7 @@ def _repeaterbook(state: str) -> list[dict]:
         seconds = _pause_repeaterbook(resp.headers.get("Retry-After", ""))
         _forget_repeaterbook(state, at)
         raise FetchError(f"RepeaterBook says there were too many requests. Downloads are paused for {_wait(seconds)}; "
-                         f"{state} can be requested again after that.")
+                         f"{state} can be requested again after that.", retry_after=seconds)
     for code, reason in _REPEATERBOOK_ERRORS.items():
         if code in resp.text[:2000]:
             raise FetchError(f"RepeaterBook refused the request: {reason}.")
@@ -158,15 +197,17 @@ _SITES = {"radioid": ("RadioID", radioid.repeater_rows, "radioid", "repeaters"),
           "repeaterbook": ("RepeaterBook", _repeaterbook, "repeaterbook_api", "repeaters")}
 
 
-def fetch_states(service: str, states: list[str]) -> list[dict]:
+def fetch_states(service: str, states: list[str], progress=_no_progress) -> list[dict]:
     """Replace what is stored for each state. Returns one message per state."""
     site, fetch, kind, things = _SITES[service]
     if service == "repeaterbook" and not keys.get("repeaterbook"):
         raise FetchError("RepeaterBook needs your own token for this app.")
     messages = []
-    for state in states:
+    for i, state in enumerate(states):
+        label = f"{state} ({i + 1} of {len(states)})"
+        progress(i, len(states), label)
         try:
-            rows = fetch(state)
+            rows = _with_retries(lambda: fetch(state), label, site, progress, i, len(states))
         except Skip as e:
             messages.append({"text": f"{state}: {e}", "error": False})
             continue
@@ -182,14 +223,20 @@ def fetch_states(service: str, states: list[str]) -> list[dict]:
         finally:
             conn.close()
         messages.append({"text": f"{state}: {saved} {things} saved from {site}.", "error": False})
+    progress(len(states), len(states), "Done")
     return messages
 
 
-def fetch_brandmeister() -> list[dict]:
+def fetch_brandmeister(progress=_no_progress) -> list[dict]:
     key = keys.get("brandmeister")
     try:
-        names = brandmeister.get_all_talkgroups(key, force_refresh=True)
-        devices = brandmeister.get_all_devices(key, force_refresh=True)
+        progress(0, 2, "Talkgroups")
+        names = _with_retries(lambda: brandmeister.get_all_talkgroups(key, force_refresh=True),
+                              "Talkgroups", "BrandMeister", progress, 0, 2)
+        progress(1, 2, "Repeaters")
+        devices = _with_retries(lambda: brandmeister.get_all_devices(key, force_refresh=True),
+                                "Repeaters", "BrandMeister", progress, 1, 2)
+        progress(2, 2, "Done")
         repeaters = len(brandmeister.build_repeater_index(devices))
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
         return [{"text": explain("BrandMeister", e), "error": True}]

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from codeplug import brandmeister, keys, radioid as radioid_files, repeater_db
+from codeplug import fetchers
 from codeplug.defaults import network_prefix
 from web.app import app
 
@@ -145,7 +146,8 @@ def test_a_failure_stops_the_run_and_keeps_the_key_private(site, response, text)
     site.answer = lambda request: response
     save("radioid")
     r = fetch("radioid", {"states": ["Vermont", "Maine"]})
-    assert len(site.seen) == 1 and text in r.json()["messages"][0]["text"] and "secret-key" not in r.text
+    tries = 1 + (fetchers.AUTO_RETRIES if response.status_code == 429 else 0)  # asked to wait: tried again by itself
+    assert len(site.seen) == tries and text in r.json()["messages"][0]["text"] and "secret-key" not in r.text
 
 
 def test_lookup_reports_a_refused_key(site):
@@ -264,6 +266,7 @@ def clock(monkeypatch):
             return real.time() + self.offset
     fake = Clock()
     monkeypatch.setattr(fetchers, "time", fake)
+    monkeypatch.setattr(fetchers, "_sleep", lambda seconds: setattr(fake, "offset", fake.offset + seconds))  # waits pass
     return fake
 
 
@@ -318,17 +321,18 @@ def test_repeated_state_is_skipped_and_the_others_continue(site, clock):
     assert len(site.seen) == 3
 
 
-@pytest.mark.parametrize("header,seconds", [({"Retry-After": "7200"}, 7200), ({}, 3600), ({"Retry-After": "soon"}, 3600),
-                                            ({"Retry-After": "0"}, 60)])
+@pytest.mark.parametrize("header,seconds", [({"Retry-After": "7200"}, 7200), ({}, 3600), ({"Retry-After": "soon"}, 3600)])
 def test_pause_after_too_many_requests(site, clock, header, seconds):
     site.answer = lambda request: httpx.Response(429, headers=header)
     save("repeaterbook")
     assert "paused" in texts(fetch("repeaterbook", {"states": ["Vermont", "Maine"]}))
     site.answer = pages(book())
-    clock.offset = seconds - 10
+    clock.offset = seconds - 400                      # too long to wait out: reported
     assert "asked for a pause" in texts(fetch("repeaterbook"))
     assert len(site.seen) == 1
-    clock.offset = seconds + 10
+    clock.offset = seconds - 10                       # a short wait left: waited out by itself
+    assert "Vermont: 1 repeaters saved" in texts(fetch("repeaterbook"))
+    assert clock.offset >= seconds and len(site.seen) == 2
     assert "saved" in texts(fetch("repeaterbook", {"states": ["Maine"]}))
 
 
@@ -342,15 +346,35 @@ def test_requests_are_spaced_out(site, no_waiting):
 
 
 def test_a_request_refused_as_too_many_can_be_repeated_after_the_pause(site, clock):
-    site.answer = lambda request: httpx.Response(429, headers={"Retry-After": "60"})
+    site.answer = lambda request: httpx.Response(429, headers={"Retry-After": "7200"})   # too long to wait for
     save("repeaterbook")
     r = texts(fetch("repeaterbook", {"states": ["Vermont", "Maine"]}))
     assert "paused" in r and "Vermont can be requested again" in r
     site.answer = pages(book())
-    clock.offset = 70
+    clock.offset = 7210
     assert "Vermont: 1 repeaters saved" in texts(fetch("repeaterbook"))
     assert "already requested" in texts(fetch("repeaterbook"))      # the one that answered still counts
     assert len(site.seen) == 2
+
+
+def test_a_short_pause_is_waited_out_and_the_run_continues(site, clock):
+    answers = iter([httpx.Response(429, headers={"Retry-After": "60"})])
+    site.answer = lambda request: next(answers, None) or pages(book())(request)
+    save("repeaterbook")
+    started = clock.offset
+    r = fetch("repeaterbook", {"states": ["Vermont", "Maine"]}).json()["messages"]
+    assert ["Vermont: 1 repeaters saved" in r[0]["text"], "Maine: 1 repeaters saved" in r[1]["text"]] == [True, True]
+    assert len(site.seen) == 3 and clock.offset - started >= 60   # refused, tried again after the pause, then Maine
+
+
+def test_progress_is_reported(site):
+    seen = []
+    site.answer = pages(book())
+    save("repeaterbook")
+    fetchers.fetch_states("repeaterbook", ["Vermont", "Maine"], lambda *a: seen.append(a[:3]))
+    assert seen[0] == (0, 2, "Vermont (1 of 2)") and (1, 2, "Maine (2 of 2)") in seen and seen[-1] == (2, 2, "Done")
+    r = client.get("/api/fetch-progress").json()
+    assert r["running"] is False and r["wait"] == 0 and "wait_until" not in r
 
 
 def test_retry_after_can_be_a_date():
