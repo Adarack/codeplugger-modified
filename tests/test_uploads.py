@@ -315,3 +315,18 @@ def test_codeplug_readme_is_dated():
     plug = Codeplug(contacts=[], rx_groups=[], channels=[], zones=[])
     readme = zipfile.ZipFile(io.BytesIO(csv_export.write_zip(plug, generated="2026-12-20 19:36"))).read("README.txt").decode()
     assert readme.splitlines()[1] == "Generated 2026-12-20 19:36"
+
+
+def test_lists_have_a_row_per_state_and_mark_old_ones():
+    put(RB)
+    conn = repeater_db.get_connection()
+    with conn:
+        conn.execute("UPDATE repeaters SET imported_at = '2020-01-01 00:00:00' WHERE state = 'Vermont'")
+    conn.close()
+    r = client.get("/api/data").json()
+    rb = lists()["repeaterbook"]
+    assert r["stale_days"] == 30 and rb["count"] == 3
+    assert [(s["state"], s["count"], s["stale"]) for s in rb["per_state"]] == [("New Hampshire", 1, False), ("Vermont", 2, True)]
+    assert client.delete("/api/data/repeaterbook", params={"state": "Vermont"}).json()["removed"] == 2
+    assert [s["state"] for s in lists()["repeaterbook"]["per_state"]] == ["New Hampshire"]
+    assert set(analog()) == set()                                         # Vermont's are gone, the rest kept
