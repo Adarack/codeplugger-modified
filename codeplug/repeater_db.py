@@ -138,6 +138,16 @@ CREATE TABLE IF NOT EXISTS nedecn_repeaters (
 
 CREATE TABLE IF NOT EXISTS repeaterbook_requests (requested_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS repeaterbook_pause (id INTEGER PRIMARY KEY CHECK (id = 1), until REAL NOT NULL);
+
+-- Every download from a site: who asked, and whether something was saved.
+CREATE TABLE IF NOT EXISTS downloads (
+    at      REAL    NOT NULL,
+    user_id INTEGER,
+    service TEXT    NOT NULL,
+    state   TEXT    NOT NULL DEFAULT '',
+    ok      INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);
 """
 
 
@@ -158,6 +168,8 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
     _add_column(conn, "uploaded_dmr", "network")
     _add_column(conn, "repeaterbook_requests", "state")
+    for table in ("repeaters", "uploaded_dmr"):  # the account that uploaded a row; none for a site's download
+        _add_column(conn, table, "added_by", "INTEGER")
     for table in ("uploaded_dmr", "fetched_analog"):  # a repeater's own coordinates, when its list has them
         _add_column(conn, table, "lat", "REAL")
         _add_column(conn, table, "lon", "REAL")
@@ -216,7 +228,7 @@ def bulk_insert(conn: sqlite3.Connection, rows: list[dict]) -> int:
 
 REPEATERBOOK_SOURCES = ("upload:repeaterbook", "api:repeaterbook")
 
-# kind -> (table, filter for rows that came from an upload)
+# kind -> (table, filter for rows of this list)
 UPLOADS = {
     "repeaterbook": ("repeaters", "source = 'upload:repeaterbook'"),
     "radioid":      ("uploaded_dmr", "1 = 1"),
@@ -224,24 +236,39 @@ UPLOADS = {
     "radioid_contacts": ("contacts", "1 = 1"),
     "nedecn": ("nedecn_repeaters", "1 = 1"),
 }
+# Lists people can upload. Each row notes who uploaded it; rows a site sent have no one.
+# The other lists only ever come from a site.
+UPLOADABLE = ("repeaterbook", "radioid")
+# list -> the download that fills it
+DOWNLOADED_BY = {"radioid": "radioid", "repeaterbook_api": "repeaterbook", "radioid_contacts": "radioid_contacts",
+                 "nedecn": "nedecn"}
+ANYONE = object()  # delete_upload: rows of every account and site
 
-_INSERT_DMR = """INSERT OR REPLACE INTO uploaded_dmr
-    (callsign, city, state, country, network, rx_freq, tx_freq, color_code, talkgroups, lat, lon)
-    VALUES (:callsign, :city, :state, :country, :network, :rx_freq, :tx_freq, :color_code, :talkgroups, :lat, :lon)"""
+
+def _owner(kind: str) -> str:
+    return "added_by" if kind in UPLOADABLE else "NULL"
 
 
-def _dmr_values(rows: list[dict]) -> list[dict]:
-    return [{"lat": None, "lon": None, **r, "talkgroups": json.dumps(r["talkgroups"])} for r in rows]
+_INSERT_DMR = """INSERT OR {verb} INTO uploaded_dmr
+    (callsign, city, state, country, network, rx_freq, tx_freq, color_code, talkgroups, lat, lon, added_by)
+    VALUES (:callsign, :city, :state, :country, :network, :rx_freq, :tx_freq, :color_code, :talkgroups, :lat, :lon,
+            :added_by)"""
+
+
+def _dmr_values(rows: list[dict], added_by: int | None = None) -> list[dict]:
+    return [{"lat": None, "lon": None, **r, "talkgroups": json.dumps(r["talkgroups"]), "added_by": added_by}
+            for r in rows]
 
 
 def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[dict]) -> int:
     """Store a site's complete answer for one state, all or nothing. Returns how many are stored."""
     table, _ = UPLOADS[kind]
+    site = f"{_owner(kind)} IS NULL"  # people's uploads stay; a row the site also sent becomes the site's
     rows = sorted(rows, key=lambda r: len(r.get("talkgroups") or ""))
     with conn:
-        conn.execute(f"DELETE FROM {table} WHERE LOWER(state) = LOWER(?)", (state,))
+        conn.execute(f"DELETE FROM {table} WHERE LOWER(state) = LOWER(?) AND {site}", (state,))
         if kind == "radioid":
-            conn.executemany(_INSERT_DMR, _dmr_values(rows))
+            conn.executemany(_INSERT_DMR.format(verb="REPLACE"), _dmr_values(rows))
         elif kind == "radioid_contacts":
             conn.executemany(
                 """INSERT OR REPLACE INTO contacts (radio_id, callsign, name, city, state, country)
@@ -251,28 +278,33 @@ def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[di
                 """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, lat, lon)
                    VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode, :lat, :lon)""",
                 [{"lat": None, "lon": None, **r} for r in rows])
-        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER(state) = LOWER(?)", (state,)).fetchone()[0]
+        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER(state) = LOWER(?) AND {site}",
+                            (state,)).fetchone()[0]
 
 
-def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict]) -> int:
-    """Add or update repeaters, all or nothing. Returns how many are stored from this list."""
+def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict], added_by: int | None = None) -> int:
+    """
+    Add or update one account's repeaters, all or nothing. Returns how many are stored from this list.
+    A repeater already saved by a site or by someone else stays as it is: an upload never changes shared rows.
+    """
     keys = {(r["callsign"], r["rx_freq"], r["state"]) for r in rows}
     table, where = UPLOADS[kind]
-    # A later row replaces an identical site, so put the most complete rows last.
-    rows = sorted(rows, key=lambda r: len(r.get("talkgroups") or r.get("ctcss_encode") or ""))
+    mine = f"{where} AND added_by IS ?"
+    # The first of identical rows is kept, so put the most complete rows first.
+    rows = sorted(rows, key=lambda r: len(r.get("talkgroups") or r.get("ctcss_encode") or ""), reverse=True)
     with conn:
-        conn.executemany(
-            f"DELETE FROM {table} WHERE {where} AND callsign = ? AND rx_freq = ? AND state = ?", sorted(keys))
-        before = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}").fetchone()[0]
+        conn.executemany(f"DELETE FROM {table} WHERE {mine} AND callsign = ? AND rx_freq = ? AND state = ?",
+                         [(added_by, *k) for k in sorted(keys)])
+        before = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {mine}", (added_by,)).fetchone()[0]
         if kind == "repeaterbook":
             conn.executemany(
-                """INSERT OR REPLACE INTO repeaters
-                   (source, callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, mode, notes)
+                """INSERT OR IGNORE INTO repeaters
+                   (source, callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, mode, notes, added_by)
                    VALUES ('upload:repeaterbook', :callsign, :city, :state, :country, :rx_freq, :tx_freq,
-                           :ctcss_encode, 'FM', '')""", rows)
+                           :ctcss_encode, 'FM', '', :added_by)""", [{**r, "added_by": added_by} for r in rows])
         else:
-            conn.executemany(_INSERT_DMR, _dmr_values(rows))
-        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}").fetchone()[0] - before
+            conn.executemany(_INSERT_DMR.format(verb="IGNORE"), _dmr_values(rows, added_by))
+        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {mine}", (added_by,)).fetchone()[0] - before
 
 
 DAY = 24 * 3600
@@ -315,27 +347,73 @@ def _is_stale(updated: str | None, now: float | None = None) -> bool:
     return (now if now is not None else time.time()) - when > STALE_DAYS * DAY
 
 
+def _usernames(conn: sqlite3.Connection) -> dict:
+    return dict(conn.execute("SELECT id, username FROM users"))
+
+
 def list_uploads(conn: sqlite3.Connection, now: float | None = None) -> list[dict]:
-    """Each saved list, with a row for each state: how many, when it was last updated, and if that is out of date."""
+    """
+    Each saved list, with a row for each state and each account that uploaded to it: how many, when it was
+    last updated, if that is out of date, and who added it. Rows a site sent have added_by None, and "by"
+    names who last asked for that download.
+    """
+    names = _usernames(conn)
     out = []
     for kind, (table, where) in UPLOADS.items():
         count, updated = conn.execute(f"SELECT COUNT(*), MAX(imported_at) FROM {table} WHERE {where}").fetchone()
         if count:
-            per_state = [{"state": state or "", "count": n, "updated": last, "stale": _is_stale(last, now)}
-                         for state, n, last in conn.execute(
-                             f"SELECT state, COUNT(*), MAX(imported_at) FROM {table} WHERE {where} GROUP BY state ORDER BY state")]
+            per_state = []
+            for state, added_by, n, last in conn.execute(
+                    f"SELECT state, {_owner(kind)}, COUNT(*), MAX(imported_at) FROM {table} WHERE {where} "
+                    f"GROUP BY state, {_owner(kind)} ORDER BY state, {_owner(kind)} IS NOT NULL, {_owner(kind)}"):
+                if added_by is not None:
+                    by = names.get(added_by, "")
+                else:
+                    asked = last_download(conn, DOWNLOADED_BY.get(kind, ""), "" if kind == "nedecn" else (state or ""))
+                    by = asked[1] if asked else ""
+                per_state.append({"state": state or "", "count": n, "updated": last, "stale": _is_stale(last, now),
+                                  "added_by": added_by, "by": by})
             out.append({"kind": kind, "count": count, "updated": updated,
                         "states": [s["state"] for s in per_state], "per_state": per_state})
     return out
 
 
-def delete_upload(conn: sqlite3.Connection, kind: str, state: str | None = None) -> int:
-    """Delete a saved list, or only one state of it."""
+def delete_upload(conn: sqlite3.Connection, kind: str, state: str | None = None, added_by=ANYONE) -> int:
+    """
+    Delete a saved list, or only one state of it. added_by limits it to one account's uploads,
+    or with None to the rows a site sent.
+    """
     table, where = UPLOADS[kind]
+    params: list = []
+    if state is not None:
+        where += " AND COALESCE(state, '') = ?"
+        params.append(state)
+    if added_by is not ANYONE:
+        where += f" AND {_owner(kind)} IS ?"
+        params.append(added_by)
     with conn:
-        if state is not None:
-            return conn.execute(f"DELETE FROM {table} WHERE {where} AND COALESCE(state, '') = ?", (state,)).rowcount
-        return conn.execute(f"DELETE FROM {table} WHERE {where}").rowcount
+        return conn.execute(f"DELETE FROM {table} WHERE {where}", params).rowcount
+
+
+def log_download(conn: sqlite3.Connection, user_id: int | None, service: str, state: str, ok: bool,
+                 now: float | None = None) -> None:
+    with conn:
+        conn.execute("INSERT INTO downloads (at, user_id, service, state, ok) VALUES (?, ?, ?, ?, ?)",
+                     (time.time() if now is None else now, user_id, service, state or "", int(ok)))
+
+
+def last_download(conn: sqlite3.Connection, service: str, state: str = "") -> tuple[float, str] | None:
+    """When a download last saved something, and the name of who asked for it."""
+    row = conn.execute("SELECT d.at, COALESCE(u.username, '') FROM downloads d LEFT JOIN users u ON u.id = d.user_id "
+                       "WHERE d.service = ? AND d.state = ? AND d.ok = 1 ORDER BY d.at DESC LIMIT 1",
+                       (service, state or "")).fetchone()
+    return (row[0], row[1]) if row else None
+
+
+def run_once(conn: sqlite3.Connection, name: str) -> bool:
+    """True the first time it is asked about this name, so an upgrade step runs only once."""
+    with conn:
+        return conn.execute("INSERT OR IGNORE INTO migrations VALUES (?)", (name,)).rowcount == 1
 
 
 def saved_contacts(conn: sqlite3.Connection, states: list[str]) -> list[dict]:

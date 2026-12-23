@@ -77,7 +77,17 @@ def save(service, key="secret-key", **more):
 
 
 def fetch(service, body=STATES):
+    if service.startswith("radioid") and not keys.get("radioid"):
+        save("radioid")  # RadioID downloads need a key; test_radioid_download_needs_a_key checks that
     return client.put(f"/api/fetch/{service}", json=body)
+
+
+def a_day_later():
+    """Make every logged download a day older, so a once-a-day download may run again."""
+    conn = repeater_db.get_connection()
+    with conn:
+        conn.execute("UPDATE downloads SET at = at - 86400")
+    conn.close()
 
 
 def test_key_is_stored_privately_and_never_returned():
@@ -122,10 +132,12 @@ def test_radioid_download_and_search(site):
     assert site.seen == []
 
 
-def test_radioid_works_without_a_key(site):
+def test_radioid_download_needs_a_key(site):
     site.answer = files(radioid())
-    assert not fetch("radioid").json()["messages"][0]["error"]
-    assert "X-API-Token" not in site.seen[0].headers
+    for service in ("radioid", "radioid_contacts"):
+        r = client.put(f"/api/fetch/{service}", json=STATES)
+        assert r.status_code == 400 and "your own RadioID key" in r.json()["detail"]
+    assert site.seen == []
 
 
 def forget_files():
@@ -524,6 +536,7 @@ def test_brandmeister_works_without_a_key_after_the_user_asks(site):
 def test_failed_brandmeister_refresh_keeps_the_saved_list(site):
     site.answer = brandmeister_site
     fetch("brandmeister", {})
+    a_day_later()
     site.answer = lambda request: httpx.Response(503)
     assert "HTTP 503" in texts(fetch("brandmeister", {}))
     assert client.get("/api/hotspot-talkgroups").json()["groups"]
@@ -555,7 +568,7 @@ def test_a_single_user_install_moves_into_the_owner_account(site):
     assert client.get("/api/settings").json()["dmr_id"] == 3100001
     assert client.get("/api/keys").json() == {"radioid": "saved", "repeaterbook": "saved", "brandmeister": ""}
     assert keys.get("repeaterbook") == "rbuapp_old"
-    assert client.get("/api/me").json() == {"username": "owner", "is_admin": True, "auth": "none"}
+    assert client.get("/api/me").json() == {"id": 1, "username": "owner", "is_admin": True, "auth": "none"}
     client.delete("/api/keys/radioid")
     assert keys.get("radioid") == "" and keys.KEYS_PATH.exists()       # moved once; the file is left alone
     conn = repeater_db.get_connection()
@@ -590,3 +603,34 @@ def test_other_sign_in_modes_are_refused_until_they_exist(monkeypatch):
     monkeypatch.setenv("CODEPLUGGER_AUTH", "proxy")
     with pytest.raises(RuntimeError):
         users.mode()
+
+
+def test_brandmeister_downloads_once_a_day_for_everyone_and_notes_who_asked(site, monkeypatch):
+    from codeplug import users
+    site.answer = brandmeister_site
+    assert "2 talkgroups" in texts(fetch("brandmeister", {}))
+    conn = repeater_db.get_connection()
+    users.owner_id(conn)
+    with conn:
+        other = conn.execute("INSERT INTO users (username) VALUES ('second')").lastrowid
+    conn.close()
+    monkeypatch.setattr(users, "for_request", lambda scope: other)
+    site.seen.clear()
+    assert "less than a day ago by owner" in texts(fetch("brandmeister", {}))
+    assert site.seen == []
+    a_day_later()
+    assert "2 talkgroups" in texts(fetch("brandmeister", {}))
+
+
+def test_lists_name_who_asked_for_a_download(site, monkeypatch):
+    from codeplug import users
+    conn = repeater_db.get_connection()
+    users.owner_id(conn)
+    with conn:
+        other = conn.execute("INSERT INTO users (username) VALUES ('second')").lastrowid
+    conn.close()
+    monkeypatch.setattr(users, "for_request", lambda scope: other)
+    site.answer = files(radioid())
+    fetch("radioid")
+    row = client.get("/api/data").json()["lists"][0]["per_state"][0]
+    assert (row["state"], row["by"], row["added_by"], row["can_delete"]) == ("Vermont", "second", None, False)

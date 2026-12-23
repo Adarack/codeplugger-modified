@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from . import brandmeister, keys, radioid, repeater_db, user_lists
+from . import brandmeister, keys, radioid, repeater_db, user_lists, users
 
 MAX_STATES = 10
 REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, except those refused as too many
@@ -202,6 +202,10 @@ def fetch_states(service: str, states: list[str], progress=_no_progress) -> list
     site, fetch, kind, things = _SITES[service]
     if service == "repeaterbook" and not keys.get("repeaterbook"):
         raise FetchError("RepeaterBook needs your own token for this app.")
+    if service in ("radioid", "radioid_contacts") and not keys.get("radioid"):
+        raise FetchError("RadioID downloads need your own RadioID key. Save it above. "
+                         "Repeaters already saved can be used without one.")
+    uid = users.user_id()
     messages = []
     for i, state in enumerate(states):
         label = f"{state} ({i + 1} of {len(states)})"
@@ -213,13 +217,16 @@ def fetch_states(service: str, states: list[str], progress=_no_progress) -> list
             continue
         except (FetchError, httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             text = str(e) if isinstance(e, FetchError) else explain(site, e)
+            _log(uid, service, state, False)
             return messages + [{"text": f"{state}: {text}", "error": True}]
         if not rows:
+            _log(uid, service, state, False)
             messages.append({"text": f"{state}: {site} returned no usable {things}, so nothing was changed.", "error": True})
             continue
         conn = repeater_db.get_connection()
         try:
             saved = repeater_db.replace_state(conn, kind, state, rows)
+            repeater_db.log_download(conn, uid, service, state, True)
         finally:
             conn.close()
         messages.append({"text": f"{state}: {saved} {things} saved from {site}.", "error": False})
@@ -227,7 +234,27 @@ def fetch_states(service: str, states: list[str], progress=_no_progress) -> list
     return messages
 
 
+def _log(uid: int | None, service: str, state: str, ok: bool) -> None:
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.log_download(conn, uid, service, state, ok)
+    finally:
+        conn.close()
+
+
 def fetch_brandmeister(progress=_no_progress) -> list[dict]:
+    """BrandMeister's talkgroups and repeaters, at most once a day for everyone: one shared copy is enough."""
+    conn = repeater_db.get_connection()
+    try:
+        last = repeater_db.last_download(conn, "brandmeister")
+    finally:
+        conn.close()
+    if last and (age := time.time() - last[0]) < repeater_db.DAY:
+        hours = max(1, round((repeater_db.DAY - age) / 3600))
+        return [{"text": "BrandMeister's talkgroups were downloaded less than a day ago"
+                         + (f" by {last[1]}" if last[1] else "") + f". They can be downloaded again in about {hours} h.",
+                 "error": False}]
+    uid = users.user_id()
     key = keys.get("brandmeister")
     try:
         progress(0, 2, "Talkgroups")
@@ -239,5 +266,7 @@ def fetch_brandmeister(progress=_no_progress) -> list[dict]:
         progress(2, 2, "Done")
         repeaters = len(brandmeister.build_repeater_index(devices))
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
+        _log(uid, "brandmeister", "", False)
         return [{"text": explain("BrandMeister", e), "error": True}]
+    _log(uid, "brandmeister", "", True)
     return [{"text": f"{len(names)} talkgroups and {repeaters} repeater callsigns saved from BrandMeister.", "error": False}]

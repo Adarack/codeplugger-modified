@@ -330,3 +330,92 @@ def test_lists_have_a_row_per_state_and_mark_old_ones():
     assert client.delete("/api/data/repeaterbook", params={"state": "Vermont"}).json()["removed"] == 2
     assert [s["state"] for s in lists()["repeaterbook"]["per_state"]] == ["New Hampshire"]
     assert set(analog()) == set()                                         # Vermont's are gone, the rest kept
+
+
+# --- Several accounts ---
+
+@pytest.fixture
+def as_user(monkeypatch):
+    """Answer the next requests as another account. Returns a function: as_user(name, admin=False) -> id."""
+    from codeplug import users
+    conn = repeater_db.get_connection()
+    users.owner_id(conn)  # the owner exists first, as on a real install
+    conn.close()
+
+    def switch(name, admin=False):
+        conn = repeater_db.get_connection()
+        with conn:
+            row = conn.execute("SELECT id FROM users WHERE username = ?", (name,)).fetchone()
+            uid = row[0] if row else conn.execute("INSERT INTO users (username, is_admin) VALUES (?, ?)",
+                                                  (name, int(admin))).lastrowid
+        conn.close()
+        monkeypatch.setattr(users, "for_request", lambda scope: uid)
+        return uid
+    return switch
+
+
+def rows_of(kind):
+    return [(s["state"], s["count"], s["by"], s["mine"], s["can_delete"]) for s in lists()[kind]["per_state"]]
+
+
+def test_anyone_deletes_their_own_upload_and_only_admins_the_rest(as_user):
+    alice = as_user("alice")
+    put(RB)
+    bob = as_user("bob")
+    assert rows_of("repeaterbook") == [("New Hampshire", 1, "alice", False, False), ("Vermont", 2, "alice", False, False)]
+    r = client.delete("/api/data/repeaterbook", params={"state": "Vermont", "by": str(alice)})
+    assert r.status_code == 403 and "Only an admin" in r.json()["detail"]
+    assert client.delete("/api/data/repeaterbook").json()["removed"] == 0      # bob has none of his own
+    assert set(analog()) == {"W1AAA", "W1BBB"}                                  # but uses alice's
+
+    as_user("alice")
+    assert rows_of("repeaterbook")[1] == ("Vermont", 2, "alice", True, True)
+    assert client.delete("/api/data/repeaterbook", params={"state": "Vermont", "by": str(alice)}).json()["removed"] == 2
+    put(RB)
+    as_user("owner")                                                             # an admin
+    assert rows_of("repeaterbook")[1][4] is True
+    assert client.delete("/api/data/repeaterbook", params={"state": "Vermont", "by": str(alice)}).json()["removed"] == 2
+
+
+def test_only_admins_delete_what_a_site_sent(as_user):
+    conn = repeater_db.get_connection()
+    repeater_db.replace_state(conn, "radioid", "Vermont", user_lists.parse(RID)[1])
+    repeater_db.replace_nedecn(conn, [])
+    conn.close()
+    as_user("alice")
+    assert rows_of("radioid") == [("Vermont", 2, "", False, False)]
+    for kind, params in (("radioid", {"state": "Vermont", "by": "site"}), ("radioid", {"by": "1"}),
+                         ("repeaterbook_api", {}), ("nedecn", {"by": "1"})):
+        assert client.delete(f"/api/data/{kind}", params=params).status_code == 403
+    assert client.delete("/api/data/radioid", params={"state": "Vermont"}).json()["removed"] == 0   # only her own
+    assert lists()["radioid"]["count"] == 2
+    as_user("owner")
+    assert client.delete("/api/data/radioid", params={"state": "Vermont", "by": "site"}).json()["removed"] == 2
+
+
+def test_an_upload_never_changes_shared_rows(as_user):
+    conn = repeater_db.get_connection()
+    repeater_db.replace_state(conn, "radioid", "Vermont", user_lists.parse(RID)[1])   # a site's download
+    conn.close()
+    as_user("alice")
+    r = put(RID).json()
+    assert (r["saved"], r["repeated"]) == (0, 2)                  # already shared, so nothing of alice's is added
+    assert rows_of("radioid") == [("Vermont", 2, "", False, False)]
+    changed = RID.replace(b"442.00000", b"442.50000")
+    assert put(changed).json()["saved"] == 1                     # a new repeater is hers
+    assert [(s[0], s[1], s[2]) for s in rows_of("radioid")] == [("Vermont", 2, ""), ("Vermont", 1, "alice")]
+    conn = repeater_db.get_connection()                          # a new download replaces only the site's rows
+    assert repeater_db.replace_state(conn, "radioid", "Vermont", user_lists.parse(RID)[1][:1]) == 1
+    conn.close()
+    assert [(s[1], s[2]) for s in rows_of("radioid")] == [(1, ""), (1, "alice")]
+
+
+def test_old_repeaterbook_uploads_become_the_owners():
+    from codeplug import users
+    conn = repeater_db.get_connection()
+    with conn:
+        conn.execute("INSERT INTO repeaters (source, callsign, state, rx_freq, tx_freq) "
+                     "VALUES ('upload:repeaterbook', 'W1OLD', 'Vermont', 146.0, 146.6)")
+    owner = users.owner_id(conn)
+    assert conn.execute("SELECT added_by FROM repeaters WHERE callsign = 'W1OLD'").fetchone()[0] == owner
+    conn.close()
