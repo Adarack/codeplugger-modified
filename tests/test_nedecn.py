@@ -101,7 +101,7 @@ def test_download_is_once_a_day(tmp_path, monkeypatch):
     rows = [{"callsign": "K1AAA", "city": "Coventry", "state": "Connecticut", "rx_freq": 449.875, "tx_freq": 444.875,
              "color_code": 1, "lat": 41.78, "lon": -72.31, "talkgroups": [[2, 3181, "New England"]], "page": ""}]
     calls = []
-    monkeypatch.setattr(nedecn, "download", lambda: calls.append(1) or rows)
+    monkeypatch.setattr(nedecn, "download", lambda **kw: calls.append(1) or rows)
     first = client.put("/api/fetch/nedecn", json={"states": ["Connecticut"]}).json()["messages"]
     again = client.put("/api/fetch/nedecn", json={"states": ["Connecticut"]}).json()["messages"]
     assert calls == [1] and "1 NEDECN repeaters saved, 1 with talkgroups" in first[0]["text"]

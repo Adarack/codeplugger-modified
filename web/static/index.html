@@ -549,6 +549,9 @@
     .mt-1 { margin-top: .5rem; }
     .mb-1 { margin-bottom: .5rem; }
 
+    .dl-progress { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; }
+    .dl-progress progress { flex: 1; max-width: 360px; height: 10px; accent-color: var(--accent, #2563eb); }
+    .dl-progress span { font-size: 0.85rem; }
     .spinner {
       width: 13px; height: 13px;
       border: 2px solid rgba(0,0,0,.25);
@@ -719,8 +722,8 @@
             <div class="btn-inline"><button data-act="fetch">Download analog repeaters</button></div>
           </div>
           <p class="muted">Create your own token for this app under <a href="https://www.repeaterbook.com/user/api_apps.php">API Apps and Tokens</a>. It starts with <code>rbuapp_</code>.
-            Results are deleted after 24 hours. This app makes at most 10 requests in 24 hours, and only one for each state,
-            even if it fails.
+            Results are deleted after 24 hours. This app makes at most 10 requests in 24 hours, 15 seconds apart, and only one
+            for each state, even if it fails. If RepeaterBook asks for a short pause, the app waits and tries again by itself.
             Without a token, upload a RepeaterBook CSV below.</p>
         </div>
 
@@ -1189,6 +1192,24 @@
       });
     }
 
+    /** A progress bar under the button's row, filled from the server while the download runs. Returns a stop function. */
+    function trackProgress(button) {
+      const box = document.createElement('div');
+      box.className = 'dl-progress';
+      box.innerHTML = '<progress></progress><span class="muted">Starting…</span>';
+      button.closest('.row').after(box);
+      const bar = box.querySelector('progress'), text = box.querySelector('span');
+      const timer = setInterval(async () => {
+        try {
+          const p = await api('/api/fetch-progress');
+          if (!p.running) return;
+          if (p.total) { bar.max = p.total; bar.value = p.done; } else bar.removeAttribute('value');  // not known yet
+          text.textContent = p.wait ? `${p.text} Waiting ${p.wait} s…` : p.text;
+        } catch (e) { /* the next poll will try again */ }
+      }, 1000);
+      return () => { clearInterval(timer); box.remove(); };
+    }
+
     async function sourceAction(button) {
       const service = button.dataset.download || button.closest('.source').dataset.service;
       const act = button.dataset.act, label = button.textContent, input = qs('#key-' + service);
@@ -1208,7 +1229,10 @@
           say('Key removed.');
         } else {
           const body = JSON.stringify({ states: service === 'brandmeister' ? [] : getSelectedStates() });
-          const { messages } = await api('/api/fetch/' + service, { method: 'PUT', body });
+          const stop = trackProgress(button);
+          let messages;
+          try { ({ messages } = await api('/api/fetch/' + service, { method: 'PUT', body })); }
+          finally { stop(); }
           messages.forEach(m => say(m.text, m.error));
           clearResults();
           await loadLists();

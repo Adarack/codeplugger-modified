@@ -113,19 +113,22 @@ def _get(client: httpx.Client, url: str) -> str:
     return resp.text
 
 
-def download(sleep=time.sleep) -> list[dict]:
+def download(sleep=time.sleep, progress=lambda done, total, text, wait=0.0: None) -> list[dict]:
     """
     NEDECN's repeaters, each with the talkgroups from its page when the page lists it.
     The page decides the callsign, offset and color code; the sheet gives the place.
     """
     headers = {"User-Agent": _USER_AGENT}
     with httpx.Client(timeout=30.0, follow_redirects=True, headers=headers) as client:
+        progress(0, 0, "NEDECN's repeater sheet")
         try:
             sheet = parse_sheet(_get(client, SHEET_URL))
         except httpx.HTTPError as e:
             raise NedecnError(f"Could not read NEDECN's repeater sheet ({e.__class__.__name__}). Try again later.")
         pages: dict[str, list[dict]] = {}
-        for url in dict.fromkeys(r["page"] for r in sheet if r["page"]):
+        urls = list(dict.fromkeys(r["page"] for r in sheet if r["page"]))
+        for i, url in enumerate(urls):
+            progress(i, len(urls), f"Repeater page {i + 1} of {len(urls)}")
             sleep(_PAUSE)
             try:
                 pages[url] = parse_page(_get(client, url))
