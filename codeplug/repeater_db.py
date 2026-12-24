@@ -176,6 +176,8 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     _add_column(conn, "repeaterbook_requests", "state")
     for table in ("repeaters", "uploaded_dmr"):  # the account that uploaded a row; none for a site's download
         _add_column(conn, table, "added_by", "INTEGER")
+    _add_column(conn, "users", "external_id", "TEXT")  # the Authentik account linked to this one
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external ON users(external_id)")
     for table in ("uploaded_dmr", "fetched_analog"):  # a repeater's own coordinates, when its list has them
         _add_column(conn, table, "lat", "REAL")
         _add_column(conn, table, "lon", "REAL")

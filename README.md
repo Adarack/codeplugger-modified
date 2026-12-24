@@ -273,6 +273,75 @@ page are refused.
 
 To turn sign-in off again, remove the setting: everything then belongs to the first admin's account again.
 
+### Signing in through Authentik and Traefik
+
+With `CODEPLUGGER_AUTH=proxy`, the app trusts the sign-in that [Authentik](https://goauthentik.io/) does in front of
+it, through Traefik's forward auth. `proxy+local` also keeps the app's own form, for example for when Authentik is
+down. Set these too:
+
+| Setting | What it is |
+|---|---|
+| `CODEPLUGGER_TRUSTED_PROXIES` | Traefik's address as the app sees it, such as `10.10.2.84`, or a network such as `172.20.0.0/16`. Comma-separated. |
+| `CODEPLUGGER_PROXY_SECRET` | A random secret of at least 24 characters (`openssl rand -hex 32`), which Traefik adds to each request. |
+| `CODEPLUGGER_ADMIN_GROUP` | Authentik group whose members are admins here. Default `codeplugger-admins`. |
+| `CODEPLUGGER_USER_GROUP` | Optional: only members of this group (or the admin group) get a new account. |
+| `CODEPLUGGER_LOGOUT_URL` | Optional: where Sign out goes to end the Authentik session, such as `https://codeplugger.example.org/outpost.goauthentik.io/sign_out`. |
+
+The app trusts Authentik's `X-authentik-*` headers only when a request comes from a trusted address **and** carries the
+secret in `X-CodePlugger-Proxy-Secret`, so someone reaching the app's port directly can't claim to be anyone. The app
+refuses to start trusting headers until both are set.
+
+Accounts: the first time someone signs in through Authentik, the app links them to the account with the same
+username, or else the same email, that isn't linked yet; otherwise it makes a new account. After that the link follows
+their Authentik account even if its username changes. Linking by username or email trusts Authentik's usernames and
+emails, so only let Authentik users you trust have the same name or email as an account here. To let people in, bind
+them (or a group) to the application in Authentik; anyone Authentik lets through gets an account unless
+`CODEPLUGGER_USER_GROUP` is set. Members of the admin group become admins; taking someone out of the group doesn't
+remove it here, which an admin does under Manage users. There an admin can also **Unlink** an account so the next
+Authentik sign-in links again. Disabled accounts are refused even when Authentik lets them through.
+
+In Authentik, make a Proxy Provider in **Forward auth (single application)** mode for the app's external address,
+an Application using it, and add it to the outpost Traefik asks. A Traefik dynamic configuration (file provider) then
+looks like this, with your own names and addresses:
+
+```yaml
+http:
+  middlewares:
+    authentik:
+      forwardAuth:
+        address: http://authentik-server:9000/outpost.goauthentik.io/auth/traefik
+        trustForwardHeader: true
+        authResponseHeaders:   # Traefik replaces these, so a browser can't send its own
+          - X-authentik-username
+          - X-authentik-email
+          - X-authentik-uid
+          - X-authentik-groups
+    codeplugger-secret:
+      headers:
+        customRequestHeaders:
+          X-CodePlugger-Proxy-Secret: "the same secret as CODEPLUGGER_PROXY_SECRET"
+  routers:
+    codeplugger:
+      rule: Host(`codeplugger.example.org`)
+      entryPoints: [websecure]
+      middlewares: [authentik, codeplugger-secret]
+      service: codeplugger
+      tls: {}
+    codeplugger-outpost:   # Authentik's own pages on the same host, without forward auth
+      rule: Host(`codeplugger.example.org`) && PathPrefix(`/outpost.goauthentik.io/`)
+      entryPoints: [websecure]
+      service: authentik
+      tls: {}
+  services:
+    codeplugger:
+      loadBalancer:
+        servers:
+          - url: http://unraid.example.lan:3103
+```
+
+Keep the secret out of version control (Traefik can read it from a file or the environment). Behind HTTPS the
+session cookie of `proxy+local` is marked Secure automatically, because Traefik sends `X-Forwarded-Proto: https`.
+
 ---
 
 ## CLI (for power users)

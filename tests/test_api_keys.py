@@ -568,7 +568,8 @@ def test_a_single_user_install_moves_into_the_owner_account(site):
     assert client.get("/api/settings").json()["dmr_id"] == 3100001
     assert client.get("/api/keys").json() == {"radioid": "saved", "repeaterbook": "saved", "brandmeister": ""}
     assert keys.get("repeaterbook") == "rbuapp_old"
-    assert client.get("/api/me").json() == {"id": 1, "username": "owner", "is_admin": True, "auth": "none"}
+    assert client.get("/api/me").json() == {"id": 1, "username": "owner", "is_admin": True, "auth": "none",
+                                            "has_password": False, "linked": False, "password_sign_in": False}
     client.delete("/api/keys/radioid")
     assert keys.get("radioid") == "" and keys.KEYS_PATH.exists()       # moved once; the file is left alone
     conn = repeater_db.get_connection()

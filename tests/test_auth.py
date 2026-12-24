@@ -73,7 +73,8 @@ def test_first_admin_needs_the_code_from_the_log_and_keeps_the_owners_settings_a
     short = c.put("/api/auth/setup", json={"code": code, "username": "admin", "password": "short"})
     assert short.status_code == 400 and "10 characters" in short.json()["detail"]
     assert c.put("/api/auth/setup", json={"code": code, "username": "admin", "password": PASSWORD}).status_code == 200
-    assert c.get("/api/me").json() == {"id": owner, "username": "admin", "is_admin": True, "auth": "local"}
+    assert c.get("/api/me").json() == {"id": owner, "username": "admin", "is_admin": True, "auth": "local",
+                                       "has_password": True, "linked": False, "password_sign_in": True}
     assert c.get("/api/settings").json()["dmr_id"] == 3100001
     assert c.get("/api/keys").json()["radioid"] == "saved"
     assert "Your API keys" in c.get("/").text

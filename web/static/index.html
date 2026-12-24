@@ -591,6 +591,7 @@
       border-radius: var(--radius); padding: 1.25rem 1.4rem; width: min(760px, calc(100vw - 2rem)); box-shadow: var(--shadow); }
     dialog.account.narrow { width: min(400px, calc(100vw - 2rem)); }
     dialog.account::backdrop { background: rgba(0,0,0,.6); }
+    dialog.account .error:empty { display: none; }
     dialog.account h2 { margin: 0 0 .6rem; font-size: 1.2rem; }
     dialog.account label { display: block; margin: .7rem 0 .25rem; font-size: .88rem; font-weight: 600; }
     dialog.account .dialog-actions { display: flex; gap: .6rem; justify-content: flex-end; margin-top: 1rem; }
@@ -639,7 +640,8 @@
   <dialog id="usersDialog" class="account" aria-labelledby="usersTitle">
     <h2 id="usersTitle">Manage users</h2>
     <p class="muted">Everyone shares the repeater lists. Settings and API keys belong to each account.
-      An email address lets a later Authentik sign-in find this account.</p>
+      An Authentik sign-in finds an account with the same username or email; people Authentik lets in get an account
+      of their own. Members of Authentik's admin group become admins here.</p>
     <table class="users-table">
       <thead><tr><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Admin</th><th scope="col">Disabled</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody id="usersBody"></tbody>
@@ -1844,12 +1846,14 @@
       qs('#whoName').textContent = me.username;
       qs('#whoAdmin').textContent = me.is_admin ? ' (admin)' : '';
       qs('#btnUsers').classList.toggle('hidden', !me.is_admin);
+      qs('#btnPassword').classList.toggle('hidden', !(me.password_sign_in && me.has_password));  // Authentik-only accounts have none
       qs('#accountBar').classList.remove('hidden');
     }
 
     qs('#btnSignOut').onclick = async () => {
-      try { await api('/api/auth/logout', { method: 'PUT' }); } catch (e) { /* signed out either way */ }
-      location.replace('/');
+      let out = {};
+      try { out = await api('/api/auth/logout', { method: 'PUT' }); } catch (e) { /* signed out either way */ }
+      location.replace(out.logout_url || '/');  // behind Authentik, end its session too
     };
 
     qs('#btnPassword').onclick = () => {
@@ -1875,6 +1879,13 @@
         const tr = document.createElement('tr');
         const name = document.createElement('td');
         name.textContent = u.username + (u.id === me.id ? ' (you)' : '');
+        if (u.linked) {
+          const tag = document.createElement('span');
+          tag.className = 'muted';
+          tag.textContent = ' · Authentik';
+          tag.title = 'Signs in through Authentik';
+          name.append(tag);
+        }
         const emailCell = document.createElement('td');
         const email = document.createElement('input');
         email.type = 'text'; email.value = u.email; email.maxLength = 254;
@@ -1903,6 +1914,15 @@
         del.onclick = () => {
           if (confirm(`Delete ${u.username}? Their settings and keys are deleted; lists they uploaded stay.`)) changeUser(u.id, null);
         };
+        if (u.linked) {
+          const unlink = document.createElement('button');
+          unlink.className = 'secondary icon'; unlink.textContent = 'Unlink';
+          unlink.title = 'The next Authentik sign-in links again by username or email, or makes a new account';
+          unlink.onclick = () => {
+            if (confirm(`Unlink ${u.username} from their Authentik account?`)) changeUser(u.id, { unlink: true });
+          };
+          actions.append(unlink);
+        }
         if (u.id !== me.id) actions.append(reset, del);
         tr.append(name, emailCell, flag('is_admin', 'Admin'), flag('disabled', 'Disabled'), actions);
         return tr;

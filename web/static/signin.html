@@ -33,9 +33,15 @@
 </head>
 <body>
   <main>
+    <section id="proxyNote" class="hidden">
+      <h1>CodePlugger Modified</h1>
+      <p id="proxyText">This app signs you in through Authentik. Open it at the address your admin gave you, which
+        asks Authentik first.</p>
+    </section>
     <form id="signIn" class="hidden" novalidate>
       <h1>CodePlugger Modified</h1>
       <p>Sign in to make codeplugs and use your saved keys.</p>
+      <p id="orAuthentik" class="hidden">Or open the app through Authentik to sign in there.</p>
       <label for="user">Username</label>
       <input id="user" autocomplete="username" required maxlength="64" autofocus>
       <label for="pass">Password</label>
@@ -84,8 +90,19 @@
       return put('/api/auth/setup', { code: qs('#code').value.trim(), username: qs('#newUser').value.trim(),
                                       password: qs('#newPass').value });
     });
-    fetch('/api/auth/status').then(r => r.json()).then(s => {
+    fetch('/api/auth/status').then(r => r.json()).then(async s => {
       if (s.signed_in) return location.replace('/');
+      if (s.mode.startsWith('proxy')) {
+        const p = await fetch('/api/auth/proxy-status').then(r => r.json()).catch(() => ({}));
+        if (p.authentik_user) {  // Authentik let them in, but this app's account is disabled or not allowed
+          qs('#proxyText').textContent = `Authentik signed you in as ${p.authentik_user}, but that account can't use `
+            + 'this app. Ask an admin of this app.';
+          qs('#proxyNote').classList.remove('hidden');
+          return;
+        }
+        if (s.mode === 'proxy') return qs('#proxyNote').classList.remove('hidden');
+        qs('#orAuthentik').classList.remove('hidden');
+      }
       const form = s.needs_setup ? qs('#setUp') : qs('#signIn');
       form.classList.remove('hidden');
       form.querySelector('input').focus();

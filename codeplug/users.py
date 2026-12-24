@@ -6,17 +6,29 @@ always been: every request belongs to one owner account, which holds the setting
 earlier versions kept for the whole app. "local" uses the app's own sign-in form (auth.py); admins
 add the other accounts. The owner becomes the first admin when one is set up.
 
+"proxy" trusts a sign-in done by Authentik in front of the app, through Traefik's forward auth: only
+from a trusted proxy address that also sends the shared secret, so nobody reaching the app's port
+directly can claim to be someone. Accounts are made on first visit, or linked to an existing account
+with the same username or email. "proxy+local" also keeps the app's own form.
+
 Repeater lists are shared by everyone. Settings and API keys belong to one account.
 """
 import contextvars
+import hmac
+import ipaddress
 import json
 import os
 import sqlite3
+from dataclasses import dataclass
 from http.cookies import CookieError, SimpleCookie
 
 from . import auth, repeater_db
 
-MODES = ("none", "local")
+MODES = ("none", "local", "proxy", "proxy+local")
+SECRET_HEADER = b"x-codeplugger-proxy-secret"
+# Authentik's forward-auth headers, which Traefik copies onto the request (lower case, as ASGI gives them)
+_USERNAME, _EMAIL, _UID, _GROUPS = (b"x-authentik-username", b"x-authentik-email", b"x-authentik-uid",
+                                    b"x-authentik-groups")
 OWNER_NAME = "owner"  # the account made from a single-user install; it can be renamed later
 ANONYMOUS = 0         # a request from someone not signed in: no settings, no keys
 
@@ -28,8 +40,129 @@ current: contextvars.ContextVar[int | None] = contextvars.ContextVar("codeplugge
 def mode() -> str:
     value = (os.environ.get("CODEPLUGGER_AUTH") or "none").strip().lower()
     if value not in MODES:
-        raise RuntimeError(f"CODEPLUGGER_AUTH={value!r} is not supported yet. Use one of: {', '.join(MODES)}.")
+        raise RuntimeError(f"CODEPLUGGER_AUTH={value!r} is not supported. Use one of: {', '.join(MODES)}.")
+    if value.startswith("proxy"):
+        proxy_settings()  # refuse to start trusting headers with a half-made setup
     return value
+
+
+def local_sign_in() -> bool:
+    return mode() in ("local", "proxy+local")
+
+
+@dataclass(frozen=True)
+class ProxySettings:
+    networks: tuple
+    secret: str
+    admin_group: str
+    user_group: str
+    logout_url: str
+
+
+def proxy_settings() -> ProxySettings:
+    """The proxy setup, from the environment. Raises RuntimeError when it can't be trusted safely."""
+    networks = []
+    for part in os.environ.get("CODEPLUGGER_TRUSTED_PROXIES", "").replace(" ", ",").split(","):
+        if part:
+            try:
+                networks.append(ipaddress.ip_network(part, strict=False))
+            except ValueError:
+                raise RuntimeError(f"CODEPLUGGER_TRUSTED_PROXIES: {part!r} is not an address or network.")
+    if not networks:
+        raise RuntimeError("CODEPLUGGER_TRUSTED_PROXIES must list the proxy's address, such as 10.10.2.84.")
+    secret = os.environ.get("CODEPLUGGER_PROXY_SECRET", "").strip()
+    if len(secret) < 24:
+        raise RuntimeError("CODEPLUGGER_PROXY_SECRET must be at least 24 characters, and the proxy must send it "
+                           "in the X-CodePlugger-Proxy-Secret header.")
+    return ProxySettings(tuple(networks), secret,
+                         os.environ.get("CODEPLUGGER_ADMIN_GROUP", "codeplugger-admins").strip(),
+                         os.environ.get("CODEPLUGGER_USER_GROUP", "").strip(),
+                         os.environ.get("CODEPLUGGER_LOGOUT_URL", "").strip())
+
+
+@dataclass(frozen=True)
+class ProxyUser:
+    username: str
+    email: str
+    external_id: str
+    groups: frozenset
+
+
+def _headers(scope) -> dict:
+    found: dict = {}
+    for name, value in scope.get("headers", []):
+        found.setdefault(name, value.decode("utf-8", "replace").strip())
+    return found
+
+
+def proxy_user(scope) -> ProxyUser | None:
+    """The person Authentik signed in, if this request came through the trusted proxy with its secret."""
+    if not mode().startswith("proxy"):
+        return None
+    settings = proxy_settings()
+    try:
+        address = ipaddress.ip_address((scope.get("client") or ("", 0))[0])
+    except ValueError:
+        return None
+    if not any(address in net for net in settings.networks):
+        return None
+    headers = _headers(scope)
+    if not hmac.compare_digest(headers.get(SECRET_HEADER, "").encode(), settings.secret.encode()):
+        return None
+    username = headers.get(_USERNAME, "")
+    if not username or len(username) > 150:
+        return None
+    groups = frozenset(g.strip() for g in headers.get(_GROUPS, "").split("|") if g.strip())
+    return ProxyUser(username, headers.get(_EMAIL, "")[:254], "authentik:" + (headers.get(_UID) or username)[:200],
+                     groups)
+
+
+def _free_username(conn: sqlite3.Connection, wanted: str) -> str:
+    base = "".join(c if c.isalnum() or c in "._@-" else "_" for c in wanted).strip("._@-")[:60] or "user"
+    name, n = base, 1
+    while conn.execute("SELECT 1 FROM users WHERE username = ?", (name,)).fetchone():
+        n += 1
+        name = f"{base}-{n}"
+    return name
+
+
+def account_for(conn: sqlite3.Connection, person: ProxyUser) -> int | None:
+    """
+    The account for someone Authentik signed in: the one linked to them, else an unlinked account with the
+    same username, else one with the same email, else a new one. None when they may not use the app.
+    Members of the admin group become admins; leaving the group doesn't remove it (an admin does).
+    """
+    settings = proxy_settings()
+    admin = bool(settings.admin_group) and settings.admin_group in person.groups
+    row = conn.execute("SELECT id, disabled, is_admin FROM users WHERE external_id = ?", (person.external_id,)).fetchone()
+    if row is None:
+        for column, value in (("username", person.username), ("email", person.email)):
+            if value:
+                row = conn.execute(f"SELECT id, disabled, is_admin FROM users WHERE {column} = ? "
+                                   "AND external_id IS NULL ORDER BY id LIMIT 1", (value,)).fetchone()
+                if row:
+                    with conn:  # an account without an email takes Authentik's
+                        conn.execute("UPDATE users SET external_id = ?, email = COALESCE(email, NULLIF(?, '')) "
+                                     "WHERE id = ?", (person.external_id, person.email, row["id"]))
+                    break
+    if row is None:
+        if settings.user_group and settings.user_group not in person.groups and not admin:
+            return None
+        with conn:
+            try:
+                return conn.execute(
+                    "INSERT INTO users (username, email, is_admin, source, external_id) VALUES (?, ?, ?, 'authentik', ?)",
+                    (_free_username(conn, person.username), person.email or None, int(admin),
+                     person.external_id)).lastrowid
+            except sqlite3.IntegrityError:  # another request made it at the same moment
+                row = conn.execute("SELECT id, disabled, is_admin FROM users WHERE external_id = ?",
+                                   (person.external_id,)).fetchone()
+    if row is None or row["disabled"]:
+        return None
+    if admin and not row["is_admin"]:
+        with conn:
+            conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (row["id"],))
+    return row["id"]
 
 
 def owner_id(conn: sqlite3.Connection) -> int:
@@ -90,9 +223,22 @@ def session_token(scope: dict) -> str:
 
 
 def for_request(scope: dict) -> int:
-    """Which account a request belongs to: with sign-in off, the owner's; otherwise its session's, or ANONYMOUS."""
-    if mode() == "none":
+    """
+    Which account a request belongs to: with sign-in off, the owner's; otherwise the person the trusted
+    proxy signed in, or with the app's own form the session's; or ANONYMOUS.
+    """
+    current_mode = mode()
+    if current_mode == "none":
         return user_id()
+    if current_mode.startswith("proxy"):
+        if person := proxy_user(scope):
+            conn = repeater_db.get_connection()
+            try:
+                return account_for(conn, person) or ANONYMOUS
+            finally:
+                conn.close()
+        if current_mode == "proxy":
+            return ANONYMOUS
     token = session_token(scope)
     if not token:
         return ANONYMOUS
@@ -113,7 +259,8 @@ def is_admin(uid: int) -> bool:
 
 
 def get(conn: sqlite3.Connection, uid: int) -> dict | None:
-    row = conn.execute("SELECT id, username, email, is_admin, disabled, source FROM users WHERE id = ?", (uid,)).fetchone()
+    row = conn.execute("SELECT id, username, email, is_admin, disabled, source, external_id, "
+                       "password_hash IS NOT NULL AS has_password FROM users WHERE id = ?", (uid,)).fetchone()
     return dict(row) if row else None
 
 
@@ -125,9 +272,10 @@ class AccountError(ValueError):
 
 def accounts(conn: sqlite3.Connection) -> list[dict]:
     return [{**dict(r), "is_admin": bool(r["is_admin"]), "disabled": bool(r["disabled"]),
-             "has_password": bool(r["has_password"])} for r in conn.execute(
+             "has_password": bool(r["has_password"]), "linked": bool(r["linked"])} for r in conn.execute(
         "SELECT id, username, COALESCE(email, '') AS email, is_admin, disabled, source, created_at, "
-        "password_hash IS NOT NULL AS has_password FROM users ORDER BY username COLLATE NOCASE")]
+        "password_hash IS NOT NULL AS has_password, external_id IS NOT NULL AS linked "
+        "FROM users ORDER BY username COLLATE NOCASE")]
 
 
 def needs_setup(conn: sqlite3.Connection) -> bool:
@@ -179,7 +327,8 @@ def create(conn: sqlite3.Connection, username: str, password: str, is_admin: boo
 
 
 def update(conn: sqlite3.Connection, uid: int, actor: int, *, is_admin: bool | None = None,
-           disabled: bool | None = None, email: str | None = None, password: str | None = None) -> None:
+           disabled: bool | None = None, email: str | None = None, password: str | None = None,
+           unlink: bool | None = None) -> None:
     """An admin's change to an account. Never leaves the app without an active admin."""
     if not get(conn, uid):
         raise AccountError("No such account.")
@@ -200,6 +349,8 @@ def update(conn: sqlite3.Connection, uid: int, actor: int, *, is_admin: bool | N
             conn.execute("UPDATE users SET email = ? WHERE id = ?", (email.strip() or None, uid))
         if password is not None:
             conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (auth.hash_password(password), uid))
+        if unlink:  # the next Authentik sign-in links again by username or email, or makes a new account
+            conn.execute("UPDATE users SET external_id = NULL WHERE id = ?", (uid,))
     if disabled or password is not None:
         auth.end_sessions(conn, uid)  # a disabled account or a reset password signs out everywhere
 
