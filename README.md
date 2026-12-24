@@ -426,6 +426,24 @@ If your CPS build has no DMR ID import option, open the Radio ID list and set
 entry 1 to your DMR ID and your callsign by hand, then import channels and
 zones again.
 
+### WaveX firmware
+
+If your DM-32 runs [WaveX](https://wavexradio.com/dm32/) (free, open-source custom
+firmware), choose **WaveX CPS** next to *For* before generating. The ZIP then holds
+the files the [WaveX CPS](https://wavexradio.com/dm32/cps) imports, in the layout WaveX
+writes itself:
+
+| File | Contents |
+|------|----------|
+| `wavex_channels.csv` | Every zone's channels, one row each, with the zone in the first column. DMR channels carry the talk group by number. |
+| `wavex_talk_groups.csv` | Talk group names (WaveX's *PC talk groups*), one for each number, without the network prefix |
+| `wavex_dmr_ids.csv` | Only with saved contacts: the people, as a RadioID user list for WaveX's DMR ID database |
+
+Within WaveX's limits: channel names are cut to 14 characters even when a longer name
+length is saved, and talk group names to 12. Import the files together, after reading
+the radio. Your DMR ID is not in them: channels use the radio's own, set in the WaveX
+CPS. The choice is remembered for each account; Baofeng's CPS stays the default.
+
 ---
 
 ## Features
