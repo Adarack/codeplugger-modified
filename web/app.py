@@ -43,7 +43,8 @@ app = FastAPI(title="CodePlugger Modified")
 
 
 # Open to someone not signed in: the sign-in page and what it needs.
-_PUBLIC = ("/", "/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/setup", "/api/auth/logout")
+_PUBLIC = ("/", "/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/setup", "/api/auth/logout",
+           "/api/auth/proxy-status")
 
 
 def _header(scope, name: bytes) -> str:
@@ -266,11 +267,18 @@ class AccountChange(BaseModel):
     disabled: Optional[bool] = None
     email: Optional[str] = Field(default=None, max_length=254)
     password: Optional[str] = Field(default=None, min_length=1, max_length=auth.MAX_PASSWORD)
+    unlink: Optional[bool] = None
 
 
 def _sign_in_on():
     if users.mode() == "none":
         raise HTTPException(status_code=409, detail="Sign-in is off. Set CODEPLUGGER_AUTH=local to use accounts.")
+
+
+def _form_on():
+    _sign_in_on()
+    if not users.local_sign_in():
+        raise HTTPException(status_code=409, detail="This app signs people in through Authentik, not with a password here.")
 
 
 def _admin() -> int:
@@ -304,15 +312,22 @@ def auth_status():
     mode = users.mode()
     if mode == "none":
         return {"mode": mode, "signed_in": True, "needs_setup": False}
-    setup = _with_db(users.needs_setup)
+    setup = users.local_sign_in() and _with_db(users.needs_setup)
     if setup:
         auth.setup_code()  # printed to the server's log
     return {"mode": mode, "signed_in": users.user_id() != users.ANONYMOUS, "needs_setup": setup}
 
 
+@app.get("/api/auth/proxy-status")
+def proxy_status(request: Request):
+    """For the sign-in page: whether Authentik signed someone in who may not use this app."""
+    person = users.proxy_user(request.scope) if users.mode().startswith("proxy") else None
+    return {"authentik_user": person.username if person and users.user_id() == users.ANONYMOUS else ""}
+
+
 @app.put("/api/auth/setup")
 def set_up(req: SetUp, request: Request, response: Response):
-    _sign_in_on()
+    _form_on()
     if not auth.check_setup_code(req.code):
         raise HTTPException(status_code=403, detail="That setup code is not right. It is in the server's log.")
     uid = _with_db(lambda conn: users.set_up_first_admin(conn, req.username.strip(), req.password))
@@ -323,7 +338,7 @@ def set_up(req: SetUp, request: Request, response: Response):
 
 @app.put("/api/auth/login")
 def log_in(req: SignIn, request: Request, response: Response):
-    _sign_in_on()
+    _form_on()
     name, address = req.username.strip(), request.client.host if request.client else ""
     if wait := auth.blocked_for(name, address):
         raise HTTPException(status_code=429, detail=f"Too many failed sign-ins. Try again in {max(1, round(wait / 60))} min.")
@@ -341,12 +356,14 @@ def log_out(request: Request, response: Response):
     if token := request.cookies.get(auth.COOKIE):
         _with_db(lambda conn: auth.end_session(conn, token))
     response.delete_cookie(auth.COOKIE, path="/")
-    return {"ok": True}
+    # Behind Authentik, its own session must end too, or the next page load signs straight back in.
+    url = users.proxy_settings().logout_url if users.mode().startswith("proxy") else ""
+    return {"ok": True, "logout_url": url}
 
 
 @app.put("/api/auth/password")
 def change_password(req: NewPassword, request: Request):
-    _sign_in_on()
+    _form_on()
     uid = users.user_id()
     keep = request.cookies.get(auth.COOKIE, "")
     _with_db(lambda conn: users.change_own_password(conn, uid, req.current, req.new, keep))
@@ -656,8 +673,10 @@ def who_am_i():
         me = users.get(conn, users.user_id()) or {}
     finally:
         conn.close()
+    mode = users.mode()
     return {"id": me.get("id"), "username": me.get("username", ""), "is_admin": bool(me.get("is_admin")),
-            "auth": users.mode()}
+            "auth": mode, "has_password": bool(me.get("has_password")), "linked": bool(me.get("external_id")),
+            "password_sign_in": mode != "none" and users.local_sign_in()}
 
 
 @app.get("/api/keys")
