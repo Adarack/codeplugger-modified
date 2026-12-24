@@ -292,8 +292,8 @@ def test_towns_match_whatever_their_capitals():
                      color_code=1, network="BrandMeister", status="on-air", talkgroups=[Talkgroup(id=91, timeslot=1)])
             for town, f in (("OTIS", 447.9375), ("Otis", 448.9375), ("Otis", 449.9375))]
     zones = [z.name for z in CodeplugBuilder(CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="")).build(reps).zones]
-    assert zones == ["OTIS447 BM", "Otis448 BM", "Otis449 BM"]
-    assert _analog_names([{"city": "OTIS", "rx": 146.4}, {"city": "Otis", "rx": 447.1}]) == ["OTIS146", "Otis447"]
+    assert zones == ["Otis447 BM", "Otis448 BM", "Otis449 BM"]
+    assert _analog_names([{"city": "OTIS", "rx": 146.4}, {"city": "Otis", "rx": 447.1}]) == ["Otis146", "Otis447"]
 
 
 def test_listings_sharing_a_channel_are_flagged(monkeypatch):
