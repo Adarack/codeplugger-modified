@@ -662,6 +662,10 @@ def test_country_names_match_loosely():
     assert continent_of("Korea, Republic of") == continent_of("South Korea") == "Asia"
     assert continent_of("Germany") == "Europe" and continent_of("Brazil") == "South America"
     assert continent_of("Atlantis") == "" and continent_of("") == ""
+    # RadioID's own spellings, seen in its user list on 2026-12-24
+    assert [continent_of(n) for n in ("Argentina Republic", "Bosnia and Hercegovina", "Luxemburg", "U.S. Virgin Islands",
+                                      "Aaland Islands", "Swasiland", "Mauretania", "Ascension Island")] == \
+        ["South America", "Europe", "Europe", "North America", "Europe", "Africa", "Africa", "Africa"]
     assert len(CONTINENTS) == 6
 
 
