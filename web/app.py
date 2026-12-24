@@ -35,7 +35,7 @@ from typing import List, Literal, Optional
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import auth, fetchers, keys, nedecn, places, repeater_db, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start
+from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start, town_name
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
@@ -462,7 +462,7 @@ def lookup_user(req: LookupUserRequest):
 def _city_abbrev(city: str, max_len: int = 12) -> str:
     """Strip punctuation/spaces from a city name, truncate to max_len."""
     import re
-    return re.sub(r"['\-\. ]", "", city)[:max_len]
+    return re.sub(r"['\-\. ]", "", town_name(city))[:max_len]
 
 
 _freq_start = freq_start

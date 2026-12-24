@@ -53,10 +53,29 @@ _STATE_ABBREV: dict[str, str] = {
 }
 
 
+# Towns whose names are too long to read once cut to fit, and the short form people use.
+SHORT_TOWNS: dict[str, str] = {
+    "northampton": "NoHo",
+}
+
+
+def town_name(city: str) -> str:
+    """
+    The town as it should read on the radio: "OTIS" becomes "Otis" (some lists use all capitals),
+    and a town in SHORT_TOWNS becomes its short form ("Northampton" is "NoHo").
+    Short capitals such as "NYC" are left alone.
+    """
+    words = []
+    for word in re.split(r"(\W+)", city.strip()):
+        if len(word) > 3 and word.isalpha() and word.isupper():
+            word = word.capitalize()
+        words.append(SHORT_TOWNS.get(word.casefold(), word))
+    return "".join(words)
+
+
 def _city_abbrev(city: str, max_len: int = 9) -> str:
     """Produce a city abbreviation ≤ max_len chars (strip spaces/punctuation)."""
-    # Remove common noise words and punctuation
-    clean = re.sub(r"['\-\. ]", "", city)
+    clean = re.sub(r"['\-\. ]", "", town_name(city))
     return clean[:max_len]
 
 

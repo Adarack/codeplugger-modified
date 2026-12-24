@@ -124,7 +124,7 @@ def test_codeplug_uses_each_networks_own_names():
     assert {("NE World", 1, "Group Call"), ("NE Parrot", 9998, "Group Call"), ("NE NewEng", 3181, "Group Call"),
             ("NE MA 3125", 3125, "Group Call"), ("NE SKYWARN", 759, "Group Call")} <= contacts
     assert ("BM Parrot", 9998, "Private Call") in contacts
-    assert [z.name for z in plug.zones] == ["Northampton NE", "Otis BM"]
+    assert [z.name for z in plug.zones] == ["NoHo NE", "Otis BM"]
     ne_zone = next(z for z in plug.zones if z.name.endswith("NE"))
     assert not any("Disc" in ch for ch in ne_zone.channels)            # no BrandMeister disconnect on NEDECN
     assert any("Disc" in ch for ch in plug.zones[1].channels)
