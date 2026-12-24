@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, fetchers, keys, nedecn, places, repeater_db, user_lists, users
+from codeplug import auth, continents, fetchers, keys, nedecn, places, repeater_db, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start, town_name
 from codeplug.defaults import network_groups
@@ -226,6 +226,7 @@ class GenerateRequest(BaseModel):
     initials: str
     name_length: int = Field(default=12, ge=8, le=16)  # characters in channel, zone and talkgroup names
     include_contacts: bool = False  # add saved contacts for these states
+    contact_continents: List[str] = Field(default=[], max_length=6)  # and saved contacts on these continents
     export: Literal["both", "digital", "analog"] = "both"
     # factory: the files Baofeng's CPS imports. wavex: the files the WaveX CPS imports (custom firmware)
     firmware: Literal["factory", "wavex"] = "factory"
@@ -581,13 +582,15 @@ def list_data():
     conn = repeater_db.get_connection()
     try:
         lists = repeater_db.list_uploads(conn)
+        people = repeater_db.contacts_by_continent(conn)
     finally:
         conn.close()
     for entry in lists:
         for row in entry["per_state"]:
             row["mine"] = row["added_by"] is not None and row["added_by"] == uid
             row["can_delete"] = admin or row["mine"]
-    return {"lists": lists, "stale_days": repeater_db.STALE_DAYS}
+    return {"lists": lists, "stale_days": repeater_db.STALE_DAYS, "continents": list(continents.CONTINENTS),
+            "contacts_by_continent": {c: people.get(c, 0) for c in continents.CONTINENTS}}
 
 
 @app.put("/api/data")
@@ -652,6 +655,7 @@ class KeyInput(BaseModel):
 
 class FetchInput(BaseModel):
     states: List[str] = Field(default=[], max_length=fetchers.MAX_STATES)
+    continents: List[str] = Field(default=[], max_length=len(continents.CONTINENTS))  # RadioID contacts only
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister")
@@ -717,7 +721,14 @@ def fetch_data(service: str, req: FetchInput):
     if service not in _DOWNLOADS:
         raise HTTPException(status_code=404, detail="No such service")
     states = list(dict.fromkeys(req.states))
-    if service != "brandmeister" and not states:
+    chosen = list(dict.fromkeys(req.continents))
+    if not set(chosen) <= set(continents.CONTINENTS):
+        raise HTTPException(status_code=400, detail="Unknown continent")
+    if chosen and service != "radioid_contacts":
+        raise HTTPException(status_code=400, detail="Only contacts can be downloaded by continent.")
+    if chosen:
+        states = []
+    elif service != "brandmeister" and not states:
         raise HTTPException(status_code=400, detail="Add at least one state in step 2 first.")
     if not set(states) <= set(fetchers._FIPS):
         raise HTTPException(status_code=400, detail="Unknown state")
@@ -730,6 +741,8 @@ def fetch_data(service: str, req: FetchInput):
             return {"messages": fetchers.fetch_brandmeister(_report)}
         if service == "nedecn":
             return {"messages": _fetch_nedecn()}
+        if chosen:
+            return {"messages": fetchers.fetch_continents(chosen, _report)}
         return {"messages": fetchers.fetch_states(service, states, _report)}
     except fetchers.FetchError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -986,6 +999,9 @@ def generate(req: GenerateRequest):
     elif req.export == "analog":
         req.selected_repeaters, req.hotspot_tg_ids, req.manual_hotspot_tgs = [], [], []
         req.include_contacts = False
+        req.contact_continents = []
+    if not set(req.contact_continents) <= set(continents.CONTINENTS):
+        raise HTTPException(status_code=400, detail="Unknown continent")
 
     # Read repeaters by state again (mirrors search endpoint)
     seen: set[str] = set()
@@ -1248,12 +1264,20 @@ def generate(req: GenerateRequest):
     if warnings:
         print("[generate] warnings:", warnings)
 
-    if req.include_contacts:
+    if req.include_contacts or req.contact_continents:
         conn = repeater_db.get_connection()
         try:
-            codeplug.address_book = repeater_db.saved_contacts(conn, unique_states)
+            people = repeater_db.saved_contacts(conn, unique_states if req.include_contacts else [],
+                                                req.contact_continents)
         finally:
             conn.close()
+        # More than the radio holds: your states first, then your country, then your continent, then the rest
+        limit = csv_export.WAVEX_CONTACTS if req.firmware == "wavex" else csv_export.FACTORY_CONTACTS
+        home, mine = {s.lower() for s in unique_states}, continents.continent_of(req.country)
+        people.sort(key=lambda p: ((p["state"] or "").lower() not in home,
+                                   (p["country"] or "").lower() != req.country.lower(),
+                                   continents.continent_of(p["country"] or "") != mine))
+        codeplug.address_book, codeplug.address_book_left_out = people[:limit], max(0, len(people) - limit)
 
     # The server's local time (TZ in the compose file), in the README and the file name
     now = datetime.now()
