@@ -736,7 +736,9 @@ def test_more_contacts_than_the_radio_holds(site, monkeypatch):
     ids = [r["ID"] for r in csv.DictReader(io.StringIO(z.read("digital_contacts.csv").decode()))]
     assert ids == ["1234567", "1234568", "3020001"]  # Vermont, then the United States, then North America
     assert "3 more people were chosen, but the radio holds 3" in z.read("README.txt").decode()
-    z = contacts_zip({**GEN, "contact_continents": ["North America", "Europe", "Oceania"], "firmware": "wavex"})
+    z = contacts_zip({**GEN, "contact_continents": ["North America", "Europe", "Oceania"], "firmware": "wavex",
+                      "wavex_project": {"format": "wavex-dm32-channel-manager", "version": 1,
+                                        "identity": {"call": "KQ9I", "dmrId": 3179879}}})
     rows = list(csv.DictReader(io.StringIO(z.read("wavex_dmr_ids.csv").decode())))
     assert [r["Radio ID"] for r in rows][:2] == ["1234567", "1234568"] and len(rows) == 4
     assert "2 more people were chosen, but the radio holds 4" in z.read("README.txt").decode()
