@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT))
 # Resolve static dir — works in both dev and PyInstaller frozen builds
 from codeplug.paths import ROOT as _PKG_ROOT
 
+import functools
+import json
 import threading
 import time
 from datetime import datetime
@@ -230,6 +232,10 @@ class GenerateRequest(BaseModel):
     export: Literal["both", "digital", "analog"] = "both"
     # factory: the files Baofeng's CPS imports. wavex: the files the WaveX CPS imports (custom firmware)
     firmware: Literal["factory", "wavex"] = "factory"
+    # WaveX: the project the user saved from their radio in the WaveX CPS (Backups > Save project).
+    # The export puts the codeplug in it, so their call sign, DMR ID and settings stay as they are.
+    wavex_project: Optional[dict] = None
+    wavex_add_dmr_contacts: bool = False  # and add the codeplug's talk groups to the radio's DMR contacts
 
 
 # ---------------------------------------------------------------------------
@@ -993,6 +999,17 @@ def generate(req: GenerateRequest):
         raise HTTPException(status_code=400, detail="Initials required")
     if req.firmware == "wavex":  # WaveX keeps 14 characters of a channel name
         req.name_length = min(req.name_length, csv_export.WAVEX_CHANNEL_NAME_LEN)
+        if req.wavex_project is None:
+            raise HTTPException(status_code=400, detail="Choose your WaveX project file: in the WaveX CPS, read "
+                                "your radio, then Backups > Save project.")
+        if len(json.dumps(req.wavex_project)) > csv_export.WAVEX_PROJECT_MAX:
+            raise HTTPException(status_code=400, detail="That WaveX project file is too big.")
+        try:
+            csv_export.check_wavex_project(req.wavex_project)
+        except csv_export.WaveXProjectError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    else:
+        req.wavex_project = None
     # Leave out whatever the chosen export does not include.
     if req.export == "digital":
         req.selected_analog = []
@@ -1281,7 +1298,11 @@ def generate(req: GenerateRequest):
 
     # The server's local time (TZ in the compose file), in the README and the file name
     now = datetime.now()
-    write = csv_export.write_wavex_zip if req.firmware == "wavex" else csv_export.write_zip
+    if req.firmware == "wavex":
+        write = functools.partial(csv_export.write_wavex_zip, project=req.wavex_project,
+                                  add_dmr_contacts=req.wavex_add_dmr_contacts)
+    else:
+        write = csv_export.write_zip
     zip_bytes = write(
         codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog),
         generated=now.strftime("%Y-%m-%d %H:%M"), credit_nedecn=any(r.nedecn == "listed" for r in repeaters))
