@@ -452,3 +452,188 @@ def write_to_directory(codeplug: Codeplug, directory: str) -> None:
         with open(path, "w", newline="") as f:
             f.write(content)
         print(f"  Wrote {path}")
+
+
+# ---------------------------------------------------------------------------
+# WaveX (custom DM-32 firmware, https://wavexradio.com/dm32/). Its CPS at
+# wavexradio.com/dm32/cps imports these files: the layouts are the ones WaveX writes
+# itself (wx-core.js, exportWaveX and the readers it detects files by).
+# ---------------------------------------------------------------------------
+
+WAVEX_CHANNEL_NAME_LEN = 14   # WaveX's LIM.chName
+WAVEX_ZONE_NAME_LEN = 16      # LIM.zoneName
+WAVEX_TG_NAME_LEN = 12        # LIM.tgnName
+WAVEX_TG_NAMES = 511          # LIM.tgnN
+WAVEX_ZONES = 128             # LIM.zones
+WAVEX_CHANNELS = 4000         # LIM.recs
+
+WAVEX_CHANNEL_HEADERS = ["Zone", "Name", "RX MHz", "TX MHz", "Mode", "Wide", "RX tone", "TX tone",
+                         "TG / ID", "Call", "CC", "TS", "RX list", "SQ", "Power", "Scan skip"]
+WAVEX_TG_NAME_HEADERS = ["Type", "Decimal", "Alpha Tag"]
+WAVEX_ID_HEADERS = ["Radio ID", "Callsign", "First Name", "Last Name", "City", "State", "Country"]
+
+
+def _wavex_freq(mhz: float) -> str:
+    """As WaveX writes them: four decimals at least, six at most ("146.5200", "449.93750")."""
+    text = f"{mhz:.6f}"
+    while text[-1] == "0" and len(text.split(".")[1]) > 4:
+        text = text[:-1]
+    return text
+
+
+def _wavex_tone(tone: str) -> str:
+    """The factory CPS's "None" / "100.0" / "D023N" as WaveX writes them: "" / "100.0" / "D023N"."""
+    tone = (tone or "").strip()
+    return "" if tone.casefold() in ("", "none", "off") else tone
+
+
+def _without_network(name: str) -> str:
+    """'BM World' -> 'World': on WaveX a talk group's name goes with its number on every network."""
+    first, _, rest = name.partition(" ")
+    return rest if rest and first.isupper() and len(first) <= 3 else name
+
+
+def write_wavex_channels_csv(codeplug: Codeplug) -> str:
+    """Every zone's channels, one row each, in the WaveX CSV layout (Zone first)."""
+    contacts = {c.name: c for c in codeplug.contacts}
+    channels = {ch.name: ch for ch in codeplug.channels}
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(WAVEX_CHANNEL_HEADERS)
+    placed = set()
+    rows = [(z.name, name) for z in codeplug.zones for name in z.channels]
+    rows += [("", ch.name) for ch in codeplug.channels if not any(ch.name in z.channels for z in codeplug.zones)]
+    for zone, name in rows:
+        ch = channels.get(name)
+        if ch is None:
+            continue
+        placed.add(name)
+        tx = "" if round(ch.tx_freq, 6) == round(ch.rx_freq, 6) else _wavex_freq(ch.tx_freq)
+        power = ch.power if ch.power in ("Low", "Mid", "High") else "High"
+        if ch.channel_type == "Digital":
+            c = contacts.get(ch.tx_contact)
+            tg, call = (c.dmr_id, "Private" if c.call_type == "Private Call" else "Group") if c else ("", "Group")
+            row = [zone, ch.name, _wavex_freq(ch.rx_freq), tx, "DMR", "N", "", "", tg, call,
+                   ch.color_code, ch.timeslot, 0, "", power, ""]
+        else:
+            row = [zone, ch.name, _wavex_freq(ch.rx_freq), tx, "FM", "W", _wavex_tone(ch.ctcss_decode),
+                   _wavex_tone(ch.ctcss_encode), "", "", "", "", "", "", power, ""]
+        w.writerow(row)
+    return buf.getvalue()
+
+
+def write_wavex_tg_names_csv(codeplug: Codeplug) -> str:
+    """
+    Talk group names (WaveX's "PC talk groups"): one name for each number, 12 characters,
+    without the network prefix. The first channel's talk group wins a number two networks share.
+    """
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(WAVEX_TG_NAME_HEADERS)
+    seen, written = set(), 0
+    for c in codeplug.contacts:
+        if c.call_type != "Group Call" or c.dmr_id in seen or written >= WAVEX_TG_NAMES:
+            continue
+        seen.add(c.dmr_id)
+        name = _without_network(c.name)[:WAVEX_TG_NAME_LEN].rstrip()
+        if name != str(c.dmr_id):  # a "name" that is only the number tells the radio nothing
+            w.writerow(["DMR", c.dmr_id, name])
+            written += 1
+    return buf.getvalue()
+
+
+def write_wavex_ids_csv(codeplug: Codeplug) -> str:
+    """The address book as a RadioID user list, which WaveX loads into its DMR ID database."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(WAVEX_ID_HEADERS)
+    for p in codeplug.address_book:
+        first, _, last = str(p.get("name") or "").strip().partition(" ")
+        w.writerow([p["radio_id"], str(p.get("callsign") or "").upper(), first, last.strip(),
+                    *(str(p.get(k) or "") for k in ("city", "state", "country"))])
+    return buf.getvalue()
+
+
+def wavex_problems(codeplug: Codeplug) -> list[str]:
+    """What the radio could not hold, in words for the README (empty when everything fits)."""
+    out = []
+    if len(codeplug.zones) > WAVEX_ZONES:
+        out.append(f"{len(codeplug.zones)} zones: WaveX holds {WAVEX_ZONES}.")
+    if len(codeplug.channels) > WAVEX_CHANNELS:
+        out.append(f"{len(codeplug.channels)} channels: WaveX holds {WAVEX_CHANNELS}.")
+    groups = {c.dmr_id for c in codeplug.contacts if c.call_type == "Group Call"}
+    if len(groups) > WAVEX_TG_NAMES:
+        out.append(f"{len(groups)} talk groups: WaveX keeps names for {WAVEX_TG_NAMES}; the rest show as numbers.")
+    return out
+
+
+def write_wavex_readme(codeplug: Codeplug, generated: str = "") -> str:
+    files = ["wavex_channels.csv       zones and channels"]
+    if any(c.call_type == "Group Call" for c in codeplug.contacts):
+        files.append("wavex_talk_groups.csv    talk group names")
+    if codeplug.address_book:
+        files.append("wavex_dmr_ids.csv        people by DMR ID (the DMR ID database)")
+    digital = sum(ch.channel_type == "Digital" for ch in codeplug.channels)
+    lines = [
+        "CodePlugger Modified — WaveX Codeplug Import Instructions",
+        *([f"Generated {generated}"] if generated else []),
+        "=" * 57,
+        "",
+        f"For a Baofeng DM-32 running WaveX 1.4.1 or newer. {len(codeplug.zones)} zones, "
+        f"{len(codeplug.channels)} channels ({digital} DMR, {len(codeplug.channels) - digital} FM).",
+        "",
+        "FILES",
+        "-----",
+        *("  " + f for f in files),
+        "",
+        "IMPORT",
+        "------",
+        "1. On the radio: Settings > Scan & more > Cable = PC link. Plug in the",
+        "   programming cable and close Baofeng's CPS and CHIRP.",
+        "2. In Chrome or Edge, open https://wavexradio.com/dm32/cps and connect.",
+        "3. Read the radio first, so the CPS starts from what it holds.",
+        "4. Import all the files above together (choose them at once), check the",
+        "   preview, then write to the radio.",
+        f"5. Your DMR ID is not in these files: set {codeplug.radio_id or 'it'}"
+        f"{' (' + codeplug.radio_name + ')' if codeplug.radio_name else ''} in the CPS",
+        "   (Contacts and IDs) if the radio does not have it yet. Channels use the",
+        "   radio's own ID.",
+        "",
+        "NOTES",
+        "-----",
+        f"- Channel names are at most {WAVEX_CHANNEL_NAME_LEN} characters and talk group names "
+        f"{WAVEX_TG_NAME_LEN}, as WaveX keeps them.",
+        "- Talk group names leave out the network (BM, NE ...): on WaveX a name",
+        "  goes with the number on every network. The zone names keep it.",
+        "- The zones Baofeng's firmware left on the radio stay as WaveX's read-only",
+        "  \"old\" zones; Settings can hide them.",
+    ]
+    lines += ["- " + p for p in wavex_problems(codeplug)]
+    return "\n".join(lines) + "\n"
+
+
+def build_wavex_file_map(codeplug: Codeplug) -> dict[str, str]:
+    files = {"wavex_channels.csv": write_wavex_channels_csv(codeplug)}
+    if any(c.call_type == "Group Call" for c in codeplug.contacts):
+        files["wavex_talk_groups.csv"] = write_wavex_tg_names_csv(codeplug)
+    if codeplug.address_book:
+        files["wavex_dmr_ids.csv"] = write_wavex_ids_csv(codeplug)
+    return files
+
+
+def write_wavex_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: str = "",
+                    credit_nedecn: bool = False) -> bytes:
+    """The WaveX files and their README, with the same credits as the factory export."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        readme = write_wavex_readme(codeplug, generated)
+        if credit_repeaterbook:
+            readme = readme.rstrip("\n") + REPEATERBOOK_CREDIT
+        if credit_nedecn:
+            if "\nCREDITS\n" not in readme:
+                readme = readme.rstrip("\n") + "\n\n\nCREDITS\n-------"
+            readme = readme.rstrip("\n") + "\n" + NEDECN_CREDIT
+        zf.writestr("README.txt", readme)
+        for fname, content in build_wavex_file_map(codeplug).items():
+            zf.writestr(fname, content)
+    return buf.getvalue()

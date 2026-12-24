@@ -1022,6 +1022,12 @@
           </div>
         </div>
         <div class="generate-wrap">
+          <label for="firmware">For</label>
+          <select id="firmware" onchange="saveFirmware()" aria-describedby="firmwareNote">
+            <option value="factory">Baofeng CPS (factory firmware)</option>
+            <option value="wavex">WaveX CPS (WaveX firmware)</option>
+          </select>
+          <span id="firmwareNote" class="muted hidden">WaveX keeps 14 characters of a channel name and 12 of a talk group name.</span>
           <label for="exportMode">Export</label>
           <select id="exportMode" onchange="updateSummary()">
             <option value="both">Digital and analog</option>
@@ -1038,6 +1044,14 @@
 
       <div class="next-steps">
         <h3>After downloading</h3>
+        <div id="stepsWavex" class="hidden">
+          <p style="margin:0 0 .5rem">Unzip. With the radio's Cable setting on <em>PC link</em>, open the
+            <a href="https://wavexradio.com/dm32/cps">WaveX CPS</a>, read the radio, then import the
+            <code>wavex_</code> files together and write.</p>
+          <p class="warn">The files leave your DMR ID to the radio: set it in the WaveX CPS if it isn't there yet.
+            The README inside the ZIP has the steps.</p>
+        </div>
+        <div id="stepsFactory">
         <p style="margin:0 0 .5rem">Unzip, then import into the DM-32UV CPS in this order:</p>
         <ol>
           <li><code>dmr_id.csv</code></li>
@@ -1047,6 +1061,7 @@
         </ol>
         <p class="warn">Import <code>dmr_id.csv</code> first. Skip it and every channel
           shows as <em>Null Ch.</em> — the full explanation is in the README inside the ZIP.</p>
+        </div>
       </div>
     </aside>
 
@@ -1088,6 +1103,16 @@
       document.querySelectorAll('.manual-tg-name').forEach(el => { el.maxLength = nameLength(); el.value = el.value.slice(0, nameLength()); });
       saveSettings({ name_length: nameLength() });
     }
+    function saveFirmware() {
+      showFirmware();
+      saveSettings({ firmware: qs('#firmware').value });
+    }
+    function showFirmware() {
+      const wavex = qs('#firmware').value === 'wavex';
+      qs('#firmwareNote').classList.toggle('hidden', !wavex);
+      qs('#stepsWavex').classList.toggle('hidden', !wavex);
+      qs('#stepsFactory').classList.toggle('hidden', wavex);
+    }
     function milesText(r) {
       if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
       return ` <span class="muted">· ${Math.round(r.distance_miles)} mi</span>`;
@@ -1099,6 +1124,8 @@
       qs('#maxMiles').value = saved.max_miles || '';
       qs('#hideUnknown').checked = saved.hide_unknown !== false;
       qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
+      qs('#firmware').value = saved.firmware === 'wavex' ? 'wavex' : 'factory';
+      showFirmware();
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
@@ -1777,6 +1804,7 @@
           selected_repeaters: selected,
           include_contacts: qs('#includeContacts').checked,
           export: qs('#exportMode').value,
+          firmware: qs('#firmware').value,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
           selected_analog: getSelectedAnalog(),

@@ -112,6 +112,7 @@ class Settings(BaseModel):
     max_miles: Optional[int] = Field(default=None, ge=0, le=3000)
     hide_unknown: Optional[bool] = None
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
+    firmware: Optional[Literal["factory", "wavex"]] = None  # which programming software the export is for
 
     @field_validator("states")
     @classmethod
@@ -226,6 +227,8 @@ class GenerateRequest(BaseModel):
     name_length: int = Field(default=12, ge=8, le=16)  # characters in channel, zone and talkgroup names
     include_contacts: bool = False  # add saved contacts for these states
     export: Literal["both", "digital", "analog"] = "both"
+    # factory: the files Baofeng's CPS imports. wavex: the files the WaveX CPS imports (custom firmware)
+    firmware: Literal["factory", "wavex"] = "factory"
 
 
 # ---------------------------------------------------------------------------
@@ -425,7 +428,8 @@ def read_settings():
         conn.close()
     return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
-            "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12)}
+            "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
+            "firmware": saved.get("firmware", "factory")}
 
 
 @app.put("/api/settings")
@@ -974,6 +978,8 @@ def _zone_title(choices: list[str], suffix: str, width: int) -> str:
 def generate(req: GenerateRequest):
     if not req.initials or len(req.initials.strip()) < 2:
         raise HTTPException(status_code=400, detail="Initials required")
+    if req.firmware == "wavex":  # WaveX keeps 14 characters of a channel name
+        req.name_length = min(req.name_length, csv_export.WAVEX_CHANNEL_NAME_LEN)
     # Leave out whatever the chosen export does not include.
     if req.export == "digital":
         req.selected_analog = []
@@ -1251,13 +1257,14 @@ def generate(req: GenerateRequest):
 
     # The server's local time (TZ in the compose file), in the README and the file name
     now = datetime.now()
-    zip_bytes = csv_export.write_zip(
+    write = csv_export.write_wavex_zip if req.firmware == "wavex" else csv_export.write_zip
+    zip_bytes = write(
         codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog),
         generated=now.strftime("%Y-%m-%d %H:%M"), credit_nedecn=any(r.nedecn == "listed" for r in repeaters))
 
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"
-    safe_callsign += now.strftime("_%Y-%m-%d_%H%M")
+    safe_callsign += ("_WaveX" if req.firmware == "wavex" else "") + now.strftime("_%Y-%m-%d_%H%M")
 
     return StreamingResponse(
         iter([zip_bytes]),
