@@ -43,6 +43,8 @@ CONTACTS_HEADERS = [
 # The CPS expects 3 columns, NOT one column per contact. The old 34-column format
 # was wrong and caused import failures.
 RX_GROUP_MAX_CONTACTS = 32
+# Digital contacts the DM-32UV takes from a CSV import (Baofeng's listing; 800 when typed in by hand)
+FACTORY_CONTACTS = 50_000
 RX_GROUP_HEADERS = ["No.", "RX Group Name", "Contact Members"]
 
 CHANNEL_HEADERS = [
@@ -267,6 +269,14 @@ https://www.repeaterbook.com/
 """
 
 
+def _left_out(codeplug: Codeplug, limit: int) -> str:
+    """A README line when more people were chosen than the radio holds."""
+    if not codeplug.address_book_left_out:
+        return ""
+    return (f"\n  {codeplug.address_book_left_out:,} more people were chosen, but the radio holds {limit:,}: the ones"
+            f"\n  kept are those in your states first, then your country, then your continent.")
+
+
 def write_readme(codeplug: Codeplug) -> str:
     # Number the steps from the files actually shipped, so the list never
     # references a file that was omitted.
@@ -285,8 +295,8 @@ def write_readme(codeplug: Codeplug) -> str:
     )
     contacts_note = f"""
 digital_contacts.csv
-  {len(codeplug.address_book)} people by DMR ID, so the radio can show who is talking.  No channel
-  needs it.  Importing it may replace the contact list in your CPS file.
+  {len(codeplug.address_book):,} people by DMR ID, so the radio can show who is talking.  No channel
+  needs it.  Importing it may replace the contact list in your CPS file.{_left_out(codeplug, FACTORY_CONTACTS)}
   Callsign data from RadioID.net: https://radioid.net/
 """ if codeplug.address_book else ""
     return f"""\
@@ -466,6 +476,7 @@ WAVEX_TG_NAME_LEN = 12        # LIM.tgnName
 WAVEX_TG_NAMES = 511          # LIM.tgnN
 WAVEX_ZONES = 128             # LIM.zones
 WAVEX_CHANNELS = 4000         # LIM.recs
+WAVEX_CONTACTS = (0xF78000 - 0x800000 - 4096) // 24   # LIM.idMax: 326,144 in the DMR ID database
 
 WAVEX_CHANNEL_HEADERS = ["Zone", "Name", "RX MHz", "TX MHz", "Mode", "Wide", "RX tone", "TX tone",
                          "TG / ID", "Call", "CC", "TS", "RX list", "SQ", "Power", "Scan skip"]
@@ -572,7 +583,8 @@ def write_wavex_readme(codeplug: Codeplug, generated: str = "") -> str:
     if any(c.call_type == "Group Call" for c in codeplug.contacts):
         files.append("wavex_talk_groups.csv    talk group names")
     if codeplug.address_book:
-        files.append("wavex_dmr_ids.csv        people by DMR ID (the DMR ID database)")
+        files.append(f"wavex_dmr_ids.csv        {len(codeplug.address_book):,} people by DMR ID (the DMR ID database)"
+                     + _left_out(codeplug, WAVEX_CONTACTS).replace("\n  ", "\n                           "))
     digital = sum(ch.channel_type == "Digital" for ch in codeplug.channels)
     lines = [
         "CodePlugger Modified — WaveX Codeplug Import Instructions",

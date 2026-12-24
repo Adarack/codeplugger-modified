@@ -234,6 +234,47 @@ def fetch_states(service: str, states: list[str], progress=_no_progress) -> list
     return messages
 
 
+def fetch_continents(continents: list[str], progress=_no_progress) -> list[dict]:
+    """
+    RadioID contacts for whole continents, each saved as one list. RadioID's user list is one file
+    for everyone, kept for a day, so this asks RadioID at most once a day whatever is chosen.
+    """
+    if not keys.get("radioid"):
+        raise FetchError("RadioID downloads need your own RadioID key. Save it above. "
+                         "Contacts already saved can be used without one.")
+    uid = users.user_id()
+    progress(0, len(continents) + 1, "RadioID's user list")
+    try:
+        found, unmatched = _with_retries(lambda: radioid.contact_rows_by_continent(continents),
+                                         "RadioID's user list", "RadioID", progress, 0, len(continents) + 1)
+    except (FetchError, httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        for c in continents:
+            _log(uid, "radioid_contacts", c, False)
+        return [{"text": str(e) if isinstance(e, FetchError) else explain("RadioID", e), "error": True}]
+    messages = []
+    for i, continent in enumerate(continents, 1):
+        progress(i, len(continents) + 1, continent)
+        rows = found[continent]
+        if not rows:
+            _log(uid, "radioid_contacts", continent, False)
+            messages.append({"text": f"{continent}: RadioID has no one there, so nothing was changed.", "error": True})
+            continue
+        conn = repeater_db.get_connection()
+        try:
+            saved = repeater_db.replace_state(conn, "radioid_contacts", continent, rows)
+            repeater_db.log_download(conn, uid, "radioid_contacts", continent, True)
+        finally:
+            conn.close()
+        messages.append({"text": f"{continent}: {saved:,} people saved from RadioID.", "error": False})
+    if unmatched:
+        top = sorted(unmatched.items(), key=lambda kv: -kv[1])
+        names = ", ".join(f"{name} ({n:,})" for name, n in top[:8]) + (f" and {len(top) - 8} more" if len(top) > 8 else "")
+        messages.append({"text": f"{sum(unmatched.values()):,} people live in countries this app does not place on "
+                                 f"a continent yet, so no continent download has them: {names}.", "error": False})
+    progress(len(continents) + 1, len(continents) + 1, "Done")
+    return messages
+
+
 def _log(uid: int | None, service: str, state: str, ok: bool) -> None:
     conn = repeater_db.get_connection()
     try:

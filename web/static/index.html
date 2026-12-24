@@ -604,7 +604,10 @@
     .add-user label { margin: 0 0 .25rem; }
     @media (max-width: 640px) { .add-user { grid-template-columns: 1fr; } }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  </style>
+      .continent-pick { border: 0; padding: 0; margin: .6rem 0 0; display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+    .continent-pick legend { padding: 0; margin-bottom: .3rem; font-size: .9rem; }
+    .continent-pick label { font-weight: normal; }
+</style>
 </head>
 <body>
 
@@ -782,6 +785,9 @@
           </div>
           <p class="muted">From your <a href="https://radioid.net/data-access-guide">RadioID account</a>. A free personal key is enough,
             and downloads need one. Contacts are people by DMR ID, so the radio can show who is talking.</p>
+          <fieldset class="continent-pick" id="downloadContinents">
+            <legend>Download contacts for whole continents <span class="muted">(none ticked: the states in step 2)</span></legend>
+          </fieldset>
         </div>
 
         <div class="source" data-service="nedecn">
@@ -958,6 +964,11 @@
           </div>
         </div>
         <label><input type="checkbox" id="includeContacts" disabled> Include my saved contacts for the states in step 2</label>
+        <fieldset class="continent-pick hidden" id="includeContinents">
+          <legend>Include saved contacts on these continents</legend>
+        </fieldset>
+        <p class="muted hidden" id="contactLimit">The radio holds 50,000 contacts from Baofeng's CPS and about 326,000 with WaveX.
+          Over that, your states come first, then your country, then your continent.</p>
       </section>
 
       <!-- STEP 7 -->
@@ -1266,6 +1277,29 @@
       const has = savedLists.some(l => l.kind === 'radioid_contacts');
       qs('#includeContacts').disabled = !has;
       if (!has) qs('#includeContacts').checked = false;
+      showContinents(data.continents || [], data.contacts_by_continent || {});
+    }
+
+    /** Continent tick boxes: for a download, every continent; for the codeplug, those with people saved. */
+    function showContinents(names, counts) {
+      const make = (box, name, text, disabled, checked) => {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox'; input.value = name; input.disabled = disabled; input.checked = checked && !disabled;
+        label.append(input, ' ' + text);
+        return label;
+      };
+      const down = qs('#downloadContinents'), was = pickedContinents('#downloadContinents');
+      down.replaceChildren(down.querySelector('legend'), ...names.map(n => make(down, n, n, false, was.includes(n))));
+      const inc = qs('#includeContinents'), had = pickedContinents('#includeContinents');
+      inc.replaceChildren(inc.querySelector('legend'), ...names.map(n =>
+        make(inc, n, `${n} (${(counts[n] || 0).toLocaleString()})`, !counts[n], had.includes(n))));
+      const any = names.some(n => counts[n]);
+      inc.classList.toggle('hidden', !any);
+      qs('#contactLimit').classList.toggle('hidden', !any);
+    }
+    function pickedContinents(box) {
+      return [...document.querySelectorAll(box + ' input:checked')].map(i => i.value);
     }
 
     /** Results on screen may no longer match the database, so drop them. */
@@ -1380,7 +1414,8 @@
           showKeys(await api('/api/keys/' + service, { method: 'DELETE' }));
           say('Key removed.');
         } else {
-          const body = JSON.stringify({ states: service === 'brandmeister' ? [] : getSelectedStates() });
+          const continents = service === 'radioid_contacts' ? pickedContinents('#downloadContinents') : [];
+          const body = JSON.stringify({ states: service === 'brandmeister' || continents.length ? [] : getSelectedStates(), continents });
           const stop = trackProgress(button);
           let messages;
           try { ({ messages } = await api('/api/fetch/' + service, { method: 'PUT', body })); }
@@ -1388,7 +1423,10 @@
           messages.forEach(m => say(m.text, m.error));
           clearResults();
           await loadLists();
-          if (service === 'radioid_contacts' && messages.some(m => !m.error)) qs('#includeContacts').checked = true;
+          if (service === 'radioid_contacts' && messages.some(m => !m.error)) {
+            if (continents.length) continents.forEach(c => { const box = qs(`#includeContinents input[value="${c}"]`); if (box && !box.disabled) box.checked = true; });
+            else qs('#includeContacts').checked = true;
+          }
           if (service === 'brandmeister') await loadTalkgroups();
         }
       } catch (e) {
@@ -1803,6 +1841,7 @@
           networks,
           selected_repeaters: selected,
           include_contacts: qs('#includeContacts').checked,
+          contact_continents: pickedContinents('#includeContinents'),
           export: qs('#exportMode').value,
           firmware: qs('#firmware').value,
           hotspot_tg_ids: hotspotTgs,

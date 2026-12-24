@@ -1,4 +1,6 @@
 """API keys and downloads. No request leaves this computer: every site is faked."""
+import csv
+import io
 import sqlite3
 import stat
 
@@ -635,3 +637,116 @@ def test_lists_name_who_asked_for_a_download(site, monkeypatch):
     fetch("radioid")
     row = client.get("/api/data").json()["lists"][0]["per_state"][0]
     assert (row["state"], row["by"], row["added_by"], row["can_delete"]) == ("Vermont", "second", None, False)
+
+
+# ---------------------------------------------------------------------------
+# Contacts by continent
+# ---------------------------------------------------------------------------
+
+WORLD = ("RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n"
+         "1234567,W1ZZZ,Al,Zed,Town,Vermont,United States\n"
+         "1234568,W1YYY,Bo,,Lake,Maine,United States\n"
+         "3020001,VE1AAA,Cy,,Halifax,Nova Scotia,Canada\n"
+         "2620001,DL1AAA,Di,,Berlin,Berlin,Germany\n"
+         "2350001,G4AAA,Ed,,York,England,United Kingdom\n"
+         "5050001,VK2AAA,Flo,,Sydney,NSW,Australia\n"
+         "9990001,X1AAA,Gus,,Nowhere,,Atlantis\n"
+         "9990002,X1BBB,Hal,,Nowhere,,Atlantis\n")
+
+
+def test_country_names_match_loosely():
+    from codeplug.continents import CONTINENTS, continent_of
+    assert continent_of("United States") == continent_of("UNITED STATES ") == "North America"
+    assert continent_of("The Bahamas") == continent_of("Bahamas") == "North America"
+    assert continent_of("Curaçao") == "North America"
+    assert continent_of("Korea, Republic of") == continent_of("South Korea") == "Asia"
+    assert continent_of("Germany") == "Europe" and continent_of("Brazil") == "South America"
+    assert continent_of("Atlantis") == "" and continent_of("") == ""
+    assert len(CONTINENTS) == 6
+
+
+def test_contacts_by_continent(site):
+    site.answer = files(people=WORLD)
+    r = fetch("radioid_contacts", {"continents": ["North America", "Europe"]})
+    assert r.status_code == 200, r.text
+    assert texts(r) == ("North America: 3 people saved from RadioID. Europe: 2 people saved from RadioID. "
+                        "2 people live in countries this app does not place on a continent yet, so no continent "
+                        "download has them: Atlantis (2).")
+    assert [q.url.path for q in site.seen] == ["/static/user.csv"]  # one file for everything
+    data = client.get("/api/data").json()
+    lists = {s["state"]: s["count"] for l in data["lists"] if l["kind"] == "radioid_contacts" for s in l["per_state"]}
+    assert lists == {"North America": 3, "Europe": 2}
+    assert data["contacts_by_continent"] == {"North America": 3, "South America": 0, "Europe": 2, "Asia": 0,
+                                             "Africa": 0, "Oceania": 0}
+    # A state download later takes its people into the state's own list, and back again
+    assert texts(fetch("radioid_contacts", {"states": ["Vermont"]})) == "Vermont: 1 contacts saved from RadioID."
+    data = client.get("/api/data").json()
+    lists = {s["state"]: s["count"] for l in data["lists"] if l["kind"] == "radioid_contacts" for s in l["per_state"]}
+    assert lists == {"North America": 2, "Europe": 2, "Vermont": 1}
+    assert data["contacts_by_continent"]["North America"] == 3
+    # An admin deletes a continent's list
+    assert client.delete("/api/data/radioid_contacts", params={"state": "Europe", "by": "site"}).json() == {"removed": 2}
+    assert client.get("/api/data").json()["contacts_by_continent"]["Europe"] == 0
+
+
+def test_continent_requests_are_checked(site):
+    assert fetch("radioid_contacts", {"continents": ["Atlantis"]}).status_code == 400
+    assert fetch("radioid", {"continents": ["Europe"]}).status_code == 400
+    assert fetch("radioid_contacts", {"continents": []}).json()["detail"].startswith("Add at least one state")
+    keys.save({"radioid": ""})
+    r = client.put("/api/fetch/radioid_contacts", json={"continents": ["Europe"]})
+    assert r.status_code == 400 and "your own RadioID key" in r.json()["detail"]
+    assert site.seen == []
+
+
+def contacts_zip(body):
+    import zipfile
+    resp = client.post("/api/generate", json=body)
+    assert resp.status_code == 200, resp.text
+    return zipfile.ZipFile(io.BytesIO(resp.content))
+
+
+GEN = {"locations": [{"city": "", "state": "Vermont"}], "dmr_id": 1234567, "callsign": "W1ZZZ", "city": "",
+       "state": "Vermont", "networks": [], "selected_repeaters": [], "hotspot_tg_ids": [91], "initials": "ZZ"}
+
+
+def test_codeplug_takes_contacts_by_continent(site):
+    site.answer = files(people=WORLD)
+    fetch("radioid_contacts", {"continents": ["North America", "Europe", "Oceania"]})
+    z = contacts_zip({**GEN, "contact_continents": ["Europe"]})
+    ids = [r["ID"] for r in csv.DictReader(io.StringIO(z.read("digital_contacts.csv").decode()))]
+    assert sorted(ids) == ["2350001", "2620001"]
+    z = contacts_zip({**GEN, "include_contacts": True, "contact_continents": ["Oceania"]})
+    ids = [r["ID"] for r in csv.DictReader(io.StringIO(z.read("digital_contacts.csv").decode()))]
+    assert ids == ["1234567", "5050001"]  # Vermont, from the North America list, and Australia
+    assert client.post("/api/generate", json={**GEN, "contact_continents": ["Atlantis"]}).status_code == 400
+
+
+def test_more_contacts_than_the_radio_holds(site, monkeypatch):
+    from codeplug import csv_export
+    site.answer = files(people=WORLD)
+    fetch("radioid_contacts", {"continents": ["North America", "Europe", "Oceania"]})
+    monkeypatch.setattr(csv_export, "FACTORY_CONTACTS", 3)
+    monkeypatch.setattr(csv_export, "WAVEX_CONTACTS", 4)
+    z = contacts_zip({**GEN, "contact_continents": ["North America", "Europe", "Oceania"]})
+    ids = [r["ID"] for r in csv.DictReader(io.StringIO(z.read("digital_contacts.csv").decode()))]
+    assert ids == ["1234567", "1234568", "3020001"]  # Vermont, then the United States, then North America
+    assert "3 more people were chosen, but the radio holds 3" in z.read("README.txt").decode()
+    z = contacts_zip({**GEN, "contact_continents": ["North America", "Europe", "Oceania"], "firmware": "wavex"})
+    rows = list(csv.DictReader(io.StringIO(z.read("wavex_dmr_ids.csv").decode())))
+    assert [r["Radio ID"] for r in rows][:2] == ["1234567", "1234568"] and len(rows) == 4
+    assert "2 more people were chosen, but the radio holds 4" in z.read("README.txt").decode()
+
+
+def test_old_contacts_get_their_state_as_area(tmp_path):
+    db = tmp_path / "old.db"
+    old = sqlite3.connect(db)
+    old.execute("CREATE TABLE contacts (radio_id INTEGER PRIMARY KEY, callsign TEXT NOT NULL, name TEXT, city TEXT, "
+                "state TEXT, country TEXT, imported_at TEXT DEFAULT (datetime('now')))")
+    old.execute("INSERT INTO contacts (radio_id, callsign, state, country) VALUES (1, 'W1A', 'Vermont', 'United States')")
+    old.commit()
+    old.close()
+    conn = repeater_db.get_connection(db)
+    assert conn.execute("SELECT area FROM contacts").fetchone()[0] == "Vermont"
+    assert [s["state"] for l in repeater_db.list_uploads(conn) for s in l["per_state"]] == ["Vermont"]
+    conn.close()

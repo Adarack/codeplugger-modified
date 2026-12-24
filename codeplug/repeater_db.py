@@ -16,6 +16,8 @@ import pathlib
 from dataclasses import dataclass
 from typing import Optional
 
+from .continents import continent_of
+
 from .models import Repeater, Talkgroup
 from .paths import DATA_DIR
 DB_PATH = DATA_DIR / "repeaters.db"
@@ -178,6 +180,10 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
         _add_column(conn, table, "added_by", "INTEGER")
     _add_column(conn, "users", "external_id", "TEXT")  # the Authentik account linked to this one
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external ON users(external_id)")
+    # Contacts are saved by area: the state or the continent they were downloaded for
+    _add_column(conn, "contacts", "area")
+    conn.execute("UPDATE contacts SET area = COALESCE(state, '') WHERE area = '' OR area IS NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_contacts_area ON contacts(area)")
     for table in ("uploaded_dmr", "fetched_analog"):  # a repeater's own coordinates, when its list has them
         _add_column(conn, table, "lat", "REAL")
         _add_column(conn, table, "lon", "REAL")
@@ -257,6 +263,11 @@ def _owner(kind: str) -> str:
     return "added_by" if kind in UPLOADABLE else "NULL"
 
 
+def _area(kind: str) -> str:
+    """The column a list is kept in parts by: contacts by area (a state or a continent), the rest by state."""
+    return "area" if kind == "radioid_contacts" else "state"
+
+
 _INSERT_DMR = """INSERT OR {verb} INTO uploaded_dmr
     (callsign, city, state, country, network, rx_freq, tx_freq, color_code, talkgroups, lat, lon, added_by)
     VALUES (:callsign, :city, :state, :country, :network, :rx_freq, :tx_freq, :color_code, :talkgroups, :lat, :lon,
@@ -274,19 +285,20 @@ def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[di
     site = f"{_owner(kind)} IS NULL"  # people's uploads stay; a row the site also sent becomes the site's
     rows = sorted(rows, key=lambda r: len(r.get("talkgroups") or ""))
     with conn:
-        conn.execute(f"DELETE FROM {table} WHERE LOWER(state) = LOWER(?) AND {site}", (state,))
+        conn.execute(f"DELETE FROM {table} WHERE LOWER({_area(kind)}) = LOWER(?) AND {site}", (state,))
         if kind == "radioid":
             conn.executemany(_INSERT_DMR.format(verb="REPLACE"), _dmr_values(rows))
         elif kind == "radioid_contacts":
             conn.executemany(
-                """INSERT OR REPLACE INTO contacts (radio_id, callsign, name, city, state, country)
-                   VALUES (:radio_id, :callsign, :name, :city, :state, :country)""", rows)
+                """INSERT OR REPLACE INTO contacts (radio_id, callsign, name, city, state, country, area)
+                   VALUES (:radio_id, :callsign, :name, :city, :state, :country, :area)""",
+                [{**r, "area": state} for r in rows])
         else:
             conn.executemany(
                 """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, lat, lon)
                    VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode, :lat, :lon)""",
                 [{"lat": None, "lon": None, **r} for r in rows])
-        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER(state) = LOWER(?) AND {site}",
+        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER({_area(kind)}) = LOWER(?) AND {site}",
                             (state,)).fetchone()[0]
 
 
@@ -371,9 +383,10 @@ def list_uploads(conn: sqlite3.Connection, now: float | None = None) -> list[dic
         count, updated = conn.execute(f"SELECT COUNT(*), MAX(imported_at) FROM {table} WHERE {where}").fetchone()
         if count:
             per_state = []
+            part = _area(kind)
             for state, added_by, n, last in conn.execute(
-                    f"SELECT state, {_owner(kind)}, COUNT(*), MAX(imported_at) FROM {table} WHERE {where} "
-                    f"GROUP BY state, {_owner(kind)} ORDER BY state, {_owner(kind)} IS NOT NULL, {_owner(kind)}"):
+                    f"SELECT {part}, {_owner(kind)}, COUNT(*), MAX(imported_at) FROM {table} WHERE {where} "
+                    f"GROUP BY {part}, {_owner(kind)} ORDER BY {part}, {_owner(kind)} IS NOT NULL, {_owner(kind)}"):
                 if added_by is not None:
                     by = names.get(added_by, "")
                 else:
@@ -394,7 +407,7 @@ def delete_upload(conn: sqlite3.Connection, kind: str, state: str | None = None,
     table, where = UPLOADS[kind]
     params: list = []
     if state is not None:
-        where += " AND COALESCE(state, '') = ?"
+        where += f" AND COALESCE({_area(kind)}, '') = ?"
         params.append(state)
     if added_by is not ANYONE:
         where += f" AND {_owner(kind)} IS ?"
@@ -424,11 +437,29 @@ def run_once(conn: sqlite3.Connection, name: str) -> bool:
         return conn.execute("INSERT OR IGNORE INTO migrations VALUES (?)", (name,)).rowcount == 1
 
 
-def saved_contacts(conn: sqlite3.Connection, states: list[str]) -> list[dict]:
+def saved_contacts(conn: sqlite3.Connection, states: list[str], continents: list[str] = ()) -> list[dict]:
+    """
+    Saved people who live in these states, or in a country on these continents, whichever
+    download brought them. Sorted by callsign.
+    """
+    if continents:
+        wanted = set(continents)
+        names = {s.lower() for s in states}
+        rows = [dict(r) for r in conn.execute("SELECT * FROM contacts ORDER BY callsign, radio_id")]
+        return [r for r in rows if (r["state"] or "").lower() in names or continent_of(r["country"] or "") in wanted]
     marks = ",".join("?" * len(states))
     return [dict(r) for r in conn.execute(
         f"SELECT * FROM contacts WHERE LOWER(state) IN ({marks}) ORDER BY callsign, radio_id",
         [s.lower() for s in states])]
+
+
+def contacts_by_continent(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many saved people live on each continent (and "" for countries not matched to one)."""
+    out: dict[str, int] = {}
+    for country, n in conn.execute("SELECT COALESCE(country, ''), COUNT(*) FROM contacts GROUP BY 1"):
+        k = continent_of(country)
+        out[k] = out.get(k, 0) + n
+    return out
 
 
 def find_own_id(conn: sqlite3.Connection, radio_id: int) -> dict | None:

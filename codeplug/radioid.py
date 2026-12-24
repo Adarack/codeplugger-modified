@@ -18,6 +18,7 @@ from collections.abc import Iterator
 import httpx
 
 from . import keys, user_lists
+from .continents import continent_of
 from .models import Repeater, Talkgroup
 from .paths import DATA_DIR
 
@@ -131,6 +132,24 @@ def lookup_user(dmr_id: int) -> dict | None:
             return {"id": dmr_id, "callsign": row["CALLSIGN"], "fname": row["FIRST_NAME"], "surname": row["LAST_NAME"],
                     "city": row["CITY"], "state": row["STATE"], "country": row["COUNTRY"]}
     return None
+
+
+def contact_rows_by_continent(continents: list[str]) -> tuple[dict[str, list[dict]], dict[str, int]]:
+    """
+    Everyone registered in a country on these continents, by continent, from one read of the user list.
+    Also how many people live in each country that is not matched to any continent.
+    """
+    wanted = set(continents)
+    found: dict[str, list[dict]] = {c: [] for c in continents}
+    unmatched: dict[str, int] = {}
+    for r in _read_users(_file(USERS)):
+        country = r["COUNTRY"].strip()
+        continent = continent_of(country)
+        if not continent:
+            unmatched[country or "(no country)"] = unmatched.get(country or "(no country)", 0) + 1
+        elif continent in wanted and (row := user_lists.contact_row(r)):
+            found[continent].append(row)
+    return found, unmatched
 
 
 def contact_rows(state: str, country: str = "United States") -> list[dict]:

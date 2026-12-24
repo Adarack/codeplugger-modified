@@ -214,6 +214,13 @@ many.
 **RadioID files** are downloaded only when you press a button or look up a new DMR ID, reused for 24 hours and then deleted.
 Only the states you picked and the IDs you looked up are kept. The contact list is for your own radio: don't share it.
 
+**Contacts by continent.** Tick one or more continents under the RadioID key before *Download contacts* to save everyone
+registered on them instead of the states in step 2; each continent is one list, and the same daily file serves them all.
+Countries are placed with a built-in table (`codeplug/continents.py`); a country it doesn't know is named in the message
+so it can be added. In step 6, tick the continents to put in the codeplug. The DM-32UV takes 50,000 contacts from
+Baofeng's CPS (Baofeng's listing) and about 326,000 with WaveX; beyond that the codeplug keeps people in your states
+first, then your country, then your continent, and the README says how many were left out.
+
 **RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
 cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under
 [API Apps and Tokens](https://www.repeaterbook.com/user/api_apps.php), and don't share it. If this app is not listed there yet,
