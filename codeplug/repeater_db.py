@@ -156,6 +156,19 @@ CREATE TABLE IF NOT EXISTS downloads (
     ok      INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);
+
+-- Each account's own files (user_files.py): generated codeplugs and uploaded radio files, kept on disk
+CREATE TABLE IF NOT EXISTS user_files (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL,
+    name       TEXT    NOT NULL,
+    kind       TEXT    NOT NULL,
+    size       INTEGER NOT NULL,
+    created_at REAL    NOT NULL,
+    note       TEXT    NOT NULL DEFAULT '',
+    stored     TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_files_user ON user_files(user_id);
 """
 
 
