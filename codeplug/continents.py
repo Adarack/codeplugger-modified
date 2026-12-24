@@ -19,7 +19,7 @@ _NAMES = {
     "North America": """
         United States | USA | United States of America | Canada | Mexico | Greenland | Bermuda
         | Saint Pierre and Miquelon | Guatemala | Belize | Honduras | El Salvador | Nicaragua | Costa Rica | Panama
-        | Bahamas | Cuba | Jamaica | Haiti | Dominican Republic | Puerto Rico | US Virgin Islands
+        | Bahamas | Cuba | Jamaica | Haiti | Dominican Republic | Puerto Rico | US Virgin Islands | U.S. Virgin Islands
         | Virgin Islands (US) | Virgin Islands, U.S. | British Virgin Islands | Virgin Islands (British)
         | Virgin Islands, British | Anguilla | Antigua and Barbuda | Saint Kitts and Nevis | Montserrat
         | Guadeloupe | Dominica | Martinique | Saint Lucia | Saint Vincent and the Grenadines | Barbados | Grenada
@@ -27,18 +27,18 @@ _NAMES = {
         | Cayman Islands | Turks and Caicos Islands | Netherlands Antilles
     """,
     "South America": """
-        Argentina | Bolivia | Brazil | Chile | Colombia | Ecuador | Guyana | Paraguay | Peru | Suriname | Uruguay
+        Argentina | Argentina Republic | Bolivia | Brazil | Chile | Colombia | Ecuador | Guyana | Paraguay | Peru | Suriname | Uruguay
         | Venezuela | French Guiana | Falkland Islands
     """,
     "Europe": """
-        Albania | Andorra | Austria | Belarus | Belgium | Bosnia and Herzegovina | Bulgaria | Croatia | Cyprus
+        Albania | Andorra | Austria | Belarus | Belgium | Bosnia and Herzegovina | Bosnia and Hercegovina | Bulgaria | Croatia | Cyprus
         | Czech Republic | Czechia | Denmark | Estonia | Faroe Islands | Finland | France | Germany | Gibraltar
         | Greece | Guernsey | Hungary | Iceland | Ireland | Isle of Man | Italy | Jersey | Kosovo | Latvia
-        | Liechtenstein | Lithuania | Luxembourg | Malta | Moldova | Monaco | Montenegro | Netherlands | Holland
+        | Liechtenstein | Lithuania | Luxembourg | Luxemburg | Malta | Moldova | Monaco | Montenegro | Netherlands | Holland
         | North Macedonia | Macedonia | Norway | Poland | Portugal | Azores | Madeira | Romania | Russia
         | Russian Federation | San Marino | Serbia | Slovakia | Slovak Republic | Slovenia | Spain | Canary Islands
         | Balearic Islands | Sweden | Switzerland | Turkey | Turkiye | Ukraine | United Kingdom | UK | Great Britain
-        | England | Scotland | Wales | Northern Ireland | Vatican City | Holy See | Aland Islands | Svalbard
+        | England | Scotland | Wales | Northern Ireland | Vatican City | Holy See | Aland Islands | Aaland Islands | Svalbard
         | Corsica | Sardinia | Sicily | Crete
     """,
     "Asia": """
@@ -53,11 +53,11 @@ _NAMES = {
     "Africa": """
         Algeria | Angola | Benin | Botswana | Burkina Faso | Burundi | Cameroon | Cape Verde | Cabo Verde
         | Central African Republic | Chad | Comoros | Congo | Democratic Republic of the Congo | Djibouti | Egypt
-        | Equatorial Guinea | Eritrea | Eswatini | Swaziland | Ethiopia | Gabon | Gambia | Ghana | Guinea
+        | Equatorial Guinea | Eritrea | Eswatini | Swaziland | Swasiland | Ethiopia | Gabon | Gambia | Ghana | Guinea
         | Guinea-Bissau | Ivory Coast | Cote d'Ivoire | Kenya | Lesotho | Liberia | Libya | Madagascar | Malawi
-        | Mali | Mauritania | Mauritius | Morocco | Mozambique | Namibia | Niger | Nigeria | Reunion | Rwanda
+        | Mali | Mauritania | Mauretania | Mauritius | Morocco | Mozambique | Namibia | Niger | Nigeria | Reunion | Rwanda
         | Sao Tome and Principe | Senegal | Seychelles | Sierra Leone | Somalia | South Africa | South Sudan
-        | Sudan | Tanzania | Togo | Tunisia | Uganda | Zambia | Zimbabwe | Mayotte | Saint Helena
+        | Sudan | Tanzania | Togo | Tunisia | Uganda | Zambia | Zimbabwe | Mayotte | Saint Helena | Ascension Island
         | Western Sahara
     """,
     "Oceania": """
