@@ -435,6 +435,24 @@ def hotspot_talkgroups():
     }
 
 
+_REFLECTOR_FIELDS = ("designator", "name", "country", "sponsor", "description")
+
+
+@app.get("/api/reflectors")
+def reflectors():
+    """DVRef's reflector lists for the modes WaveX supports besides DMR (YSF, P25, NXDN, M17), and when saved."""
+    conn = repeater_db.get_connection()
+    try:
+        found = repeater_db.dvref_reflectors(conn)
+        last = conn.execute("SELECT MAX(at) FROM downloads WHERE service = 'dvref'").fetchone()[0]
+    finally:
+        conn.close()
+    return {"lists": {kind: [{f: str(r.get(f) or "").strip() for f in _REFLECTOR_FIELDS} for r in rows
+                             if isinstance(r, dict)]
+                      for kind, rows in found.items()},
+            "saved_at": last}
+
+
 @app.get("/api/settings")
 def read_settings():
     conn = repeater_db.get_connection()

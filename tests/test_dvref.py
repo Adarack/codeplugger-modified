@@ -302,3 +302,19 @@ def test_saved_answers_are_read_again_without_asking_dvref(site):
     finally:
         conn.close()
     assert site.seen == []
+
+
+def test_reflector_lists_are_served_for_the_talkgroup_tabs():
+    assert client.get("/api/reflectors").json() == {"lists": {}, "saved_at": None}
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.merge_dvref(conn, {"networks": [], "raw": {}, "reflectors": {
+            "ysf": [{"designator": "00006", "name": "HELLAS Zone A", "country": "GR", "sponsor": "SA7SVR",
+                     "description": "(YCS202)", "ipv4": "46.59.68.211", "port": 42000}],
+            "p25": [{"designator": 13, "name": "P25 Digi La Plata", "country": "AR", "sponsor": None}]}})
+    finally:
+        conn.close()
+    lists = client.get("/api/reflectors").json()["lists"]
+    assert lists["ysf"] == [{"designator": "00006", "name": "HELLAS Zone A", "country": "GR", "sponsor": "SA7SVR",
+                             "description": "(YCS202)"}]                         # only what the page shows
+    assert lists["p25"][0]["designator"] == "13" and lists["p25"][0]["sponsor"] == ""
