@@ -115,3 +115,45 @@ def test_talkgroup_names_come_from_the_network_first_then_dvref_then_radioid():
     assert builder._tg_desc(ne, ne.talkgroups[0], True) == "From page"            # NEDECN's own page first
     plug = builder.build([marc, bm, ne])
     assert {c.dmr_id for c in plug.contacts} >= {3100, 3199, 91, 8801}
+
+
+@pytest.mark.parametrize("answer", [
+    {"count": 1, "next": None, "results": [{"network": "TGIF", "slug": "tgif", "talkgroups": [{"tg": 31665, "name": "TGIF"}]}]},
+    {"tgif": {"network": "TGIF", "talkgroups": [{"tg": 31665, "name": "TGIF"}]}},          # keyed by slug
+    {"version": 2, "dmr": [{"name": "TGIF", "talkgroups": {"31665": "TGIF"}}]},           # its only list
+])
+def test_other_layouts_dvref_might_send_are_read(answer):
+    networks = [n for n in dvref._items(answer)]
+    assert len(networks) == 1
+    assert dvref._talkgroups(networks[0]["talkgroups"]) == [(31665, "TGIF")]
+
+
+def test_an_answer_that_cannot_be_read_is_kept_with_the_reason(site):
+    client.put("/api/keys/dvref", json={"key": "t"})
+    site.answer = staticmethod(lambda request: httpx.Response(200, json={"something": "else"}))
+    message = download()[0]
+    assert message["error"] and "no DMR networks" in message["text"]
+    conn = repeater_db.get_connection()
+    try:
+        unread = conn.execute("SELECT value FROM dvref_data WHERE name = 'unread'").fetchone()[0]
+        assert '"something"' in unread and "Token" not in unread  # DVRef's answer, never the token
+        why = conn.execute("SELECT message FROM downloads WHERE service = 'dvref' AND ok = 0").fetchone()[0]
+        assert "no DMR networks" in why
+    finally:
+        conn.close()
+    site.answer = staticmethod(lambda request: httpx.Response(200, json=NETWORKS))
+    assert not download()[0]["error"]  # a failed download doesn't count toward once a day
+
+
+def test_errors_the_user_sees_are_kept_in_the_server_log(site, capsys, monkeypatch):
+    import web.app
+    monkeypatch.setattr(web.app, "_errors_sent", {})  # other tests' errors count toward the limit
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    site.answer = staticmethod(lambda request: httpx.Response(200, json={"something": "else"}))
+    download()
+    assert client.post("/api/errors", json={"where": "genError", "text": "Bad\nthing\x1b[31m"}).status_code == 200
+    log = capsys.readouterr().out
+    lines = [l for l in log.splitlines() if l.startswith("ERROR ")]
+    assert any("download dvref: DVRef sent no DMR networks" in l for l in lines)
+    assert any(l.endswith("genError: Bad thing [31m") for l in lines)  # one line each, control characters gone
+    assert "secret-token" not in log
