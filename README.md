@@ -556,6 +556,10 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 
 - **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 
+The README in every generated codeplug credits this project, the original CODEPLUGGER and every source above,
+whether that codeplug used it or not. A new data source must be added to `DATA_CREDITS` in `codeplug/csv_export.py`;
+a test checks that each download the app offers has a credit.
+
 **Software dependencies** (all MIT or BSD licensed):
 [FastAPI](https://fastapi.tiangolo.com) · [uvicorn](https://www.uvicorn.org) · [httpx](https://www.python-httpx.org) · [pdfplumber](https://github.com/jsvine/pdfplumber) · [pydantic](https://docs.pydantic.dev)
 
