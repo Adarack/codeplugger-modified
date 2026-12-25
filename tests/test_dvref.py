@@ -78,7 +78,7 @@ def test_download_needs_your_own_token_and_sends_it_only_to_dvref(site):
     try:
         names = repeater_db.dvref_names(conn)
         assert names["DM"] == {3100: "USA Nationwide", 8: "Regional"}  # matched by the network's label
-        assert names["some club net"] == {777: "Club Chat"}             # an unknown network by its whole name
+        assert names[dvref.network_key("Some Club Net")] == {777: "Club Chat"}  # an unknown network by its name
         assert repeater_db.dvref_reflectors(conn)["ysf"] == [{"designator": "12345", "name": "YSF Room"}]
     finally:
         conn.close()
@@ -256,3 +256,49 @@ def test_a_large_list_is_downloaded_over_several_attempts_your_networks_first(si
         conn.close()
     later(monkeypatch, dvref.ATTEMPT_GAP + 1)
     assert "less than a day ago" in download()[0]["text"]
+
+
+def _wrapped(data):
+    """DVRef's real answers: {"status", "generated_at", "_dvref_metadata", "data"}."""
+    return {"status": "success", "generated_at": "2026-12-25T22:18:22Z",
+            "_dvref_metadata": {"attribution": dvref.CREDIT}, "data": data}
+
+
+def test_dvrefs_real_layout_is_read():
+    answer = _wrapped({"network": {"network": "DMR-MARC", "talkgroups": [{"tg": 1, "name": "Worldwide (all languages)"},
+                                                                         {"tg": 3, "name": "North America"}]}})
+    assert dvref._talkgroups(answer) == [(1, "Worldwide (all languages)"), (3, "North America")]
+    listed = _wrapped([{"slug": "tgif-network", "name": "TGIF Network", "url": "https://tgif.network/", "sponsor": ""}])
+    assert dvref._items(listed)[0]["slug"] == "tgif-network"
+
+
+@pytest.mark.parametrize("dvref_name, repeater_network", [
+    ("TGIF Network", "TGIF"), ("FreeDMR Network", "FreeDMR"), ("CAN-TRBO", "CAN_TRBO"), ("DMR-Plus", "DMR+"),
+    ("WNY Digital", "WNY-DIGITAL.network"), ("DMR-MARC", "DMR-MARC"), ("MNTRBO", "mntrbo"),
+])
+def test_dvref_network_names_match_repeater_networks(dvref_name, repeater_network):
+    assert dvref.network_key(dvref_name) == dvref.network_key(repeater_network)
+
+
+def test_different_networks_stay_apart():
+    keys_ = {dvref.network_key(n) for n in ("TGIF Network", "IPSC2", "IPSC2 DB0FEU", "FreeDMR", "DMR+", "DMR")}
+    assert len(keys_) == 6
+
+
+def test_saved_answers_are_read_again_without_asking_dvref(site):
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.merge_dvref(conn, {
+            "networks": [{"slug": "dmr-marc", "name": "DMR-MARC", "url": "", "sponsor": "", "talkgroups": []},
+                         {"slug": "tgif-network", "name": "TGIF Network", "url": "", "sponsor": "", "talkgroups": None}],
+            "reflectors": {"ysf": [{"designator": "00006"}]},
+            "raw": {"/dmr/networks/dmr-marc/talkgroups/": _wrapped(
+                {"network": {"network": "DMR-MARC", "talkgroups": [{"tg": 3100, "name": "USA Nationwide"}]}})}})
+        assert repeater_db.dvref_names(conn) == {}            # what the first reader saved: nothing
+        assert repeater_db.reread_dvref(conn) == 1
+        assert repeater_db.dvref_names(conn) == {"DM": {3100: "USA Nationwide"}}
+        assert repeater_db.dvref_reflectors(conn) == {"ysf": [{"designator": "00006"}]}
+        assert repeater_db.dvref_round(conn) == {"dmr-marc"}  # the TGIF network is still to be asked
+    finally:
+        conn.close()
+    assert site.seen == []

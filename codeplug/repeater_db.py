@@ -219,6 +219,10 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
     conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', '-24 hours')")
     conn.commit()
+    # DVRef's talkgroups sit in {"data": {"network": {"talkgroups": ...}}}, which the first reader missed: read the
+    # answers already saved again, once, so they need not be asked for again.
+    if run_once(conn, "dvref-reread-nested-talkgroups"):
+        reread_dvref(conn)
     return conn
 
 
@@ -578,6 +582,19 @@ def merge_dvref(conn: sqlite3.Connection, result: dict, now: float | None = None
             ("round", json.dumps({"started": started, "done": sorted(done)}))])
     found = conn.execute("SELECT COUNT(DISTINCT network), COUNT(*) FROM dvref_talkgroups").fetchone()
     return found[0], found[1]
+
+
+def reread_dvref(conn: sqlite3.Connection) -> int:
+    """Read DVRef's saved answers again, after a fix to the reader. Sends nothing. Returns the talkgroups saved."""
+    from . import dvref
+    found = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT name, value FROM dvref_data")}
+    if not found.get("networks") or not found.get("raw"):
+        return 0
+    networks = dvref.read_saved(found["networks"], found["raw"])
+    started = found.get("round", {}).get("started", time.time())
+    merge_dvref(conn, {"networks": networks, "reflectors": found.get("reflectors", {}), "raw": found["raw"]},
+                now=started)  # the round keeps its start
+    return conn.execute("SELECT COUNT(*) FROM dvref_talkgroups").fetchone()[0]
 
 
 def dmr_networks_in_use(conn: sqlite3.Connection) -> set[str]:
