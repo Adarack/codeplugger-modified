@@ -94,7 +94,7 @@ def a_day_later():
 
 def test_key_is_stored_privately_and_never_returned():
     r = save("radioid")
-    assert r.json() == {"radioid": "saved", "repeaterbook": "", "brandmeister": ""}
+    assert r.json() == {"radioid": "saved", "repeaterbook": "", "brandmeister": "", "dvref": ""}
     assert stat.S_IMODE(keys.SECRET_PATH.stat().st_mode) == 0o600
     database = pathlib.Path(repeater_db.get_connection.__defaults__[0]).read_bytes()
     assert b"secret-key" not in database and keys.get("radioid") == "secret-key"     # encrypted at rest
@@ -568,7 +568,7 @@ def test_a_single_user_install_moves_into_the_owner_account(site):
         conn.execute("INSERT INTO settings VALUES ('dmr_id', '3100001'), ('states', '[\"Vermont\"]')")
     conn.close()
     assert client.get("/api/settings").json()["dmr_id"] == 3100001
-    assert client.get("/api/keys").json() == {"radioid": "saved", "repeaterbook": "saved", "brandmeister": ""}
+    assert client.get("/api/keys").json() == {"radioid": "saved", "repeaterbook": "saved", "brandmeister": "", "dvref": ""}
     assert keys.get("repeaterbook") == "rbuapp_old"
     assert client.get("/api/me").json() == {"id": 1, "username": "owner", "is_admin": True, "auth": "none",
                                             "has_password": False, "linked": False, "password_sign_in": False}

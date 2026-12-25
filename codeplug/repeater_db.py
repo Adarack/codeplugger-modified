@@ -129,6 +129,19 @@ CREATE TABLE IF NOT EXISTS fetched_analog (
 );
 
 -- RepeaterBook request limits. Stored so that a restart does not reset them.
+-- DVRef's DMR networks and their talkgroups, and its reflector lists, replaced on each download.
+-- DVRef's data is CC BY 4.0, so it is shared and kept until the next download. raw: DVRef's answers as sent.
+CREATE TABLE IF NOT EXISTS dvref_talkgroups (
+    network_key   TEXT    NOT NULL,
+    network       TEXT    NOT NULL,
+    tg            INTEGER NOT NULL,
+    name          TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dvref_talkgroups ON dvref_talkgroups(network_key, tg);
+CREATE TABLE IF NOT EXISTS dvref_data (
+    name          TEXT    PRIMARY KEY,
+    value         TEXT    NOT NULL
+);
 -- NEDECN's repeater list, replaced on each download. Talkgroups are JSON [[timeslot, id, name], ...].
 CREATE TABLE IF NOT EXISTS nedecn_repeaters (
     callsign      TEXT    NOT NULL,
@@ -503,6 +516,34 @@ def replace_nedecn(conn: sqlite3.Connection, rows: list[dict]) -> int:
                VALUES (:callsign, :city, :state, :rx_freq, :tx_freq, :color_code, :lat, :lon, :talkgroups, :page)""",
             [{**r, "talkgroups": json.dumps(r["talkgroups"])} for r in rows])
         return conn.execute("SELECT COUNT(*) FROM nedecn_repeaters").fetchone()[0]
+
+
+def replace_dvref(conn: sqlite3.Connection, result: dict) -> None:
+    """Store a DVRef download, all or nothing: networks' talkgroups, reflector lists and the raw answers."""
+    from .dvref import network_key
+    with conn:
+        conn.execute("DELETE FROM dvref_talkgroups")
+        conn.execute("DELETE FROM dvref_data")
+        conn.executemany("INSERT INTO dvref_talkgroups (network_key, network, tg, name) VALUES (?, ?, ?, ?)",
+                         [(network_key(n["name"]), n["name"], number, name)
+                          for n in result["networks"] for number, name in n["talkgroups"]])
+        conn.executemany("INSERT INTO dvref_data (name, value) VALUES (?, ?)", [
+            ("networks", json.dumps([{k: v for k, v in n.items() if k != "talkgroups"} for n in result["networks"]])),
+            ("reflectors", json.dumps(result["reflectors"])),
+            ("raw", json.dumps(result["raw"]))])
+
+
+def dvref_names(conn: sqlite3.Connection) -> dict[str, dict[int, str]]:
+    """{network_key: {talkgroup: name}} from the last DVRef download; the first name for a number wins."""
+    out: dict[str, dict[int, str]] = {}
+    for key, tg, name in conn.execute("SELECT network_key, tg, name FROM dvref_talkgroups ORDER BY rowid"):
+        out.setdefault(key, {}).setdefault(tg, name)
+    return out
+
+
+def dvref_reflectors(conn: sqlite3.Connection) -> dict[str, list]:
+    row = conn.execute("SELECT value FROM dvref_data WHERE name = 'reflectors'").fetchone()
+    return json.loads(row[0]) if row else {}
 
 
 def nedecn_age(conn: sqlite3.Connection) -> float | None:

@@ -722,7 +722,7 @@ class FetchInput(BaseModel):
     continents: List[str] = Field(default=[], max_length=len(continents.CONTINENTS))  # RadioID contacts only
 
 
-_SERVICES = ("radioid", "repeaterbook", "brandmeister")
+_SERVICES = ("radioid", "repeaterbook", "brandmeister", "dvref")
 _DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn")
 _fetching = threading.Lock()
 _progress: dict = {"running": False}  # how far the running download is, for the page's progress bar
@@ -792,7 +792,7 @@ def fetch_data(service: str, req: FetchInput):
         raise HTTPException(status_code=400, detail="Only contacts can be downloaded by continent.")
     if chosen:
         states = []
-    elif service != "brandmeister" and not states:
+    elif service not in ("brandmeister", "dvref") and not states:
         raise HTTPException(status_code=400, detail="Add at least one state in step 2 first.")
     if not set(states) <= set(fetchers._FIPS):
         raise HTTPException(status_code=400, detail="Unknown state")
@@ -803,6 +803,8 @@ def fetch_data(service: str, req: FetchInput):
     try:
         if service == "brandmeister":
             return {"messages": fetchers.fetch_brandmeister(_report)}
+        if service == "dvref":
+            return {"messages": fetchers.fetch_dvref(_report)}
         if service == "nedecn":
             return {"messages": _fetch_nedecn()}
         if chosen:
@@ -1228,7 +1230,15 @@ def generate(req: GenerateRequest):
         name_length=req.name_length,
     )
 
-    builder = CodeplugBuilder(cp_req, bm_talkgroups=bm_talkgroups)
+    # DVRef is the fallback for talkgroup names: after each network's own list, before RadioID's labels
+    conn = repeater_db.get_connection()
+    try:
+        dvref_names = repeater_db.dvref_names(conn)
+    finally:
+        conn.close()
+    for number, name in dvref_names.get("BM", {}).items():  # hotspot talkgroups BrandMeister's list lacks
+        bm_talkgroups.setdefault(number, name)
+    builder = CodeplugBuilder(cp_req, bm_talkgroups=bm_talkgroups, dvref_names=dvref_names)
     codeplug = builder.build(repeaters)
 
     # --- Reorganize hotspot into per-category zones ---
