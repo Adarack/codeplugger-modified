@@ -162,7 +162,7 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 2. Pick one or more **states** to search
 3. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate)
 4. Press **Download DMR repeaters**, then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
-5. Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog".
+5. Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
 6. Pick **hotspot talkgroups** from the catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox
 7. Set TX power and hotspot frequency
 8. Agree to the disclaimer, type your initials, click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
