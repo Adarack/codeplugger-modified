@@ -195,6 +195,7 @@ class AnalogRepeaterInfo(BaseModel):
     from_repeaterbook: bool = False  # must be credited wherever it is shown or exported
     also_dmr: bool = False  # the same callsign and frequency is in the DMR list
     distance_miles: Optional[float] = None
+    same_channel: List[str] = []  # other listings in the state the radio can't tell apart: same frequencies and tone
 
 
 class SearchAnalogRequest(DistanceLimit):
@@ -519,6 +520,55 @@ def _saved_name_length() -> int:
     return read_settings()["name_length"]
 
 
+def _tone_key(tone: str) -> str:
+    tone = (tone or "").strip().upper()
+    return "" if tone in ("", "NONE", "OFF", "CSQ") else tone.removesuffix("HZ").lstrip("0")
+
+
+SAME_CHANNEL_MILES = 10
+
+
+def _same_analog_channels(raw: list[dict], names: list[str]) -> dict:
+    """
+    One repeater listed twice, such as under two neighbouring towns: the same output, input and tone, in the
+    same state, with both listings' own locations within SAME_CHANNEL_MILES. (Identical settings farther apart
+    are usually two repeaters, so they are left alone, as are listings without a location.) Each is marked
+    with the others. Only the plainest town name stays ticked (fewest words, then shortest: Hartland over
+    East Hartland); the user can tick another instead.
+    """
+    groups: dict[tuple, list[int]] = {}
+    for i, e in enumerate(raw):
+        if e.get("where"):
+            key = (e["state"], round(e["rx"], 4), round(e["tx"], 4), _tone_key(e["ctcss"]))
+            groups.setdefault(key, []).append(i)
+    clusters: list[list[int]] = []
+    for members in groups.values():
+        parent = {i: i for i in members}
+
+        def root(i):
+            while parent[i] != i:
+                i = parent[i]
+            return i
+        for n, a in enumerate(members):
+            for b in members[n + 1:]:
+                if places.miles(raw[a]["where"], raw[b]["where"]) <= SAME_CHANNEL_MILES:
+                    parent[root(b)] = root(a)
+        found: dict[int, list[int]] = {}
+        for i in members:
+            found.setdefault(root(i), []).append(i)
+        clusters += [c for c in found.values() if len(c) > 1]
+    others: dict[int, list[str]] = {}
+    unticked: set[int] = set()
+    for members in clusters:
+        keep = min(members, key=lambda i: (len(raw[i]["city"].split()), len(raw[i]["city"]), i))
+        for i in members:
+            others[i] = [f"{names[j]} ({raw[j]['callsign']})" if raw[j]["callsign"] else names[j]
+                         for j in members if j != i]
+            if i != keep:
+                unticked.add(i)
+    return {"others": others, "unticked": unticked}
+
+
 @app.post("/api/search-analog")
 def search_analog(req: SearchAnalogRequest):
     """
@@ -552,7 +602,7 @@ def search_analog(req: SearchAnalogRequest):
         raw.append({"distance": distance, "city": city.split(",")[0].strip(), "state": state,
                     "callsign": callsign, "rx": rx, "tx": tx,
                     "ctcss": ctcss or "None", "region": region,
-                    "from_repeaterbook": from_repeaterbook})
+                    "from_repeaterbook": from_repeaterbook, "where": places.coordinates(lat, lon)})
 
     # --- Source 1: local database ---
     try:
@@ -572,15 +622,16 @@ def search_analog(req: SearchAnalogRequest):
     dmr_keys = _keys_in(list(dict.fromkeys(loc.state for loc in req.locations)), analog=False)
 
     # Names: the town, plus the start of the frequency when a town has several repeaters
+    names = _analog_names(raw, _saved_name_length())
+    same = _same_analog_channels(raw, names)
     results: list[AnalogRepeaterInfo] = []
-    for e, name in zip(raw, _analog_names(raw, _saved_name_length())):
-
+    for i, (e, name) in enumerate(zip(raw, names)):
         results.append(AnalogRepeaterInfo(
             name=name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
-            ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"], selected=True,
+            ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"], selected=i not in same["unticked"],
             from_repeaterbook=e["from_repeaterbook"],
             also_dmr=bool(e["callsign"]) and _mode_key(e["callsign"], e["rx"]) in dmr_keys,
-            distance_miles=e["distance"],
+            distance_miles=e["distance"], same_channel=same["others"].get(i, []),
         ))
 
     return {"repeaters": results}

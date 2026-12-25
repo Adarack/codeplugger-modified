@@ -1753,9 +1753,9 @@
       analogData.forEach((r, idx) => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td><input type="checkbox" class="analog-cb" data-idx="${idx}" checked
+          <td><input type="checkbox" class="analog-cb" data-idx="${idx}" ${r.selected === false ? '' : 'checked'}
                      aria-label="Include ${escapeHtml(r.name)}"></td>
-          <td><strong>${escapeHtml(r.name)}</strong>${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}</td>
+          <td><strong>${escapeHtml(r.name)}</strong>${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same output, input and tone as ${escapeHtml(r.same_channel.join(', '))}: the radio can't tell them apart, so only one is ticked. Usually one repeater listed twice. Tick the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td class="hide-mobile">${escapeHtml(r.callsign)}</td>
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
@@ -1764,7 +1764,7 @@
         `;
         tbody.appendChild(tr);
       });
-      qs('#selectAllAnalog').checked = true;
+      qs('#selectAllAnalog').checked = analogData.every(r => r.selected !== false);
     }
 
     function toggleAllAnalog() {

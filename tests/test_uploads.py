@@ -419,3 +419,24 @@ def test_old_repeaterbook_uploads_become_the_owners():
     owner = users.owner_id(conn)
     assert conn.execute("SELECT added_by FROM repeaters WHERE callsign = 'W1OLD'").fetchone()[0] == owner
     conn.close()
+
+
+
+def test_one_repeater_listed_under_two_towns_is_ticked_once():
+    put(RB)
+    conn = repeater_db.get_connection()
+    rows = []
+    for call, city, lat, lon, tone in (
+            ("W1XOJ", "East Hartland", 41.997, -72.909, "162.2"),
+            ("W1OBQ", "Hartland", 42.005, -72.976, "162.2"),     # 3.5 miles away: the same repeater listed twice
+            ("W1FAR", "Faraway", 43.6, -72.97, "162.2"),         # same settings, 110 miles away: another repeater
+            ("W1NOL", "Nowhere", None, None, "162.2"),           # no location: never unticked
+            ("W1TON", "Hartford", 41.99, -72.95, "100.0")):      # another tone: another channel
+        rows.append(user_lists._analog(448.0, 443.0, call, city, "Vermont", "US", tone, lat, lon))
+    repeater_db.replace_state(conn, "repeaterbook_api", "Vermont", rows)  # as a RepeaterBook download, with locations
+    conn.close()
+    found = analog()
+    assert found["W1OBQ"]["selected"] and not found["W1XOJ"]["selected"]  # Hartland stays, East Hartland is unticked
+    assert found["W1XOJ"]["same_channel"] == ["Hartland (W1OBQ)"]
+    assert found["W1OBQ"]["same_channel"] == [f"{found['W1XOJ']['name']} (W1XOJ)"]
+    assert all(r["selected"] and not r["same_channel"] for c, r in found.items() if c not in ("W1OBQ", "W1XOJ"))
