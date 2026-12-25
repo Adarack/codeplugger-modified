@@ -153,8 +153,8 @@ def test_hotspot_names_from_catalog_and_no_clash():
                           hotspot_talkgroup_ids=[50297, 9071, 9072])
     plug = CodeplugBuilder(req, bm_talkgroups={50297: "JOTA Malaysia", 9071: "JOTA Tac 1", 9072: "JOTA Tac 2"}).build([])
     names = {c.dmr_id: c.name for c in plug.contacts}
-    assert (names[50297], names[9071], names[9072]) == ("HS JOTA Malaysia", "HS JOTA Tac 1", "HS JOTA Tac 2")
-    assert names[4000] == "HS Disc"
+    assert (names[50297], names[9071], names[9072]) == ("BM JOTA Malaysia", "BM JOTA Tac 1", "BM JOTA Tac 2")
+    assert names[4000] == "BM Disc"
 
 
 def test_state_and_numbered_names():
@@ -176,18 +176,18 @@ def test_state_and_numbered_names():
 def test_hotspot_full_names():
     from codeplug.builder import CodeplugBuilder, make_hotspot_full_name
     from codeplug.models import CodeplugRequest
-    assert make_hotspot_full_name(98638, "Amateur Radio", 16) == "HS Amateur Radio"
-    assert make_hotspot_full_name(3154, "West Virginia - 10 Minute Limit", 16) == "HS West Virginia"
-    assert make_hotspot_full_name(9, "Emergency Communications", 16) == "HS Emergency"      # whole words only
-    assert make_hotspot_full_name(3133, "New Hampshire", 12) == "HS NH 3133"     # a state cut in half reads badly
-    assert make_hotspot_full_name(3133, "New Hampshire", 16) == "HS New Hampshire"
-    assert make_hotspot_full_name(206, "Belgium", 16) == "HS Belgium"
-    assert make_hotspot_full_name(312525, "", 16) == "HS 312525"
+    assert make_hotspot_full_name(98638, "Amateur Radio", 16) == "BM Amateur Radio"
+    assert make_hotspot_full_name(3154, "West Virginia - 10 Minute Limit", 16) == "BM West Virginia"
+    assert make_hotspot_full_name(9, "Emergency Communications", 16) == "BM Emergency"      # whole words only
+    assert make_hotspot_full_name(3133, "New Hampshire", 12) == "BM NH 3133"     # a state cut in half reads badly
+    assert make_hotspot_full_name(3133, "New Hampshire", 16) == "BM New Hampshire"
+    assert make_hotspot_full_name(206, "Belgium", 16) == "BM Belgium"
+    assert make_hotspot_full_name(312525, "", 16) == "BM 312525"
     req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=16,
                           hotspot_talkgroup_ids=[31270, 31276])
     plug = CodeplugBuilder(req, bm_talkgroups={31270: "Minnesota Statewide", 31276: "Minnesota Statewide"}).build([])
     names = {c.dmr_id: c.name for c in plug.contacts}
-    assert (names[31270], names[31276]) == ("HS MN Statewide", "HS MN 31276")   # same name: the number is added
+    assert (names[31270], names[31276]) == ("BM MN Statewide", "BM MN 31276")   # same name: the number is added
 
 
 def test_clashing_state_names_use_codes():
@@ -196,17 +196,17 @@ def test_clashing_state_names_use_codes():
     req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=16, hotspot_talkgroup_ids=[31361, 31431])
     plug = CodeplugBuilder(req, bm_talkgroups={31361: "New York TAC", 31431: "New York TAC"}).build([])
     names = {c.dmr_id: c.name for c in plug.contacts}
-    assert (names[31361], names[31431]) == ("HS New York TAC", "HS NY TAC 31431")
+    assert (names[31361], names[31431]) == ("BM New York TAC", "BM NY TAC 31431")
 
 
 @pytest.mark.parametrize("tg_id,bm_name,name", [
-    (31332, "New Hampshire North", "HS NH North"), (31250, "Massachusetts TAC", "HS MA TAC"),
-    (31204, "Central Kansas", "HS Central KS"), (31444, "Rhode Island Digital Link", "HS RI Digital"),
-    (31605, "USA - Area 5", "HS USA Area 5"), (31262, "Mi5-STATEWIDE2", "HS Mi5-STATEWIDE"),
-    (31620, "Kings of Digital", "HS Kings"), (31375, "The Hornet's Nest", "HS The Hornets"),
-    (31090, "Connecticut TAC", "HS CT TAC"), (2261, "Cafe Gratis YO", "HS Cafe Gratis"),
-    (31134, "North Georgia", "HS North Georgia"), (282, "Georgia", "HS Georgia"),
-    (3102, "Alaska - 10 Minute Limit", "HS Alaska"), (3137, "North Carolina - 10 Minute Limit", "HS NC 3137"),
+    (31332, "New Hampshire North", "BM NH North"), (31250, "Massachusetts TAC", "BM MA TAC"),
+    (31204, "Central Kansas", "BM Central KS"), (31444, "Rhode Island Digital Link", "BM RI Digital"),
+    (31605, "USA - Area 5", "BM USA Area 5"), (31262, "Mi5-STATEWIDE2", "BM Mi5-STATEWIDE"),
+    (31620, "Kings of Digital", "BM Kings"), (31375, "The Hornet's Nest", "BM The Hornets"),
+    (31090, "Connecticut TAC", "BM CT TAC"), (2261, "Cafe Gratis YO", "BM Cafe Gratis"),
+    (31134, "North Georgia", "BM North Georgia"), (282, "Georgia", "BM Georgia"),
+    (3102, "Alaska - 10 Minute Limit", "BM Alaska"), (3137, "North Carolina - 10 Minute Limit", "BM NC 3137"),
 ])
 def test_hotspot_full_name_rules(tg_id, bm_name, name):
     from codeplug.builder import make_hotspot_full_name
@@ -214,10 +214,12 @@ def test_hotspot_full_name_rules(tg_id, bm_name, name):
 
 
 @pytest.mark.parametrize("tg, name, width, expected", [
-    (31285, "NorthEast MS", 14, "HS NE MS"), (31493, "Northeast Utah", 14, "HS NE Utah"),
-    (31124, "South-East-Florida", 14, "HS SE Florida"), (31124, "South-East-Florida", 12, "HS SE FL"),
-    (31167, "Southeastern Idaho", 14, "HS SE Idaho"), (31225, "Southeast Louisiana", 14, "HS SE LA"),
-    (31393, "SouthEast Ohio", 14, "HS SE Ohio"), (2351, "North West England", 14, "HS NW England"),
+    (31285, "NorthEast MS", 14, "BM NE MS"), (31493, "Northeast Utah", 14, "BM NE Utah"),
+    (31124, "South-East-Florida", 14, "BM SE Florida"), (31124, "South-East-Florida", 12, "BM SE FL"),
+    (31167, "Southeastern Idaho", 14, "BM SE Idaho"), (31225, "Southeast Louisiana", 14, "BM SE LA"),
+    (31393, "SouthEast Ohio", 14, "BM SE Ohio"), (2351, "North West England", 14, "BM NW England"),
+    (93, "North America", 14, "BM N America"), (93, "North America", 12, "BM N America"),  # not a bare "BM North"
+    (7, "South America", 14, "BM S America"), (31342, "North", 14, "BM North"),
 ])
 def test_regions_keep_what_tells_them_apart(tg, name, width, expected):
     from codeplug.builder import make_hotspot_full_name
@@ -232,3 +234,18 @@ def test_names_differing_only_in_capitals_are_kept_apart():
     plug = CodeplugBuilder(req, bm_talkgroups={1111: "Ozark", 2222: "OZARK"}).build([])
     names = [c.name for c in plug.contacts if c.dmr_id in (1111, 2222)]
     assert len({n.casefold() for n in names}) == 2, names
+
+
+def test_hotspot_talkgroups_carry_their_network_and_share_contacts_with_repeaters():
+    from codeplug.builder import CodeplugBuilder
+    from codeplug.models import CodeplugRequest, Repeater, Talkgroup
+    req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=14, include_hotspot=True,
+                          hotspot_freq=438.8, hotspot_talkgroup_ids=[3125, 93])
+    rep = Repeater("W1AAA", "Town", "Massachusetts", "United States", 444.0, 5.0, 1, "BrandMeister", "on-air",
+                   [Talkgroup(3125, 2, "Massachusetts")])
+    plug = CodeplugBuilder(req, bm_talkgroups={3125: "Massachusetts", 93: "North America"}).build([rep])
+    hotspot = {c.name for c in plug.channels if c.rx_freq == 438.8}
+    assert "BM N America" in hotspot and not any(n.startswith("HS") for n in hotspot)  # BM, as on repeaters
+    ma = [c for c in plug.contacts if c.dmr_id == 3125]
+    assert len(ma) == 1 and ma[0].name in hotspot  # the repeater and the hotspot dial one contact
+    assert any(z.name.startswith("Town") for z in plug.zones)

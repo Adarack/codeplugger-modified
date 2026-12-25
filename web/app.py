@@ -37,7 +37,7 @@ from typing import List, Literal, Optional
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import auth, continents, fetchers, keys, nedecn, places, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start, town_name
+from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name, town_name
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
@@ -1320,7 +1320,7 @@ def generate(req: GenerateRequest):
             # Manual zone always ends with disconnect — create one if the
             # builder didn't (case: manual TGs only, no catalog TGs selected).
             if not disc_ch_name:
-                disc_ch_name = "HS Disc"
+                disc_ch_name = make_hotspot_contact_name(4000, req.name_length)
                 if disc_ch_name not in {c.name for c in codeplug.contacts}:
                     codeplug.contacts.append(Contact(
                         name=disc_ch_name, dmr_id=4000, call_type="Group Call"
