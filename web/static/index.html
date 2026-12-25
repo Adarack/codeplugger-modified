@@ -1585,7 +1585,7 @@
         el.querySelectorAll('[data-act=fetch]').forEach(b => {
           if (until) {  // the site asked for a pause: no request before it ends
             b.disabled = true;
-            b.title = `The site asked for a pause. Try again after ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
+            b.title = `Paused: the site asked for a wait, or the last try failed. Try again after ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
           } else if (NEEDS_KEY.has(service)) {  // a new download needs your own key; saved repeaters do not
             b.disabled = !from;
             b.title = from ? '' : 'Save your own key first. Repeaters already downloaded work without one.';
@@ -1595,7 +1595,7 @@
         });
         let note = el.querySelector('.pause-note');
         if (until && !note) { note = document.createElement('p'); note.className = 'pause-note muted'; note.setAttribute('role', 'status'); el.querySelector('.row').after(note); }
-        if (note) note.textContent = until ? `Paused: the site asked for a pause. The download can be used again after ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : '';
+        if (note) note.textContent = until ? `Paused (the site asked for a wait, or the last try failed). The download can be used again after ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : '';
         if (note && !until) note.remove();
       });
     }

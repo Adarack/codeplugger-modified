@@ -54,6 +54,13 @@ def download():
     return client.put("/api/fetch/dvref", json={}).json()["messages"]
 
 
+def later(monkeypatch, seconds):
+    """Move the server's clock on, past waits such as the hour between DVRef attempts."""
+    from codeplug import fetchers
+    now = fetchers.time.time() + seconds
+    monkeypatch.setattr(fetchers.time, "time", lambda: now)
+
+
 def test_download_needs_your_own_token_and_sends_it_only_to_dvref(site):
     assert download()[0]["error"] and "token" in download()[0]["text"]
     assert site.seen == []
@@ -83,12 +90,13 @@ def test_downloaded_at_most_once_a_day(site):
     assert "less than a day ago" in again["text"] and site.seen == []
 
 
-def test_a_redirect_or_a_pause_stops_the_download_and_keeps_what_was_saved(site):
+def test_a_redirect_or_a_pause_stops_the_download_and_keeps_what_was_saved(site, monkeypatch):
     client.put("/api/keys/dvref", json={"key": "t"})
     site.answer = staticmethod(lambda request: httpx.Response(302, headers={"Location": "https://elsewhere.example/"}))
     assert download()[0]["error"]
     assert {r.url.host for r in site.seen} == {"dvref.com"} and len(site.seen) == 1  # never followed
     site.seen.clear()
+    later(monkeypatch, dvref.ATTEMPT_GAP + 1)
     site.answer = staticmethod(lambda request: httpx.Response(429, headers={"Retry-After": "120"}))
     message = download()[0]
     assert message["error"] and "too many requests" in message["text"] and len(site.seen) == 1  # not retried
@@ -128,7 +136,7 @@ def test_other_layouts_dvref_might_send_are_read(answer):
     assert dvref._talkgroups(networks[0]["talkgroups"]) == [(31665, "TGIF")]
 
 
-def test_an_answer_that_cannot_be_read_is_kept_with_the_reason(site):
+def test_an_answer_that_cannot_be_read_is_kept_with_the_reason(site, monkeypatch):
     client.put("/api/keys/dvref", json={"key": "t"})
     site.answer = staticmethod(lambda request: httpx.Response(200, json={"something": "else"}))
     message = download()[0]
@@ -142,6 +150,8 @@ def test_an_answer_that_cannot_be_read_is_kept_with_the_reason(site):
     finally:
         conn.close()
     site.answer = staticmethod(lambda request: httpx.Response(200, json=NETWORKS))
+    assert "less than an hour ago" in download()[0]["text"]  # one attempt an hour, even a failed one
+    later(monkeypatch, dvref.ATTEMPT_GAP + 1)
     assert not download()[0]["error"]  # a failed download doesn't count toward once a day
 
 
@@ -166,12 +176,36 @@ def test_a_pause_dvref_asks_for_is_kept_and_no_request_is_made_before_it_ends(si
     site.answer = staticmethod(lambda request: httpx.Response(429, headers={"Retry-After": seconds}))
     first = download()[0]
     assert first["error"] and "asked for a pause" in first["text"] and len(site.seen) == 1
-    until = client.get("/api/fetch-pauses").json()["dvref"]
+    conn = repeater_db.get_connection()
+    try:
+        until = repeater_db.site_paused_until(conn, "dvref")
+    finally:
+        conn.close()
     assert abs(until - (fetchers.time.time() + int(seconds))) < 5
+    assert client.get("/api/fetch-pauses").json()["dvref"] >= until  # the button is off at least that long
     site.seen.clear()
     site.answer = staticmethod(lambda request: httpx.Response(200, json=NETWORKS))
     again = download()[0]
     assert again["error"] and "can be downloaded again after" in again["text"] and site.seen == []  # nothing sent
-    later = fetchers.time.time() + int(seconds) + 1
-    monkeypatch.setattr(fetchers.time, "time", lambda: later)
-    assert not download()[0]["error"] and site.seen  # after the pause it works
+    later(monkeypatch, dvref.ATTEMPT_GAP + 1)
+    assert not download()[0]["error"] and site.seen  # after the pause and the hour it works
+
+
+def test_requests_are_spaced_and_a_failed_try_waits_an_hour(site, monkeypatch):
+    waits = []
+    monkeypatch.setattr(dvref, "_sleep", waits.append)
+    client.put("/api/keys/dvref", json={"key": "t"})
+    assert not download()[0]["error"]
+    assert len(site.seen) == 6 and len(waits) == 5 and min(waits) > dvref.SPACING - 1  # about 10 s apart
+    conn = repeater_db.get_connection()
+    try:  # a failed try after the day is over
+        conn.execute("UPDATE downloads SET at = at - 90000")
+        conn.commit()
+    finally:
+        conn.close()
+    site.seen.clear()
+    site.answer = staticmethod(lambda request: httpx.Response(500))
+    assert download()[0]["error"] and len(site.seen) == 1
+    assert client.get("/api/fetch-pauses").json()["dvref"] > 0  # the page turns the button off for the hour
+    site.seen.clear()
+    assert "less than an hour ago" in download()[0]["text"] and site.seen == []

@@ -473,6 +473,12 @@ def last_download(conn: sqlite3.Connection, service: str, state: str = "") -> tu
     return (row[0], row[1]) if row else None
 
 
+def last_attempt(conn: sqlite3.Connection, service: str) -> float:
+    """When a download was last tried, whether it saved anything or not."""
+    row = conn.execute("SELECT MAX(at) FROM downloads WHERE service = ?", (service,)).fetchone()
+    return row[0] or 0.0
+
+
 def run_once(conn: sqlite3.Connection, name: str) -> bool:
     """True the first time it is asked about this name, so an upgrade step runs only once."""
     with conn:

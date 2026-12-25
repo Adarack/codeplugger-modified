@@ -120,9 +120,15 @@ def _clock(at: float) -> str:
 
 
 def paused_until(site: str) -> float:
+    """Until when the site's download button is off: a pause it asked for, or for DVRef an hour after a failed try."""
     conn = repeater_db.get_connection()
     try:
-        return repeater_db.site_paused_until(conn, site)
+        until = repeater_db.site_paused_until(conn, site)
+        if site == "dvref" and (tried := repeater_db.last_attempt(conn, "dvref")):
+            good = repeater_db.last_download(conn, "dvref")
+            if not good or good[0] < tried:  # the last try failed
+                until = max(until, tried + dvref.ATTEMPT_GAP)
+        return until
     finally:
         conn.close()
 
@@ -341,15 +347,21 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
         return [{"text": "DVRef's data was downloaded less than a day ago" + (f" by {last[1]}" if last[1] else "")
                          + f". It can be downloaded again in about {hours} h.", "error": False}]
     uid = users.user_id()
+    if not keys.get("dvref"):  # nothing is sent, so it isn't an attempt
+        return [{"text": "DVRef: Save your DVRef token first.", "error": True}]
     now = time.time()
     conn = repeater_db.get_connection()
     try:
         until = repeater_db.site_paused_until(conn, "dvref")
+        tried = repeater_db.last_attempt(conn, "dvref")
     finally:
         conn.close()
     if until > now:  # DVRef asked for a pause: no request before it ends
         return [{"text": f"DVRef asked for a pause. It can be downloaded again after {_clock(until)} "
                          f"(in {_wait(until - now)}).", "error": True}]
+    if (again := tried + dvref.ATTEMPT_GAP) > now:  # one attempt an hour, even a failed one
+        return [{"text": f"DVRef was tried less than an hour ago. It can be tried again after {_clock(again)} "
+                         f"(in {_wait(again - now)}).", "error": True}]
     try:
         result = dvref.download(keys.get("dvref"), progress)  # a pause DVRef asks for is kept, never retried
     except dvref.DvrefPause as e:
