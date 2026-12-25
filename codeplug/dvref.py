@@ -43,17 +43,29 @@ def network_key(name: str) -> str:
 
 
 def _items(payload) -> list:
-    """The records in an answer: a list, or the list a dict holds."""
+    """
+    The records in an answer: a list; the list a dict holds (under a known name, or its only list of records);
+    or a dict of records keyed by their slug, each given that slug.
+    """
     if isinstance(payload, list):
         return payload
-    if isinstance(payload, dict):
-        for key in _LIST_KEYS:
-            if isinstance(payload.get(key), list):
-                return payload[key]
+    if not isinstance(payload, dict):
+        return []
+    for key in _LIST_KEYS:
+        if isinstance(payload.get(key), (list, dict)) and (found := _items(payload[key])):
+            return found
+    lists = [v for v in payload.values() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)]
+    if len(lists) == 1:
+        return lists[0]
+    records = {k: v for k, v in payload.items() if isinstance(v, dict)}
+    if records and len(records) == len(payload):
+        return [{"slug": k, **v} for k, v in records.items()]
     return []
 
 
 def _talkgroups(payload) -> list[tuple[int, str]]:
+    if isinstance(payload, dict) and payload and all(isinstance(v, str) for v in payload.values()):
+        payload = [{"tg": k, "name": v} for k, v in payload.items()]  # {"91": "Worldwide"}
     out = []
     for t in _items(payload):
         if not isinstance(t, dict):
@@ -108,7 +120,7 @@ def download(token: str, progress) -> dict:
     for n in _items(listed):
         if not isinstance(n, dict):
             continue
-        name = " ".join(str(n.get("network") or n.get("name") or "").split())
+        name = " ".join(str(n.get("network") or n.get("name") or n.get("title") or "").split())
         slug = str(n.get("slug") or "").strip()
         if name:
             networks.append({"slug": slug, "name": name, "url": str(n.get("url") or ""),

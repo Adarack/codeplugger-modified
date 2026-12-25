@@ -275,10 +275,10 @@ def fetch_continents(continents: list[str], progress=_no_progress) -> list[dict]
     return messages
 
 
-def _log(uid: int | None, service: str, state: str, ok: bool) -> None:
+def _log(uid: int | None, service: str, state: str, ok: bool, message: str = "") -> None:
     conn = repeater_db.get_connection()
     try:
-        repeater_db.log_download(conn, uid, service, state, ok)
+        repeater_db.log_download(conn, uid, service, state, ok, message=message)
     finally:
         conn.close()
 
@@ -331,14 +331,20 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
     try:
         result = dvref.download(keys.get("dvref"), progress)  # a pause DVRef asks for is reported, never retried
     except dvref.DvrefError as e:
-        _log(uid, "dvref", "", False)
+        _log(uid, "dvref", "", False, f"DVRef: {e}.")
         return [{"text": f"DVRef: {e}.", "error": True}]
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
-        _log(uid, "dvref", "", False)
+        _log(uid, "dvref", "", False, explain("DVRef", e))
         return [{"text": explain("DVRef", e), "error": True}]
     if not result["networks"]:
-        _log(uid, "dvref", "", False)
-        return [{"text": "DVRef sent no DMR networks this app could read. Nothing was changed.", "error": True}]
+        text = "DVRef sent no DMR networks this app could read. Nothing was changed."
+        _log(uid, "dvref", "", False, text)
+        conn = repeater_db.get_connection()
+        try:  # DVRef's answers as sent, so the reader can be fixed; what was saved before stays
+            repeater_db.save_dvref_unread(conn, result["raw"])
+        finally:
+            conn.close()
+        return [{"text": text, "error": True}]
     conn = repeater_db.get_connection()
     try:
         repeater_db.replace_dvref(conn, result)

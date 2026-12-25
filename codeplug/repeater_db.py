@@ -202,6 +202,7 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
     _add_column(conn, "uploaded_dmr", "network")
     _add_column(conn, "repeaterbook_requests", "state")
+    _add_column(conn, "downloads", "message")  # why a download failed, as the user was told; never a key
     for table in ("repeaters", "uploaded_dmr"):  # the account that uploaded a row; none for a site's download
         _add_column(conn, table, "added_by", "INTEGER")
     _add_column(conn, "users", "external_id", "TEXT")  # the Authentik account linked to this one
@@ -443,10 +444,10 @@ def delete_upload(conn: sqlite3.Connection, kind: str, state: str | None = None,
 
 
 def log_download(conn: sqlite3.Connection, user_id: int | None, service: str, state: str, ok: bool,
-                 now: float | None = None) -> None:
+                 now: float | None = None, message: str = "") -> None:
     with conn:
-        conn.execute("INSERT INTO downloads (at, user_id, service, state, ok) VALUES (?, ?, ?, ?, ?)",
-                     (time.time() if now is None else now, user_id, service, state or "", int(ok)))
+        conn.execute("INSERT INTO downloads (at, user_id, service, state, ok, message) VALUES (?, ?, ?, ?, ?, ?)",
+                     (time.time() if now is None else now, user_id, service, state or "", int(ok), message[:500]))
 
 
 def last_download(conn: sqlite3.Connection, service: str, state: str = "") -> tuple[float, str] | None:
@@ -531,6 +532,12 @@ def replace_dvref(conn: sqlite3.Connection, result: dict) -> None:
             ("networks", json.dumps([{k: v for k, v in n.items() if k != "talkgroups"} for n in result["networks"]])),
             ("reflectors", json.dumps(result["reflectors"])),
             ("raw", json.dumps(result["raw"]))])
+
+
+def save_dvref_unread(conn: sqlite3.Connection, raw: dict) -> None:
+    """DVRef's answers from a download this app could not read, kept apart from the last good download."""
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO dvref_data (name, value) VALUES ('unread', ?)", (json.dumps(raw),))
 
 
 def dvref_names(conn: sqlite3.Connection) -> dict[str, dict[int, str]]:
