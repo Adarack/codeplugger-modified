@@ -218,6 +218,8 @@ def test_hotspot_full_name_rules(tg_id, bm_name, name):
     (31124, "South-East-Florida", 14, "HS SE Florida"), (31124, "South-East-Florida", 12, "HS SE FL"),
     (31167, "Southeastern Idaho", 14, "HS SE Idaho"), (31225, "Southeast Louisiana", 14, "HS SE LA"),
     (31393, "SouthEast Ohio", 14, "HS SE Ohio"), (2351, "North West England", 14, "HS NW England"),
+    (93, "North America", 14, "HS N America"), (93, "North America", 12, "HS N America"),  # not a bare "HS North"
+    (7, "South America", 14, "HS S America"), (31342, "North", 14, "HS North"),
 ])
 def test_regions_keep_what_tells_them_apart(tg, name, width, expected):
     from codeplug.builder import make_hotspot_full_name

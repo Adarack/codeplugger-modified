@@ -188,11 +188,14 @@ def _code_states(text: str) -> str:
 
 
 _COMPASS = re.compile(r"\b(north|south)[\s-]*(east|west)(?:ern)?\b-?", re.I)
+_AMERICA = re.compile(r"\b(north|south|central)\s+(america)\b", re.I)
 
 
 def _code_compass(text: str) -> str:
-    """ "Northeast Utah" gives "NE Utah"; "South-East-Florida" and "Southeastern Idaho" give "SE ..."."""
+    """ "Northeast Utah" gives "NE Utah"; "South-East-Florida" and "Southeastern Idaho" give "SE ...";
+    "North America" gives "N America", so it isn't cut to a bare "North"."""
     text = _COMPASS.sub(lambda m: f"{m[1][0]}{m[2][0]} ".upper(), text)
+    text = _AMERICA.sub(lambda m: f"{m[1][0].upper()} {m[2]}", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
