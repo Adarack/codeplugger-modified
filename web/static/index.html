@@ -607,6 +607,9 @@
       .continent-pick { border: 0; padding: 0; margin: .6rem 0 0; display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
     .continent-pick legend { padding: 0; margin-bottom: .3rem; font-size: .9rem; }
     .continent-pick label { font-weight: normal; }
+    .continent-pick label.world { font-weight: 600; }
+    .files-table td .note { color: var(--text-dim); font-size: .8rem; }
+    .files-table td.num { white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -848,6 +851,25 @@
         </details>
       </section>
 
+      <!-- MY FILES -->
+      <section class="step" id="files">
+        <details id="filesDetails" class="collapsible">
+        <summary><h2>My files <span id="filesBadge" class="muted lists-badge"></span>
+          <span class="optional-tag">Optional</span></h2></summary>
+        <p class="step-hint" style="margin-left:0">Codeplugs you generate with <em>Keep a copy in My files</em> ticked, and
+          radio files you upload: a Baofeng CPS save (<code>.data</code>) or a WaveX project (<code>.json</code>, from
+          <em>Backups › Save project</em>). Only you can see them. A WaveX project kept here can be chosen when you generate.</p>
+        <label for="myFileUpload">Upload a radio file</label>
+        <input type="file" id="myFileUpload" accept=".data,.json,application/json" multiple onchange="uploadMyFiles(this)">
+        <div id="fileMessages" class="mt-1" role="status"></div>
+        <p class="muted" id="filesUsage"></p>
+        <table class="users-table files-table hidden" id="filesTable">
+          <thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Kept</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="filesTbody"></tbody>
+        </table>
+        </details>
+      </section>
+
       <!-- STEP 4 -->
       <section class="step" id="step4">
         <h2><span class="step-number">4</span> Repeaters</h2>
@@ -1040,7 +1062,10 @@
           </select>
           <span id="firmwareNote" class="muted hidden">WaveX keeps 14 characters of a channel name and 12 of a talk group name.</span>
           <div id="wavexProjectBox" class="hidden">
-            <label for="wavexProject">Your WaveX project</label>
+            <label for="wavexKept">Your WaveX project</label>
+            <select id="wavexKept" class="hidden" onchange="pickKeptProject()">
+              <option value="">Upload one below</option>
+            </select>
             <input type="file" id="wavexProject" accept=".json,application/json" onchange="loadWavexProject(this)"
                    aria-describedby="wavexProjectNote">
             <span id="wavexProjectNote" class="muted">In the <a href="https://wavexradio.com/dm32/cps">WaveX CPS</a>,
@@ -1056,6 +1081,8 @@
             <option value="digital">Digital only</option>
             <option value="analog">Analog only</option>
           </select>
+          <label class="mt-1"><input type="checkbox" id="keepCopy" checked
+            onchange="saveSettings({ keep_copy: this.checked })"> Keep a copy in My files</label>
           <button class="success" onclick="generateCodeplug()" id="btnGenerate" disabled>
             Generate &amp; download
           </button>
@@ -1175,6 +1202,97 @@
       if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
       return ` <span class="muted">· ${Math.round(r.distance_miles)} mi</span>`;
     }
+    // -------------------------------------------------------------------------
+    // My files
+    // -------------------------------------------------------------------------
+    let myFiles = [];
+    const sizeText = n => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+    function fileMessage(text, isError) { listMessage(text, isError, '#fileMessages'); }
+    async function loadFiles() {
+      showFiles(await api('/api/files'));
+    }
+    function showFiles(data) {
+      myFiles = data.files || [];
+      const u = data.usage || {};
+      qs('#filesBadge').textContent = myFiles.length ? `· ${myFiles.length}` : '';
+      qs('#filesUsage').textContent = `${u.files || 0} of ${u.max_files} files, ${sizeText(u.bytes || 0)} of `
+        + `${sizeText(u.max_bytes || 0)} used.`;
+      qs('#filesTable').classList.toggle('hidden', !myFiles.length);
+      qs('#filesTbody').innerHTML = myFiles.map(f => `
+        <tr data-id="${f.id}">
+          <td><a href="/api/files/${f.id}" download>${escapeHtml(f.name)}</a></td>
+          <td>${escapeHtml(f.kind_label)}${f.note ? `<div class="note">${escapeHtml(f.note)}</div>` : ''}</td>
+          <td class="num">${sizeText(f.size)}</td>
+          <td class="num">${escapeHtml(new Date(f.created_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</td>
+          <td class="actions">
+            <button class="secondary" data-act="rename" aria-label="Rename ${escapeHtml(f.name)}">Rename</button>
+            <button class="secondary" data-act="delete" aria-label="Delete ${escapeHtml(f.name)}">Delete</button>
+          </td>
+        </tr>`).join('');
+      showKeptProjects();
+    }
+    async function uploadMyFiles(input) {
+      qs('#fileMessages').replaceChildren();
+      input.disabled = true;
+      for (const f of Array.from(input.files)) {
+        try {
+          const r = await api('/api/files?name=' + encodeURIComponent(f.name),
+            { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+          fileMessage(`${f.name}: kept. ${r.saved.kind_label}: ${r.saved.note}.`);
+          showFiles(r);
+        } catch (e) {
+          fileMessage(`${f.name}: ${typeof e === 'string' ? e : 'Upload failed'}`, true);
+        }
+      }
+      input.value = ''; input.disabled = false;
+    }
+    qs('#filesTbody').addEventListener('click', async e => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const f = myFiles.find(x => String(x.id) === btn.closest('tr').dataset.id);
+      if (!f) return;
+      qs('#fileMessages').replaceChildren();
+      try {
+        if (btn.dataset.act === 'rename') {
+          const name = prompt('New name', f.name);
+          if (!name || name === f.name) return;
+          showFiles(await api('/api/files/' + f.id, { method: 'PATCH', body: JSON.stringify({ name }) }));
+        } else if (confirm(`Delete ${f.name}? This can't be undone.`)) {
+          showFiles(await api('/api/files/' + f.id, { method: 'DELETE' }));
+        }
+      } catch (err) {
+        fileMessage(typeof err === 'string' ? err : 'That did not work.', true);
+      }
+    });
+
+    /** WaveX projects kept in My files, offered in the WaveX box instead of an upload. */
+    function showKeptProjects() {
+      const sel = qs('#wavexKept'), was = sel.value;
+      const projects = myFiles.filter(f => f.kind === 'wavex');
+      sel.replaceChildren(new Option('Upload one below', ''),
+        ...projects.map(f => new Option(`${f.name} (${f.note})`, String(f.id))));
+      sel.value = projects.some(f => String(f.id) === was) ? was : '';
+      sel.classList.toggle('hidden', !projects.length);
+      pickKeptProject();
+    }
+    function keptProjectId() {
+      const v = qs('#wavexKept').value;
+      return v ? parseInt(v, 10) : null;
+    }
+    function pickKeptProject() {
+      const id = keptProjectId(), note = qs('#wavexProjectNote');
+      note.dataset.help = note.dataset.help || note.innerHTML;
+      qs('#wavexProject').disabled = id !== null;
+      if (id !== null) {
+        qs('#wavexProject').value = ''; wavexProject = null; clearError('wavexProjectError');
+        const f = myFiles.find(x => x.id === id);
+        note.textContent = `${f ? f.note : ''}. Its zones and channels will be replaced by the codeplug's.`;
+      } else if (!wavexProject) {
+        note.innerHTML = note.dataset.help;
+      }
+      updateSummary();
+    }
+
     async function restoreSettings() {
       let saved = { dmr_id: null, states: [] };
       try { saved = await api('/api/settings'); } catch { listMessage('Could not read your saved DMR ID and states.', true); }
@@ -1183,6 +1301,7 @@
       qs('#hideUnknown').checked = saved.hide_unknown !== false;
       qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
       qs('#firmware').value = saved.firmware === 'wavex' ? 'wavex' : 'factory';
+      qs('#keepCopy').checked = saved.keep_copy !== false;
       showFirmware();
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
@@ -1336,17 +1455,43 @@
         label.append(input, ' ' + text);
         return label;
       };
+      // Whole world: every continent at once (RadioID's whole user list). It follows the boxes after it.
+      const world = (box, text) => {
+        const label = make(box, '', text, false, false);
+        label.classList.add('world');
+        const all = label.querySelector('input');
+        all.classList.add('world');
+        all.addEventListener('change', () => {
+          box.querySelectorAll('input:not(.world):not(:disabled)').forEach(i => { i.checked = all.checked; });
+        });
+        return label;
+      };
       const down = qs('#downloadContinents'), was = pickedContinents('#downloadContinents');
-      down.replaceChildren(down.querySelector('legend'), ...names.map(n => make(down, n, n, false, was.includes(n))));
+      const downWorld = world(down, 'Whole world');
+      down.replaceChildren(down.querySelector('legend'), downWorld,
+        ...names.map(n => make(down, n, n, false, was.includes(n))));
       const inc = qs('#includeContinents'), had = pickedContinents('#includeContinents');
-      inc.replaceChildren(inc.querySelector('legend'), ...names.map(n =>
+      const total = names.reduce((sum, n) => sum + (counts[n] || 0), 0);
+      const incWorld = world(inc, `Whole world (${total.toLocaleString()})`);
+      inc.replaceChildren(inc.querySelector('legend'), incWorld, ...names.map(n =>
         make(inc, n, `${n} (${(counts[n] || 0).toLocaleString()})`, !counts[n], had.includes(n))));
+      syncWorld(down); syncWorld(inc);
       const any = names.some(n => counts[n]);
       inc.classList.toggle('hidden', !any);
       qs('#contactLimit').classList.toggle('hidden', !any);
     }
+    /** Whole world is ticked when every continent that can be ticked is. */
+    function syncWorld(box) {
+      const all = box.querySelector('input.world');
+      if (!all) return;
+      const boxes = [...box.querySelectorAll('input:not(.world):not(:disabled)')];
+      all.checked = boxes.length > 0 && boxes.every(i => i.checked);
+    }
+    ['#downloadContinents', '#includeContinents'].forEach(sel => qs(sel).addEventListener('change', e => {
+      if (!e.target.classList.contains('world')) syncWorld(qs(sel));
+    }));
     function pickedContinents(box) {
-      return [...document.querySelectorAll(box + ' input:checked')].map(i => i.value);
+      return [...document.querySelectorAll(box + ' input:checked:not(.world)')].map(i => i.value);
     }
 
     /** Results on screen may no longer match the database, so drop them. */
@@ -1790,7 +1935,7 @@
       else if (mode === 'both' && !digital && !analog) b.push('Select at least one repeater');
       if (!qs('#agreeBox').checked) b.push('Agree to the terms');
       if (qs('#initials').value.trim().length < 2) b.push('Enter your initials');
-      if (qs('#firmware').value === 'wavex' && !wavexProject) b.push('Choose your WaveX project file');
+      if (qs('#firmware').value === 'wavex' && !wavexProject && !keptProjectId()) b.push('Choose your WaveX project file');
       return b;
     }
 
@@ -1892,7 +2037,9 @@
           contact_continents: pickedContinents('#includeContinents'),
           export: qs('#exportMode').value,
           firmware: qs('#firmware').value,
-          wavex_project: qs('#firmware').value === 'wavex' ? wavexProject : null,
+          wavex_project: qs('#firmware').value === 'wavex' && !keptProjectId() ? wavexProject : null,
+          wavex_project_file: qs('#firmware').value === 'wavex' ? keptProjectId() : null,
+          keep_copy: qs('#keepCopy').checked,
           wavex_add_dmr_contacts: qs('#wavexAddContacts').checked,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
@@ -1923,6 +2070,9 @@
         a.remove();
         URL.revokeObjectURL(url);
         qs('#btnGenerate').textContent = '✓ Downloaded';
+        const keptError = resp.headers.get('X-Kept-Error');
+        if (keptError) setError('genError', `Downloaded, but not kept in My files: ${keptError}`);
+        if (resp.headers.get('X-Kept-File')) loadFiles().catch(() => {});
         setTimeout(() => { idle(qs('#btnGenerate'), 'Generate & download'); updateSummary(); }, 3000);
       } catch (e) {
         setError('genError', e || 'Generation failed');
@@ -2079,13 +2229,14 @@
 
     loadMe().catch(() => {});
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
+    loadFiles().catch(() => fileMessage('Could not read your files.', true));
     api('/api/keys').then(showKeys).catch(() => {});
-    // The lists section stays as it was left: open or closed.
-    (() => {
-      const box = qs('#listsDetails');
-      box.open = localStorage.getItem('listsOpen') === '1';
-      box.addEventListener('toggle', () => localStorage.setItem('listsOpen', box.open ? '1' : '0'));
-    })();
+    // The lists and files sections stay as they were left: open or closed.
+    [['#listsDetails', 'listsOpen'], ['#filesDetails', 'filesOpen']].forEach(([sel, key]) => {
+      const box = qs(sel);
+      box.open = localStorage.getItem(key) === '1';
+      box.addEventListener('toggle', () => localStorage.setItem(key, box.open ? '1' : '0'));
+    });
     loadTalkgroups();
     restoreSettings();
     updateSummary();

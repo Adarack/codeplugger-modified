@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, fetchers, keys, nedecn, places, repeater_db, user_lists, users
+from codeplug import auth, continents, fetchers, keys, nedecn, places, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start, town_name
 from codeplug.defaults import network_groups
@@ -115,6 +115,7 @@ class Settings(BaseModel):
     hide_unknown: Optional[bool] = None
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
     firmware: Optional[Literal["factory", "wavex"]] = None  # which programming software the export is for
+    keep_copy: Optional[bool] = None  # keep each generated codeplug in My files
 
     @field_validator("states")
     @classmethod
@@ -235,7 +236,9 @@ class GenerateRequest(BaseModel):
     # WaveX: the project the user saved from their radio in the WaveX CPS (Backups > Save project).
     # The export puts the codeplug in it, so their call sign, DMR ID and settings stay as they are.
     wavex_project: Optional[dict] = None
+    wavex_project_file: Optional[int] = None  # or one kept in My files
     wavex_add_dmr_contacts: bool = False  # and add the codeplug's talk groups to the radio's DMR contacts
+    keep_copy: bool = False  # also keep the ZIP in My files
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +406,11 @@ def change_account(uid: int, req: AccountChange):
 @app.delete("/api/users/{uid}")
 def delete_account(uid: int):
     me = _admin()
-    _with_db(lambda conn: users.delete(conn, uid, me))
+
+    def work(conn):
+        users.delete(conn, uid, me)
+        user_files.delete_all(conn, uid)  # the files it kept go with it
+    _with_db(work)
     return {"users": _with_db(users.accounts)}
 
 
@@ -436,7 +443,7 @@ def read_settings():
     return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
             "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
-            "firmware": saved.get("firmware", "factory")}
+            "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True)}
 
 
 @app.put("/api/settings")
@@ -993,12 +1000,87 @@ def _zone_title(choices: list[str], suffix: str, width: int) -> str:
     return choices[-1][: width - len(suffix)].rstrip() + suffix
 
 
+# ---------------------------------------------------------------------------
+# My files: each account's generated codeplugs and uploaded radio files
+# ---------------------------------------------------------------------------
+
+def _files(work):
+    conn = repeater_db.get_connection()
+    try:
+        return work(conn, users.user_id())
+    except user_files.FileError as e:
+        status = 404 if str(e) in ("No such file.", "That file is missing on the server.") else 400
+        raise HTTPException(status_code=status, detail=str(e))
+    finally:
+        conn.close()
+
+
+def _files_answer(conn, uid) -> dict:
+    return {"files": user_files.list_files(conn, uid), "usage": user_files.usage(conn, uid),
+            "kinds": user_files.KINDS}
+
+
+class FileRename(BaseModel):
+    name: str = Field(min_length=1, max_length=user_files.NAME_LEN)
+
+
+@app.get("/api/files")
+def list_my_files():
+    return _files(_files_answer)
+
+
+@app.put("/api/files")
+async def upload_my_file(request: Request, name: str = Query(default="", max_length=200)):
+    """Keep a radio file, sent as the request body: a factory CPS .data save or a WaveX project."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > user_files.MAX_UPLOAD:
+            raise HTTPException(status_code=413, detail="That file is too big.")
+
+    def work(conn, uid):
+        kind, note = user_files.describe_upload(name, bytes(raw))
+        saved = user_files.save(conn, uid, kind, name or "upload", bytes(raw), note)
+        return {"saved": saved, **_files_answer(conn, uid)}
+    return await run_in_threadpool(_files, work)
+
+
+@app.get("/api/files/{fid}")
+def download_my_file(fid: int):
+    info, path = _files(lambda conn, uid: user_files.read(conn, uid, fid))
+    media = {"codeplug": "application/zip", "wavex": "application/json"}.get(info["kind"], "application/octet-stream")
+    return FileResponse(path, media_type=media, filename=info["name"], headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/files/{fid}")
+def rename_my_file(fid: int, req: FileRename):
+    return _files(lambda conn, uid: (user_files.rename(conn, uid, fid, req.name), _files_answer(conn, uid))[1])
+
+
+@app.delete("/api/files/{fid}")
+def delete_my_file(fid: int):
+    return _files(lambda conn, uid: (user_files.delete(conn, uid, fid), _files_answer(conn, uid))[1])
+
+
+def _kept_wavex_project(fid: int) -> dict:
+    """A WaveX project from My files, for the WaveX export."""
+    info, path = _files(lambda conn, uid: user_files.read(conn, uid, fid))
+    if info["kind"] != "wavex":
+        raise HTTPException(status_code=400, detail="That file in My files is not a WaveX project.")
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="That WaveX project in My files can't be read.")
+
+
 @app.post("/api/generate")
 def generate(req: GenerateRequest):
     if not req.initials or len(req.initials.strip()) < 2:
         raise HTTPException(status_code=400, detail="Initials required")
     if req.firmware == "wavex":  # WaveX keeps 14 characters of a channel name
         req.name_length = min(req.name_length, csv_export.WAVEX_CHANNEL_NAME_LEN)
+        if req.wavex_project is None and req.wavex_project_file is not None:
+            req.wavex_project = _kept_wavex_project(req.wavex_project_file)
         if req.wavex_project is None:
             raise HTTPException(status_code=400, detail="Choose your WaveX project file: in the WaveX CPS, read "
                                 "your radio, then Backups > Save project.")
@@ -1310,12 +1392,24 @@ def generate(req: GenerateRequest):
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"
     safe_callsign += ("_WaveX" if req.firmware == "wavex" else "") + now.strftime("_%Y-%m-%d_%H%M")
+    filename = f"codeplug_{safe_callsign}.zip"
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
 
-    return StreamingResponse(
-        iter([zip_bytes]),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="codeplug_{safe_callsign}.zip"'},
-    )
+    if req.keep_copy:  # in My files too; the download goes ahead even when there is no room
+        digital = sum(ch.channel_type == "Digital" for ch in codeplug.channels)
+        note = (f"{'WaveX' if req.firmware == 'wavex' else 'Factory CPS'}: {len(codeplug.zones)} zones, "
+                f"{len(codeplug.channels)} channels ({digital} DMR)"
+                + (f", {len(codeplug.address_book):,} contacts" if codeplug.address_book else ""))
+        conn = repeater_db.get_connection()
+        try:
+            kept = user_files.save(conn, users.user_id(), "codeplug", filename, zip_bytes, note)
+            headers["X-Kept-File"] = str(kept["id"])
+        except user_files.FileError as e:
+            headers["X-Kept-Error"] = str(e)
+        finally:
+            conn.close()
+
+    return StreamingResponse(iter([zip_bytes]), media_type="application/zip", headers=headers)
 
 
 if __name__ == "__main__":

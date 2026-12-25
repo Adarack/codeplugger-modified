@@ -219,7 +219,16 @@ registered on them instead of the states in step 2; each continent is one list, 
 Countries are placed with a built-in table (`codeplug/continents.py`); a country it doesn't know is named in the message
 so it can be added. In step 6, tick the continents to put in the codeplug. The DM-32UV takes 50,000 contacts from
 Baofeng's CPS (Baofeng's listing) and about 326,000 with WaveX; beyond that the codeplug keeps people in your states
-first, then your country, then your continent, and the README says how many were left out.
+first, then your country, then your continent, and the README says how many were left out. **Whole world** ticks every
+continent at once: RadioID's whole user list (about 320,000 people), which fits on a radio running WaveX.
+
+**My files.** Each account has its own files on the server, which only it can see. Tick *Keep a copy in My files* next to
+*Generate* to keep each codeplug ZIP there; the download goes ahead even when there is no room. You can also upload a
+Baofeng CPS save (`.data`) or a WaveX project (`.json`, from *Backups › Save project*); a project kept there can be chosen
+for the WaveX export instead of uploading it each time. Files can be downloaded, renamed and deleted. An account keeps at
+most 100 files and 500 MB; deleting an account deletes its files. They are kept under `user-files/` beside the database,
+so back up that folder with it. The app checks a `.data` file (the DM-32UV's size and firmware tag) and shows its channel
+count, but can't change it: the format is only partly known.
 
 **RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
 cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under
