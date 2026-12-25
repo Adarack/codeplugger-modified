@@ -179,6 +179,7 @@ you picked. Downloads run only when you press a button.
 | [RadioID](https://radioid.net/data-access-guide) | A free personal key, needed to download | DMR repeaters with networks and talkgroups, your own DMR ID, and an optional contact list. Uses RadioID's daily files, not its API. |
 | [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Analog repeaters, deleted after 24 hours |
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
+| [DVRef](https://dvref.com/api/v2/) | Your own token from a free DVRef account | Talkgroup names for other DMR networks (DMR-MARC and others), used when a network's own list has none, and reflector lists for YSF, P25, NXDN and M17. Shared and kept, since DVRef's data is CC BY 4.0; downloaded at most once a day. |
 
 **Distance limit.** Under the states, enter "Within ___ miles of" a town such as `Boxford, MA` or a grid square such
 as `FN42`. It starts as your DMR ID's town. Distances are measured from the centre of each repeater's town, using the
@@ -558,6 +559,8 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 
 - **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 
+- **[DVRef](https://dvref.com/)** — Reflector and talkgroup data provided by DVRef — https://dvref.com/, under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The app shortens talkgroup names to fit the radio. Used as the fallback for talkgroup names after each network's own list. No DVRef data is included here, and DVRef does not endorse this project.
+
 The README in every generated codeplug credits this project, the original CODEPLUGGER and every source above,
 whether that codeplug used it or not. A new data source must be added to `DATA_CREDITS` in `codeplug/csv_export.py`;
 a test checks that each download the app offers has a credit.
@@ -567,4 +570,4 @@ a test checks that each download the app offers has a credit.
 
 ---
 
-*Not affiliated with Baofeng, BrandMeister, RadioID.net, or RepeaterBook.*
+*Not affiliated with Baofeng, BrandMeister, DVRef, RadioID.net, or RepeaterBook.*

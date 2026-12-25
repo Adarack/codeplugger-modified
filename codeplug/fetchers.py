@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from . import brandmeister, keys, radioid, repeater_db, user_lists, users
+from . import brandmeister, dvref, keys, radioid, repeater_db, user_lists, users
 
 MAX_STATES = 10
 REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, except those refused as too many
@@ -311,3 +311,38 @@ def fetch_brandmeister(progress=_no_progress) -> list[dict]:
         return [{"text": explain("BrandMeister", e), "error": True}]
     _log(uid, "brandmeister", "", True)
     return [{"text": f"{len(names)} talkgroups and {repeaters} repeater callsigns saved from BrandMeister.", "error": False}]
+
+
+def fetch_dvref(progress=_no_progress) -> list[dict]:
+    """
+    DVRef's DMR networks, talkgroups and reflector lists, with the user's own token. The data is CC BY 4.0, so one
+    copy is shared by everyone and kept; it is downloaded again at most once a day, as DVRef asks clients to cache.
+    """
+    conn = repeater_db.get_connection()
+    try:
+        last = repeater_db.last_download(conn, "dvref")
+    finally:
+        conn.close()
+    if last and (age := time.time() - last[0]) < repeater_db.DAY:
+        hours = max(1, round((repeater_db.DAY - age) / 3600))
+        return [{"text": "DVRef's data was downloaded less than a day ago" + (f" by {last[1]}" if last[1] else "")
+                         + f". It can be downloaded again in about {hours} h.", "error": False}]
+    uid = users.user_id()
+    try:
+        result = dvref.download(keys.get("dvref"), progress)  # a pause DVRef asks for is reported, never retried
+    except dvref.DvrefError as e:
+        _log(uid, "dvref", "", False)
+        return [{"text": f"DVRef: {e}.", "error": True}]
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
+        _log(uid, "dvref", "", False)
+        return [{"text": explain("DVRef", e), "error": True}]
+    if not result["networks"]:
+        _log(uid, "dvref", "", False)
+        return [{"text": "DVRef sent no DMR networks this app could read. Nothing was changed.", "error": True}]
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.replace_dvref(conn, result)
+        repeater_db.log_download(conn, uid, "dvref", "", True)
+    finally:
+        conn.close()
+    return [{"text": dvref.summary(result), "error": False}]

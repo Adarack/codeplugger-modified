@@ -27,6 +27,7 @@ NAMES = {
     "radioid":                 "RADIOID_API_KEY",
     "repeaterbook":            "REPEATERBOOK_API_TOKEN",
     "brandmeister":            "BM_API_KEY",
+    "dvref":                   "DVREF_API_TOKEN",
 }
 
 

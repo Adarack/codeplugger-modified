@@ -1,0 +1,117 @@
+"""DVRef: talkgroup names for DMR networks and reflector lists. No request leaves this computer: DVRef is faked."""
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from codeplug import dvref, keys, repeater_db
+from codeplug.builder import CodeplugBuilder
+from codeplug.models import CodeplugRequest, Repeater, Talkgroup
+from web.app import app
+
+client = TestClient(app)
+NETWORKS = [
+    {"network": "DMR-MARC", "slug": "dmr-marc", "url": "https://dmr-marc.net/", "sponsor": "x",
+     "talkgroups": [{"tg": 3100, "name": "USA Nationwide"}, {"tg": 8, "name": "Regional"}]},
+    {"network": "Some Club Net", "slug": "club", "url": "https://club.example/", "sponsor": None, "talkgroups": []},
+]
+
+
+@pytest.fixture(autouse=True)
+def site(tmp_path, monkeypatch):
+    monkeypatch.setattr(repeater_db.get_connection, "__defaults__", (tmp_path / "repeaters.db",))
+    monkeypatch.setattr(keys, "KEYS_PATH", tmp_path / "data" / "keys.json")
+    monkeypatch.setattr(keys, "SECRET_PATH", tmp_path / "data" / "secret.key")
+    monkeypatch.setattr(dvref, "_sleep", lambda seconds: None)
+
+    class Site:
+        seen: list = []
+
+        @staticmethod
+        def answer(request):
+            path = request.url.path
+            if path == "/api/v2/dmr/networks/":
+                return httpx.Response(200, json=NETWORKS)
+            if path == "/api/v2/dmr/networks/club/talkgroups/":
+                return httpx.Response(200, json={"talkgroups": [{"tg": 777, "name": "Club Chat"}]})
+            if path == "/api/v2/ysf/reflectors/":
+                return httpx.Response(200, json={"results": [{"designator": "12345", "name": "YSF Room"}]})
+            if path.endswith("/reflectors/"):
+                return httpx.Response(200, json=[])
+            return httpx.Response(404)
+    fake = Site()
+    fake.seen = []
+
+    def handle(self, request):
+        fake.seen.append(request)
+        response = fake.answer(request)
+        response.request = request
+        return response
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    return fake
+
+
+def download():
+    return client.put("/api/fetch/dvref", json={}).json()["messages"]
+
+
+def test_download_needs_your_own_token_and_sends_it_only_to_dvref(site):
+    assert download()[0]["error"] and "token" in download()[0]["text"]
+    assert site.seen == []
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    message = download()[0]
+    assert not message["error"], message
+    assert message["text"] == "2 DMR networks with 3 talkgroups, and reflectors (1 YSF, 0 P25, 0 NXDN, 0 M17) saved from DVRef."
+    assert {r.url.host for r in site.seen} == {"dvref.com"} and all(r.url.scheme == "https" for r in site.seen)
+    assert all(r.headers["Authorization"] == "Token secret-token" for r in site.seen)
+    assert all(r.headers["User-Agent"] == dvref.USER_AGENT for r in site.seen)
+    assert len(site.seen) == 6  # the list, one network without talkgroups, four reflector lists
+    conn = repeater_db.get_connection()
+    try:
+        names = repeater_db.dvref_names(conn)
+        assert names["DM"] == {3100: "USA Nationwide", 8: "Regional"}  # matched by the network's label
+        assert names["some club net"] == {777: "Club Chat"}             # an unknown network by its whole name
+        assert repeater_db.dvref_reflectors(conn)["ysf"] == [{"designator": "12345", "name": "YSF Room"}]
+    finally:
+        conn.close()
+
+
+def test_downloaded_at_most_once_a_day(site):
+    client.put("/api/keys/dvref", json={"key": "t"})
+    download()
+    site.seen.clear()
+    again = download()[0]
+    assert "less than a day ago" in again["text"] and site.seen == []
+
+
+def test_a_redirect_or_a_pause_stops_the_download_and_keeps_what_was_saved(site):
+    client.put("/api/keys/dvref", json={"key": "t"})
+    site.answer = staticmethod(lambda request: httpx.Response(302, headers={"Location": "https://elsewhere.example/"}))
+    assert download()[0]["error"]
+    assert {r.url.host for r in site.seen} == {"dvref.com"} and len(site.seen) == 1  # never followed
+    site.seen.clear()
+    site.answer = staticmethod(lambda request: httpx.Response(429, headers={"Retry-After": "120"}))
+    message = download()[0]
+    assert message["error"] and "too many requests" in message["text"] and len(site.seen) == 1  # not retried
+    conn = repeater_db.get_connection()
+    try:
+        assert repeater_db.dvref_names(conn) == {}
+    finally:
+        conn.close()
+
+
+def test_talkgroup_names_come_from_the_network_first_then_dvref_then_radioid():
+    names = {"DM": {3100: "USA Nationwide"}, "BM": {91: "DVRef World"}, "NE": {8801: "DVRef NE"}}
+    req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=16)
+    marc = Repeater("W1AAA", "Aton", "Vermont", "United States", 444.0, 5.0, 1, "DMR-MARC", "on-air",
+                    [Talkgroup(3100, 1, "RadioID label"), Talkgroup(3199, 1, "Only RadioID")])
+    bm = Repeater("W1BBB", "Bton", "Vermont", "United States", 443.0, 5.0, 1, "BrandMeister", "on-air",
+                  [Talkgroup(91, 1, "RadioID World")])
+    ne = Repeater("W1CCC", "Cton", "Vermont", "United States", 442.0, 5.0, 1, "NEDECN", "on-air",
+                  [Talkgroup(8801, 2, "From page")], nedecn="listed")
+    builder = CodeplugBuilder(req, bm_talkgroups={91: "Worldwide"}, dvref_names=names)
+    assert builder._tg_desc(marc, marc.talkgroups[0], True) == "USA Nationwide"   # DVRef before RadioID
+    assert builder._tg_desc(marc, marc.talkgroups[1], True) == "Only RadioID"     # RadioID when DVRef lacks it
+    assert builder._tg_desc(bm, bm.talkgroups[0], False) == "Worldwide"           # BrandMeister's own list first
+    assert builder._tg_desc(ne, ne.talkgroups[0], True) == "From page"            # NEDECN's own page first
+    plug = builder.build([marc, bm, ne])
+    assert {c.dmr_id for c in plug.contacts} >= {3100, 3199, 91, 8801}

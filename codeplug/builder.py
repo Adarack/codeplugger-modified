@@ -11,6 +11,7 @@ lists needed for DM-32UV CSV import:
 
 import re
 from .models import Channel, Codeplug, CodeplugRequest, Contact, Repeater, RXGroup, Talkgroup, Zone
+from .dvref import network_key as dvref_network_key
 from .defaults import (
     BM_HOTSPOT_TGS,
     PRIVATE_CALL_TGS,
@@ -265,10 +266,12 @@ def make_hotspot_contact_name(tg_id: int, width: int = MAX_NAME_LEN, prefix: str
 # ---------------------------------------------------------------------------
 
 class CodeplugBuilder:
-    def __init__(self, request: CodeplugRequest, bm_talkgroups: dict[int, str] | None = None):
+    def __init__(self, request: CodeplugRequest, bm_talkgroups: dict[int, str] | None = None,
+                 dvref_names: dict[str, dict[int, str]] | None = None):
         self.req = request
         self.width = max(MIN_NAME_LEN, min(RADIO_NAME_LEN, request.name_length))
         self.bm_talkgroups: dict[int, str] = bm_talkgroups or {}
+        self.dvref_names = dvref_names or {}  # {dvref.network_key: {talkgroup: name}}
         self._contacts: dict[str, Contact] = {}  # name → Contact (deduplication)
         self._names: dict[tuple[str, int], str] = {}  # (network prefix, talkgroup) → contact name
         self._rx_groups: list[RXGroup] = []
@@ -343,6 +346,19 @@ class CodeplugBuilder:
         self._names[key] = name
         return name
 
+    def _tg_desc(self, rep: Repeater, tg, own: bool) -> str:
+        """
+        A talkgroup's name, from the network's own list first: BrandMeister's for BrandMeister numbering,
+        NEDECN's pages for repeaters on NEDECN's list. DVRef is the fallback, and RadioID's label comes last.
+        """
+        bm_name = self.bm_talkgroups.get(tg.id, "")
+        from_dvref = self.dvref_names.get(dvref_network_key(rep.network), {}).get(tg.id, "")
+        if not own:
+            return bm_name or from_dvref or tg.description
+        if rep.nedecn == "listed":  # its talkgroups and their names came from its NEDECN page
+            return tg.description or from_dvref or bm_name
+        return from_dvref or tg.description or bm_name
+
     def _process_repeater(self, rep: Repeater, freq: str) -> None:
         """Build contacts, RX group, channels, and zone for one repeater."""
         prefix = network_prefix(rep.network)
@@ -360,9 +376,7 @@ class CodeplugBuilder:
         # --- Contacts ---
         contact_names: list[str] = []
         for tg in tgs:
-            # BrandMeister repeaters take BrandMeister's names; others their own list's
-            bm_name = self.bm_talkgroups.get(tg.id, "")
-            desc = (tg.description or bm_name) if own else (bm_name or tg.description)
+            desc = self._tg_desc(rep, tg, own)
             cname = self._contact_name(prefix, tg.id, desc, own)
             if cname not in self._contacts:
                 self._contacts[cname] = Contact(
@@ -392,8 +406,7 @@ class CodeplugBuilder:
         channel_names: list[str] = []
         tg_ids_seen: set[int] = set()
         for tg in tgs:
-            bm_name = self.bm_talkgroups.get(tg.id, "")
-            desc = (tg.description or bm_name) if own else (bm_name or tg.description)
+            desc = self._tg_desc(rep, tg, own)
             cname = self._contact_name(prefix, tg.id, desc, own)
             ch_name = make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc, self.width, own)
 

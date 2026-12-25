@@ -432,6 +432,9 @@ DATA_CREDITS = {
     "nedecn": "NEDECN repeaters and talkgroups: from the New England Digital Emergency\n"
               "Communications Network's repeater list and repeater pages.\nhttps://nedecn.org/",
     "brandmeister": "Talkgroup names and hotspot talkgroups: BrandMeister.\nhttps://brandmeister.network/",
+    "dvref": "Reflector and talkgroup data provided by DVRef - https://dvref.com/\n"
+             "(CC BY 4.0). Talkgroup names were shortened to fit the radio. DVRef does not\n"
+             "endorse this project.",
     "census": "Town locations for distances: US Census Bureau Gazetteer files.\n"
               "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html",
 }
