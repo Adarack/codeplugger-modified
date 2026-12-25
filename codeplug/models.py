@@ -83,7 +83,12 @@ class CodeplugRequest:
     tx_power: str = "High"
     # Hotspot config
     include_hotspot: bool = True
-    hotspot_freq: float = 433.550
+    hotspot_freq: float = 433.550   # the hotspot's output: the radio listens here
+    hotspot_tx_freq: float = 0.0    # the hotspot's input, where the radio transmits; 0: simplex, the same as hotspot_freq
+
+    @property
+    def hotspot_tx(self) -> float:
+        return self.hotspot_tx_freq or self.hotspot_freq
     hotspot_talkgroup_ids: list[int] = field(default_factory=list)
     name_length: int = 12  # characters in channel, zone and talkgroup names (8-16)
 

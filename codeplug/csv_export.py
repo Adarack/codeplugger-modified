@@ -617,11 +617,12 @@ def _number(text) -> int:
         return -1
 
 
-def wavex_mode_record(kind: str, refl: dict, hz: int) -> dict | None:
-    """A hotspot channel for one reflector, or None if its number won't fit the mode."""
+def wavex_mode_record(kind: str, refl: dict, hz: int, tx_hz: int = 0) -> dict | None:
+    """A hotspot channel for one reflector (listening on hz, sending on tx_hz: a duplex hotspot), or None if its
+    number won't fit the mode."""
     mode, label = WAVEX_MODES[kind]
     number, name = _number(refl.get("designator")), str(refl.get("name") or "").strip()
-    rec = {"rx": hz, "tx": hz, "mode": mode, "wide": False, "rxTone": 0, "txTone": 0, "cc": 1, "ts": 1, "tg": 0,
+    rec = {"rx": hz, "tx": tx_hz or hz, "mode": mode, "wide": False, "rxTone": 0, "txTone": 0, "cc": 1, "ts": 1, "tg": 0,
            "group": True, "power": WAVEX_POWER["Low"], "sq": 0, "rxg": 0, "skip": False, "x": None}
     if kind in ("p25", "nxdn"):
         if not 1 <= number <= 65535:
@@ -667,7 +668,7 @@ def wavex_problems(codeplug: Codeplug) -> list[str]:
 
 def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
                         saved: str = "", reflectors: dict | None = None,
-                        hotspot_mhz: float = 0.0) -> tuple[dict, list[str]]:
+                        hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0) -> tuple[dict, list[str]]:
     """
     The user's project with this codeplug's zones, channels and talk group names in place
     of the ones it had. Everything else (identity, settings, Memories, receive lists,
@@ -710,7 +711,8 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
             continue
         members, skipped = [], 0
         for refl in chosen:
-            rec = wavex_mode_record(kind, refl, _wavex_hz(hotspot_mhz))
+            rec = wavex_mode_record(kind, refl, _wavex_hz(hotspot_mhz),
+                                    _wavex_hz(hotspot_tx_mhz) if hotspot_tx_mhz else 0)
             if rec is None or len(records) >= WAVEX_CHANNELS or places >= WAVEX_MEMBERS:
                 skipped += 1
                 continue
@@ -723,7 +725,9 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                                    "name": _wavex_ascii(str(refl["name"]), WAVEX_TG_NAME_LEN).rstrip()})
         if members:
             out_zones.append({"name": f"HS {label}", "members": members, "x": None})
-            notes.append(f"HS {label}: {len(members)} hotspot channels on {hotspot_mhz:.4f} MHz"
+            where = (f"{hotspot_mhz:.4f} MHz (transmitting on {hotspot_tx_mhz:.4f})"
+                     if hotspot_tx_mhz and hotspot_tx_mhz != hotspot_mhz else f"{hotspot_mhz:.4f} MHz")
+            notes.append(f"HS {label}: {len(members)} hotspot channels on {where}"
                          + (" (WaveX 1.7 or newer: the room is a channel setting)" if kind == "ysf" else "")
                          + (" (WaveX 1.7 or newer: the reflector is a channel setting)" if kind == "m17" else "")
                          + (f"; {skipped} left out" if skipped else "") + ".")
@@ -838,9 +842,11 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
 
 
 def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
-                    generated: str = "", reflectors: dict | None = None, hotspot_mhz: float = 0.0) -> bytes:
+                    generated: str = "", reflectors: dict | None = None, hotspot_mhz: float = 0.0,
+                    hotspot_tx_mhz: float = 0.0) -> bytes:
     """The user's WaveX project with this codeplug in it, the DMR ID list and a README, with the factory credits."""
-    out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10], reflectors, hotspot_mhz)
+    out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10], reflectors, hotspot_mhz,
+                                     hotspot_tx_mhz)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_wavex_readme(codeplug, out, notes, generated)

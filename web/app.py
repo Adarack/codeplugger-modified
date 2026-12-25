@@ -238,7 +238,8 @@ class GenerateRequest(BaseModel):
     hotspot_tg_ids: List[int]
     manual_hotspot_tgs: List[ManualTG] = []
     selected_analog: List[AnalogRepeaterInput] = []
-    hotspot_freq: float = 433.550
+    hotspot_freq: float = Field(default=433.550, gt=0)      # the hotspot's output: the radio listens here
+    hotspot_tx_freq: float = Field(default=0.0, ge=0)       # a duplex hotspot's input, where the radio transmits; 0: simplex
     power: str = "High"
     country: str = "United States"
     initials: str
@@ -1331,6 +1332,7 @@ def generate(req: GenerateRequest):
         tx_power=req.power,
         include_hotspot=bool(req.hotspot_tg_ids),
         hotspot_freq=req.hotspot_freq,
+        hotspot_tx_freq=req.hotspot_tx_freq,
         hotspot_talkgroup_ids=req.hotspot_tg_ids,
         name_length=req.name_length,
     )
@@ -1419,7 +1421,7 @@ def generate(req: GenerateRequest):
                     name=name,
                     channel_type="Digital",
                     rx_freq=req.hotspot_freq,
-                    tx_freq=req.hotspot_freq,
+                    tx_freq=req.hotspot_tx_freq or req.hotspot_freq,
                     color_code=1,
                     timeslot=2,
                     tx_contact=name,
@@ -1445,7 +1447,7 @@ def generate(req: GenerateRequest):
                         name=disc_ch_name,
                         channel_type="Digital",
                         rx_freq=req.hotspot_freq,
-                        tx_freq=req.hotspot_freq,
+                        tx_freq=req.hotspot_tx_freq or req.hotspot_freq,
                         color_code=1,
                         timeslot=2,
                         tx_contact=disc_ch_name,
@@ -1549,7 +1551,8 @@ def generate(req: GenerateRequest):
     if req.firmware == "wavex":
         write = functools.partial(csv_export.write_wavex_zip, project=req.wavex_project,
                                   add_dmr_contacts=req.wavex_add_dmr_contacts,
-                                  reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq)
+                                  reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
+                                  hotspot_tx_mhz=req.hotspot_tx_freq)
     else:
         write = csv_export.write_zip
     zip_bytes = write(
