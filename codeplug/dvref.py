@@ -12,6 +12,7 @@ API: https://dvref.com/api/v2/ (OpenAPI at /api/v2/schema/). Its list answers ar
 reader accepts a list, or a dict holding one, and the raw answers are kept beside what was read from them.
 """
 
+import re
 from time import monotonic as _monotonic, sleep as _sleep
 
 import httpx
@@ -48,10 +49,16 @@ class DvrefPause(Exception):
 def network_key(name: str) -> str:
     """
     How a DVRef network is matched to a repeater's network: by the label on talkgroup names (BM, DM, NE ...),
-    or for a network without one by its whole name, so two unknown networks never share talkgroup names.
+    or for a network without one by its whole name, so two unknown networks never share talkgroup names. Case,
+    punctuation and a closing "network" or "net" are ignored: DVRef's "TGIF Network" is a repeater's "TGIF",
+    "CAN_TRBO" is "CAN-TRBO", and "DMR+" is "DMR-Plus".
     """
     prefix = network_prefix(name)
-    return prefix if prefix != "DMR" else " ".join((name or "").casefold().split())
+    if prefix != "DMR":
+        return prefix
+    plain = re.sub(r"[^a-z0-9]+", " ", (name or "").casefold().replace("+", " plus "))
+    plain = re.sub(r"(?: (?:network|net))+$", "", " " + " ".join(plain.split())).strip()
+    return plain.replace(" ", "") or " ".join((name or "").casefold().split())
 
 
 def _items(payload) -> list:
@@ -75,7 +82,21 @@ def _items(payload) -> list:
     return []
 
 
+def _find(payload, key: str, depth: int = 4):
+    """The first value under `key` in nested dicts, such as {"data": {"network": {"talkgroups": [...]}}}."""
+    if not isinstance(payload, dict) or depth < 0:
+        return None
+    if key in payload:
+        return payload[key]
+    for value in payload.values():
+        if (found := _find(value, key, depth - 1)) is not None:
+            return found
+    return None
+
+
 def _talkgroups(payload) -> list[tuple[int, str]]:
+    if isinstance(payload, dict) and (inner := _find(payload, "talkgroups")) is not None:
+        payload = inner  # DVRef: {"status": ..., "data": {"network": {"network": name, "talkgroups": [...]}}}
     if isinstance(payload, dict) and payload and all(isinstance(v, str) for v in payload.values()):
         payload = [{"tg": k, "name": v} for k, v in payload.items()]  # {"91": "Worldwide"}
     out = []
@@ -165,6 +186,15 @@ def download(token: str, progress, done: set | frozenset = frozenset(), first: s
     progress(total, total, "Done")
     return {"networks": networks, "fetched": fetched, "left": len(later), "reflectors": reflectors, "raw": raw,
             "requests": api.used}
+
+
+def read_saved(networks: list[dict], raw: dict) -> list[dict]:
+    """The networks with talkgroups read again from saved answers, for when the reader was fixed after a download."""
+    out = []
+    for n in networks:
+        answer = raw.get(f"/dmr/networks/{n.get('slug')}/talkgroups/")
+        out.append({**n, "talkgroups": _talkgroups(answer) if answer is not None else None})
+    return out
 
 
 def _count(n: int, word: str) -> str:
