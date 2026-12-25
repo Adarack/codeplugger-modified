@@ -314,6 +314,7 @@
       font-size: .9rem; font-weight: 600;
     }
     .tabs button:hover:not(:disabled) { background: none; color: var(--text); }
+    .mode-tabs { flex-wrap: wrap; }
     .tabs button[aria-selected="true"] {
       color: var(--accent);
       border-bottom-color: var(--accent);
@@ -962,8 +963,21 @@
 
       <!-- STEP 5 -->
       <section class="step" id="step5">
-        <h2><span class="step-number">5</span> Hotspot talkgroups <span class="optional-tag">Optional</span></h2>
-        <p class="step-hint">Talkgroups for your hotspot zone. Skip this if you don't run a hotspot.</p>
+        <h2><span class="step-number">5</span> Talkgroups <span class="optional-tag">Optional</span></h2>
+        <p class="step-hint">Talkgroups and reflectors for each digital mode the WaveX firmware supports.</p>
+
+        <div class="tabs mode-tabs" role="tablist" aria-label="Digital modes">
+          <button role="tab" id="modeTab-dmr" aria-selected="true" aria-controls="modePane-dmr" onclick="switchModeTab('dmr')">DMR</button>
+          <button role="tab" id="modeTab-nxdn" aria-selected="false" aria-controls="modePane-nxdn" onclick="switchModeTab('nxdn')">NXDN</button>
+          <button role="tab" id="modeTab-p25" aria-selected="false" aria-controls="modePane-p25" onclick="switchModeTab('p25')">P25</button>
+          <button role="tab" id="modeTab-dpmr" aria-selected="false" aria-controls="modePane-dpmr" onclick="switchModeTab('dpmr')">dPMR</button>
+          <button role="tab" id="modeTab-ysf" aria-selected="false" aria-controls="modePane-ysf" onclick="switchModeTab('ysf')">YSF</button>
+          <button role="tab" id="modeTab-m17" aria-selected="false" aria-controls="modePane-m17" onclick="switchModeTab('m17')">M17</button>
+          <button role="tab" id="modeTab-dstar" aria-selected="false" aria-controls="modePane-dstar" onclick="switchModeTab('dstar')">D-STAR</button>
+        </div>
+
+        <div id="modePane-dmr" role="tabpanel" aria-labelledby="modeTab-dmr">
+        <p class="muted mb-1">BrandMeister talkgroups for your hotspot zone. Skip this if you don't run a hotspot.</p>
         <input type="text" class="tg-search" id="tgSearch" placeholder="Search talkgroups…"
                oninput="filterTGs()" aria-label="Search talkgroups">
         <div id="tgContainer"></div>
@@ -979,6 +993,24 @@
           <div id="manualTgList"></div>
           <button class="secondary mt-1" onclick="addManualTg()">+ Add talkgroup</button>
         </details>
+        </div>
+
+        <div id="modePane-nxdn" role="tabpanel" aria-labelledby="modeTab-nxdn" class="hidden mode-pane" data-kind="nxdn" data-label="NXDN reflectors"
+             data-what="NXDN reflectors, one per talkgroup number"></div>
+        <div id="modePane-p25" role="tabpanel" aria-labelledby="modeTab-p25" class="hidden mode-pane" data-kind="p25" data-label="P25 reflectors"
+             data-what="P25 reflectors, one per talkgroup number"></div>
+        <div id="modePane-dpmr" role="tabpanel" aria-labelledby="modeTab-dpmr" class="hidden">
+          <p class="muted">There is no list of dPMR talkgroups yet: DVRef and the other sources this app uses don't
+            publish one.</p>
+        </div>
+        <div id="modePane-ysf" role="tabpanel" aria-labelledby="modeTab-ysf" class="hidden mode-pane" data-kind="ysf" data-label="YSF reflectors"
+             data-what="YSF (System Fusion) reflectors, by room number"></div>
+        <div id="modePane-m17" role="tabpanel" aria-labelledby="modeTab-m17" class="hidden mode-pane" data-kind="m17" data-label="M17 reflectors"
+             data-what="M17 reflectors"></div>
+        <div id="modePane-dstar" role="tabpanel" aria-labelledby="modeTab-dstar" class="hidden">
+          <p class="muted">There is no list of D-STAR reflectors yet: DVRef doesn't publish one, and no other source
+            has been added.</p>
+        </div>
       </section>
 
       <!-- STEP 6 -->
@@ -1054,7 +1086,7 @@
             <span class="summary-value pending" id="sumAnalog">—</span>
           </div>
           <div class="summary-row">
-            <span class="summary-label">Hotspot talkgroups</span>
+            <span class="summary-label">Talkgroups (DMR hotspot)</span>
             <span class="summary-value pending" id="sumHotspot">—</span>
           </div>
 
@@ -1689,6 +1721,50 @@
     let errorScan = 0;
     new MutationObserver(() => { clearTimeout(errorScan); errorScan = setTimeout(reportShownErrors, 300); })
       .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+
+    // -------------------------------------------------------------------------
+    // Step 5: one tab per digital mode WaveX supports. DMR holds the hotspot talkgroups; NXDN, P25, YSF and M17
+    // show DVRef's reflector lists, loaded the first time their tab is opened.
+    // -------------------------------------------------------------------------
+    let reflectorLists = null;
+
+    function switchModeTab(kind) {
+      qsa('.mode-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.id === 'modeTab-' + kind)));
+      qsa('#step5 [role=tabpanel]').forEach(p => p.classList.toggle('hidden', p.id !== 'modePane-' + kind));
+      const pane = qs('#modePane-' + kind);
+      if (pane.classList.contains('mode-pane') && !pane.dataset.loaded) showReflectors(pane);
+    }
+
+    async function showReflectors(pane) {
+      pane.dataset.loaded = '1';
+      pane.innerHTML = '<p class="muted">Loading…</p>';
+      try {
+        if (!reflectorLists) reflectorLists = await api('/api/reflectors');
+      } catch (e) {
+        pane.dataset.loaded = '';
+        pane.innerHTML = '<p class="error">The list could not be loaded. Open the tab again to retry.</p>';
+        return;
+      }
+      const rows = (reflectorLists.lists || {})[pane.dataset.kind] || [];
+      const saved = reflectorLists.saved_at ? new Date(reflectorLists.saved_at * 1000).toLocaleString() : '';
+      if (!rows.length) {
+        pane.innerHTML = `<p class="muted">No ${escapeHtml(pane.dataset.label)} are saved yet. Download them with
+          <em>Download talkgroups and reflectors</em> under DVRef in "Your API keys".</p>`;
+        return;
+      }
+      const id = 'refl-' + pane.dataset.kind;
+      pane.innerHTML = `
+        <p class="muted mb-1">${rows.length} ${escapeHtml(pane.dataset.what)}, from DVRef${saved ? ' (last downloaded ' + escapeHtml(saved) + ')' : ''}.
+          They aren't added to codeplugs yet: that comes with WaveX channels for this mode.</p>
+        <input type="text" class="tg-search" placeholder="Search by number, name, country or sponsor…"
+               aria-label="Search ${escapeHtml(pane.dataset.kind.toUpperCase())} reflectors" oninput="filterTable('${id}', this.value)">
+        <div class="scroll-box"><table class="repeater-table">
+          <thead><tr><th>Number</th><th>Name</th><th>Country</th><th>Sponsor</th></tr></thead>
+          <tbody id="${id}">${rows.map(r => `<tr title="${escapeHtml(r.description)}"><td>${escapeHtml(r.designator)}</td>
+            <td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.country)}</td><td>${escapeHtml(r.sponsor)}</td></tr>`).join('')}</tbody>
+        </table></div>
+        <p class="muted mt-1">Reflector data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0).</p>`;
+    }
 
     // -------------------------------------------------------------------------
     // Step 4: Tabs and filtering
