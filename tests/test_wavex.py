@@ -297,3 +297,13 @@ def test_a_blank_hotspot_input_stays_simplex(client):
     chans = {r["Channel Name"]: r for r in rows(zf, "channels.csv")}
     assert chans["Custom TG"]["RX Frequency[MHz]"] == chans["Custom TG"]["TX Frequency[MHz]"] == "433.55000"
     assert client.post("/api/generate", json={**REQUEST, "hotspot_tx_freq": -1}).status_code == 422
+
+
+def test_readme_counts_every_zone_and_channel_written(client):
+    """The hotspot channels of other modes are in the project, so the README's totals count them too."""
+    with patch("codeplug.repeater_db.dvref_reflectors", return_value=SAVED_REFLECTORS):
+        resp, zf = generate(client, firmware="wavex", wavex_project=project(), reflectors={"p25": ["10200"], "ysf": ["00006"]})
+    out = json.loads(zf.read("wavex_project.json"))
+    dmr = sum(r["mode"] == 1 for r in out["records"]); fm = sum(r["mode"] == 0 for r in out["records"])
+    head = f'{len(out["zones"])} zones, {len(out["records"])} channels ({dmr} DMR, {fm} FM, 1 P25, 1 YSF).'
+    assert head in zf.read("README.txt").decode()

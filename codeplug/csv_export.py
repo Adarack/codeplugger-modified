@@ -790,14 +790,18 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
     if codeplug.address_book:
         files.append(f"wavex_dmr_ids.csv        {len(codeplug.address_book):,} people by DMR ID (the DMR ID database)"
                      + _left_out(codeplug, WAVEX_CONTACTS).replace("\n  ", "\n                           "))
-    digital = sum(ch.channel_type == "Digital" for ch in codeplug.channels)
+    # Counted from the project written, which also holds the hotspot channels of other modes
+    records, zones = project.get("records") or [], project.get("zones") or []
+    by_mode = [("DMR", 1), ("FM", 0)] + [(label, mode) for mode, label in WAVEX_MODES.values()]
+    kinds = ", ".join(f"{n} {label}" for label, mode in by_mode
+                      if (n := sum(r.get("mode") == mode for r in records)) or label in ("DMR", "FM"))
     lines = [
         "CodePlugger Modified — WaveX Codeplug Import Instructions",
         *([f"Generated {generated}"] if generated else []),
         "=" * 57,
         "",
-        f"For a Baofeng DM-32 running WaveX 1.4.1 or newer. {len(codeplug.zones)} zones, "
-        f"{len(codeplug.channels)} channels ({digital} DMR, {len(codeplug.channels) - digital} FM).",
+        f"For a Baofeng DM-32 running WaveX 1.4.1 or newer. {len(zones)} zones, "
+        f"{len(records)} channels ({kinds}).",
         "",
         "FILES",
         "-----",
