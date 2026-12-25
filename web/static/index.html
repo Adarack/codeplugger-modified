@@ -1456,8 +1456,8 @@
         return label;
       };
       // Whole world: every continent at once (RadioID's whole user list). It follows the boxes after it.
-      const world = (box, text) => {
-        const label = make(box, '', text, false, false);
+      const world = (box, text, disabled = false) => {
+        const label = make(box, '', text, disabled, false);
         label.classList.add('world');
         const all = label.querySelector('input');
         all.classList.add('world');
@@ -1471,8 +1471,11 @@
       down.replaceChildren(down.querySelector('legend'), downWorld,
         ...names.map(n => make(down, n, n, false, was.includes(n))));
       const inc = qs('#includeContinents'), had = pickedContinents('#includeContinents');
+      // Whole world is every continent: only when each has people saved, not just the ones that do
       const total = names.reduce((sum, n) => sum + (counts[n] || 0), 0);
-      const incWorld = world(inc, `Whole world (${total.toLocaleString()})`);
+      const everywhere = names.length > 0 && names.every(n => counts[n]);
+      const incWorld = world(inc, everywhere ? `Whole world (${total.toLocaleString()})`
+        : 'Whole world (download contacts for the whole world first)', !everywhere);
       inc.replaceChildren(inc.querySelector('legend'), incWorld, ...names.map(n =>
         make(inc, n, `${n} (${(counts[n] || 0).toLocaleString()})`, !counts[n], had.includes(n))));
       syncWorld(down); syncWorld(inc);
@@ -1484,8 +1487,8 @@
     function syncWorld(box) {
       const all = box.querySelector('input.world');
       if (!all) return;
-      const boxes = [...box.querySelectorAll('input:not(.world):not(:disabled)')];
-      all.checked = boxes.length > 0 && boxes.every(i => i.checked);
+      const boxes = [...box.querySelectorAll('input:not(.world)')];
+      all.checked = !all.disabled && boxes.length > 0 && boxes.every(i => i.checked);
     }
     ['#downloadContinents', '#includeContinents'].forEach(sel => qs(sel).addEventListener('change', e => {
       if (!e.target.classList.contains('world')) syncWorld(qs(sel));
