@@ -23,7 +23,8 @@ USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-m
 CREDIT = "Reflector and talkgroup data provided by DVRef — https://dvref.com/"
 # DVRef allows an account 60 requests an hour. One download stays well under that.
 MAX_REQUESTS = 50
-SPACING = 1.0  # seconds between requests
+SPACING = 10.0  # seconds between requests: DVRef refuses bursts (429), as WPSD's spread-out polling avoids
+ATTEMPT_GAP = 3600  # seconds between download attempts, failed ones included
 REFLECTORS = {"ysf": "/ysf/reflectors/", "p25": "/p25/reflectors/", "nxdn": "/nxdn/reflectors/",
               "m17": "/mrefd/reflectors/"}
 _LIST_KEYS = ("results", "networks", "reflectors", "talkgroups", "data", "items")
