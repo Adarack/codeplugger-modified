@@ -427,6 +427,24 @@ def build_file_map(codeplug: Codeplug) -> dict[str, str]:
     return files
 
 
+APP_CREDIT = """
+Made with CodePlugger Modified:
+https://github.com/Adarack/codeplugger-modified
+Based on CODEPLUGGER by James Dawdy, KQ9I:
+https://github.com/jimdawdy-hub/codeplugger
+"""
+
+
+def _with_credits(readme: str, credit_repeaterbook: bool, credit_nedecn: bool) -> str:
+    """The README with its CREDITS section: this app and the original, then the data sources used."""
+    readme = readme.rstrip("\n") + "\n\n\nCREDITS\n-------\n" + APP_CREDIT.lstrip("\n")
+    if credit_repeaterbook:
+        readme = readme.rstrip("\n") + "\n\n" + REPEATERBOOK_CREDIT.split("-------\n", 1)[1]
+    if credit_nedecn:
+        readme = readme.rstrip("\n") + "\n" + NEDECN_CREDIT
+    return readme
+
+
 NEDECN_CREDIT = """
 NEDECN repeaters and talkgroups: from the New England Digital Emergency
 Communications Network's repeater list and repeater pages.
@@ -443,12 +461,7 @@ def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: 
         if generated:
             first, _, rest = readme.partition("\n")
             readme = f"{first}\nGenerated {generated}\n{rest}"
-        if credit_repeaterbook:
-            readme = readme.rstrip("\n") + REPEATERBOOK_CREDIT
-        if credit_nedecn:
-            if "\nCREDITS\n" not in readme:
-                readme = readme.rstrip("\n") + "\n\n\nCREDITS\n-------"
-            readme = readme.rstrip("\n") + "\n" + NEDECN_CREDIT
+        readme = _with_credits(readme, credit_repeaterbook, credit_nedecn)
         zf.writestr("README.txt", readme)
         for fname, content in build_file_map(codeplug).items():
             zf.writestr(fname, content)
@@ -752,12 +765,7 @@ def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_wavex_readme(codeplug, out, notes, generated)
-        if credit_repeaterbook:
-            readme = readme.rstrip("\n") + REPEATERBOOK_CREDIT
-        if credit_nedecn:
-            if "\nCREDITS\n" not in readme:
-                readme = readme.rstrip("\n") + "\n\n\nCREDITS\n-------"
-            readme = readme.rstrip("\n") + "\n" + NEDECN_CREDIT
+        readme = _with_credits(readme, credit_repeaterbook, credit_nedecn)
         zf.writestr("README.txt", readme)
         zf.writestr(WAVEX_PROJECT_FILE, json.dumps(out, indent=1, ensure_ascii=False))
         if codeplug.address_book:

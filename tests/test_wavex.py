@@ -206,3 +206,14 @@ def test_address_book_becomes_a_radioid_list():
     assert row == {"Radio ID": "3104600", "Callsign": "KB1RXE", "First Name": "Pat", "Last Name": "Q Public",
                    "City": "Belchertown", "State": "Massachusetts", "Country": "United States"}
     assert "Import wavex_dmr_ids.csv" in zf.read("README.txt").decode()
+
+
+def test_readmes_credit_this_project_and_the_original(client):
+    for firmware in ("factory", "wavex"):
+        _, zf = wavex(client) if firmware == "wavex" else generate(client)
+        credits = zf.read("README.txt").decode().split("\nCREDITS\n", 1)[1]
+        assert "https://github.com/Adarack/codeplugger-modified" in credits
+        assert "https://github.com/jimdawdy-hub/codeplugger" in credits and "KQ9I" in credits
+    plug = Codeplug(contacts=[], rx_groups=[], channels=[], zones=[])
+    readme = zipfile.ZipFile(io.BytesIO(csv_export.write_wavex_zip(plug, project()))).read("README.txt").decode()
+    assert readme.count("CREDITS") == 1 and "codeplugger-modified" in readme and "RepeaterBook" not in readme
