@@ -67,7 +67,9 @@ def test_download_needs_your_own_token_and_sends_it_only_to_dvref(site):
     client.put("/api/keys/dvref", json={"key": "secret-token"})
     message = download()[0]
     assert not message["error"], message
-    assert message["text"] == "2 DMR networks with 3 talkgroups, and reflectors (1 YSF, 0 P25, 0 NXDN, 0 M17) saved from DVRef."
+    assert message["text"] == ("DVRef: talkgroups of 1 network downloaded now. Saved: 3 talkgroups of 2 networks, and "
+                               "reflectors (1 YSF, 0 P25, 0 NXDN, 0 M17). Everything is saved; DVRef can be downloaded "
+                               "again in a day.")
     assert {r.url.host for r in site.seen} == {"dvref.com"} and all(r.url.scheme == "https" for r in site.seen)
     assert all(r.headers["Authorization"] == "Token secret-token" for r in site.seen)
     assert all(r.headers["User-Agent"] == dvref.USER_AGENT for r in site.seen)
@@ -209,3 +211,48 @@ def test_requests_are_spaced_and_a_failed_try_waits_an_hour(site, monkeypatch):
     assert client.get("/api/fetch-pauses").json()["dvref"] > 0  # the page turns the button off for the hour
     site.seen.clear()
     assert "less than an hour ago" in download()[0]["text"] and site.seen == []
+
+
+def test_a_large_list_is_downloaded_over_several_attempts_your_networks_first(site, monkeypatch):
+    many = [{"network": f"Net {i:02}", "slug": f"net{i:02}", "talkgroups": []} for i in range(12)]
+    many += [{"network": "BrandMeister", "slug": "bm", "talkgroups": []},          # its own list: never asked
+             {"network": "Zulu Net", "slug": "zulu", "talkgroups": []}]            # used by a saved repeater
+    asked = []
+
+    def answer(request):
+        path = request.url.path
+        if path == "/api/v2/dmr/networks/":
+            return httpx.Response(200, json=many)
+        if path.endswith("/talkgroups/"):
+            slug = path.split("/")[-3]
+            asked.append(slug)
+            return httpx.Response(200, json=[{"tg": 1000 + len(asked), "name": f"{slug} chat"}])
+        return httpx.Response(200, json=[])
+    site.answer = staticmethod(answer)
+    monkeypatch.setattr(dvref, "MAX_REQUESTS", 10)  # 1 list + 4 reflector lists + 5 networks an attempt
+    conn = repeater_db.get_connection()
+    try:
+        conn.execute("INSERT INTO uploaded_dmr (callsign, city, state, country, network, rx_freq, tx_freq, color_code,"
+                     " talkgroups) VALUES ('W1AW', 'Newington', 'Connecticut', 'United States', 'Zulu Net', 145.0,"
+                     " 144.4, 1, '[]')")
+        conn.commit()
+    finally:
+        conn.close()
+    client.put("/api/keys/dvref", json={"key": "t"})
+
+    first = download()[0]
+    assert not first["error"] and "8 networks left" in first["text"] and "can go on after" in first["text"]
+    assert asked[0] == "zulu" and "bm" not in asked and len(asked) == 5
+    assert "less than an hour ago" in download()[0]["text"]       # the next part waits its hour
+    for _ in range(2):
+        later(monkeypatch, dvref.ATTEMPT_GAP + 1)
+        download()
+    assert sorted(asked) == sorted({n["slug"] for n in many} - {"bm"})  # each network asked once
+    conn = repeater_db.get_connection()
+    try:
+        assert len(repeater_db.dvref_names(conn)) == 13                # nothing from earlier attempts was lost
+        assert repeater_db.last_download(conn, "dvref")                # the round is complete
+    finally:
+        conn.close()
+    later(monkeypatch, dvref.ATTEMPT_GAP + 1)
+    assert "less than a day ago" in download()[0]["text"]

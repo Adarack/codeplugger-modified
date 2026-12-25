@@ -21,8 +21,11 @@ from .defaults import network_prefix
 BASE = "https://dvref.com/api/v2"
 USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified)"
 CREDIT = "Reflector and talkgroup data provided by DVRef — https://dvref.com/"
-# DVRef allows an account 60 requests an hour. One download stays well under that.
+# DVRef allows an account 60 requests an hour, and has no endpoint with every network's talkgroups, so a
+# download is spread over attempts an hour apart: each keeps what it got, and the next goes on from there.
 MAX_REQUESTS = 50
+# Networks whose talkgroups come from the network itself, never from DVRef
+DIRECT = {"BM", "NE"}
 SPACING = 10.0  # seconds between requests: DVRef refuses bursts (429), as WPSD's spread-out polling avoids
 ATTEMPT_GAP = 3600  # seconds between download attempts, failed ones included
 REFLECTORS = {"ysf": "/ysf/reflectors/", "p25": "/p25/reflectors/", "nxdn": "/nxdn/reflectors/",
@@ -114,11 +117,13 @@ class _Client:
         return resp.json()
 
 
-def download(token: str, progress) -> dict:
+def download(token: str, progress, done: set | frozenset = frozenset(), first: set | frozenset = frozenset()) -> dict:
     """
-    DMR networks with their talkgroups, and the reflector lists. Returns
-    {"networks": [{slug, name, url, sponsor, talkgroups: [(tg, name)]}], "reflectors": {kind: [...]},
-     "raw": {path: answer}}.
+    DMR networks with their talkgroups, and the reflector lists. `done` holds the slugs whose talkgroups are already
+    saved from this round; `first` the network keys of the user's repeaters, fetched before the others. Networks with
+    their own source (DIRECT) are skipped. Stops before the request limit, keeping what it got. Returns
+    {"networks": [{slug, name, url, sponsor, talkgroups: [(tg, name)] or None if not fetched}],
+     "fetched": [slugs fetched now], "left": n still to fetch, "reflectors": {kind: [...]}, "raw": {path: answer}}.
     """
     if not token:
         raise DvrefError("Save your DVRef token first")
@@ -134,26 +139,42 @@ def download(token: str, progress) -> dict:
         name = " ".join(str(n.get("network") or n.get("name") or n.get("title") or "").split())
         slug = str(n.get("slug") or "").strip()
         if name:
+            listed_groups = _talkgroups(n.get("talkgroups"))
             networks.append({"slug": slug, "name": name, "url": str(n.get("url") or ""),
-                             "sponsor": str(n.get("sponsor") or ""), "talkgroups": _talkgroups(n.get("talkgroups"))})
-    # Talkgroups the list did not include come from each network's own page
-    missing = [n for n in networks if not n["talkgroups"] and n["slug"]]
-    total += len(missing)
-    for i, n in enumerate(missing, 1):
+                             "sponsor": str(n.get("sponsor") or ""), "talkgroups": listed_groups or None})
+    # The reflector lists first, so every attempt saves them
+    reflectors = {}
+    for i, (kind, path) in enumerate(REFLECTORS.items(), 1):
+        progress(i, total, f"{kind.upper()} reflectors")
+        raw[path] = answer = api.get(path)
+        reflectors[kind] = [r for r in _items(answer) if isinstance(r, dict)]
+    # Talkgroups the list did not include come from each network's own page: the user's networks first
+    missing = [n for n in networks if n["talkgroups"] is None and n["slug"] and n["slug"] not in done
+               and network_key(n["name"]) not in DIRECT]
+    missing.sort(key=lambda n: (network_key(n["name"]) not in first, n["name"].casefold()))
+    room = max(0, MAX_REQUESTS - api.used)
+    now, later = missing[:room], missing[room:]
+    total += len(now)
+    fetched = []
+    for i, n in enumerate(now, len(REFLECTORS) + 1):
         progress(i, total, f"Talkgroups: {n['name']}")
         path = f"/dmr/networks/{n['slug']}/talkgroups/"
         raw[path] = answer = api.get(path)
         n["talkgroups"] = _talkgroups(answer)
-    reflectors = {}
-    for i, (kind, path) in enumerate(REFLECTORS.items(), len(missing) + 1):
-        progress(i, total, f"{kind.upper()} reflectors")
-        raw[path] = answer = api.get(path)
-        reflectors[kind] = [r for r in _items(answer) if isinstance(r, dict)]
+        fetched.append(n["slug"])
     progress(total, total, "Done")
-    return {"networks": networks, "reflectors": reflectors, "raw": raw, "requests": api.used}
+    return {"networks": networks, "fetched": fetched, "left": len(later), "reflectors": reflectors, "raw": raw,
+            "requests": api.used}
 
 
-def summary(result: dict) -> str:
-    groups = sum(len(n["talkgroups"]) for n in result["networks"])
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def summary(result: dict, saved_networks: int, saved_groups: int) -> str:
     refl = ", ".join(f"{len(v)} {k.upper()}" for k, v in result["reflectors"].items())
-    return f"{len(result['networks'])} DMR networks with {groups} talkgroups, and reflectors ({refl}) saved from DVRef."
+    text = (f"DVRef: talkgroups of {_count(len(result['fetched']), 'network')} downloaded now. Saved: "
+            f"{_count(saved_groups, 'talkgroup')} of {_count(saved_networks, 'network')}, and reflectors ({refl}).")
+    if result["left"]:
+        text += f" {_count(result['left'], 'network')} left, to stay within DVRef's hourly limit"
+    return text

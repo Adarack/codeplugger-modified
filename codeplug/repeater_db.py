@@ -540,19 +540,49 @@ def replace_nedecn(conn: sqlite3.Connection, rows: list[dict]) -> int:
         return conn.execute("SELECT COUNT(*) FROM nedecn_repeaters").fetchone()[0]
 
 
-def replace_dvref(conn: sqlite3.Connection, result: dict) -> None:
-    """Store a DVRef download, all or nothing: networks' talkgroups, reflector lists and the raw answers."""
+def dvref_round(conn: sqlite3.Connection, now: float | None = None) -> set[str]:
+    """Slugs whose talkgroups were saved in the current round of DVRef attempts; a round lasts a day."""
+    row = conn.execute("SELECT value FROM dvref_data WHERE name = 'round'").fetchone()
+    found = json.loads(row[0]) if row else {}
+    if not found or (time.time() if now is None else now) - found.get("started", 0) > DAY:
+        return set()
+    return set(found.get("done", []))
+
+
+def merge_dvref(conn: sqlite3.Connection, result: dict, now: float | None = None) -> tuple[int, int]:
+    """
+    Store one DVRef attempt: the network and reflector lists are replaced; talkgroups are replaced only for the
+    networks fetched now, and dropped for networks DVRef no longer lists. Returns (networks, talkgroups) saved.
+    """
     from .dvref import network_key
+    now = time.time() if now is None else now
+    done = dvref_round(conn, now)
+    row = conn.execute("SELECT value FROM dvref_data WHERE name = 'round'").fetchone()
+    started = json.loads(row[0]).get("started", now) if row and done else now
+    listed = {n["name"] for n in result["networks"]}
     with conn:
-        conn.execute("DELETE FROM dvref_talkgroups")
-        conn.execute("DELETE FROM dvref_data")
-        conn.executemany("INSERT INTO dvref_talkgroups (network_key, network, tg, name) VALUES (?, ?, ?, ?)",
-                         [(network_key(n["name"]), n["name"], number, name)
-                          for n in result["networks"] for number, name in n["talkgroups"]])
-        conn.executemany("INSERT INTO dvref_data (name, value) VALUES (?, ?)", [
+        for name in {r[0] for r in conn.execute("SELECT DISTINCT network FROM dvref_talkgroups")} - listed:
+            conn.execute("DELETE FROM dvref_talkgroups WHERE network = ?", (name,))
+        for n in result["networks"]:
+            if n["talkgroups"] is None:
+                continue
+            conn.execute("DELETE FROM dvref_talkgroups WHERE network = ?", (n["name"],))
+            conn.executemany("INSERT INTO dvref_talkgroups (network_key, network, tg, name) VALUES (?, ?, ?, ?)",
+                             [(network_key(n["name"]), n["name"], number, name) for number, name in n["talkgroups"]])
+            if n["slug"]:
+                done.add(n["slug"])
+        conn.executemany("INSERT OR REPLACE INTO dvref_data (name, value) VALUES (?, ?)", [
             ("networks", json.dumps([{k: v for k, v in n.items() if k != "talkgroups"} for n in result["networks"]])),
             ("reflectors", json.dumps(result["reflectors"])),
-            ("raw", json.dumps(result["raw"]))])
+            ("raw", json.dumps(result["raw"])),
+            ("round", json.dumps({"started": started, "done": sorted(done)}))])
+    found = conn.execute("SELECT COUNT(DISTINCT network), COUNT(*) FROM dvref_talkgroups").fetchone()
+    return found[0], found[1]
+
+
+def dmr_networks_in_use(conn: sqlite3.Connection) -> set[str]:
+    """Networks of the DMR repeaters saved here, uploaded or downloaded."""
+    return {r[0] for r in conn.execute("SELECT DISTINCT network FROM uploaded_dmr WHERE COALESCE(network, '') != ''")}
 
 
 def save_dvref_unread(conn: sqlite3.Connection, raw: dict) -> None:

@@ -362,8 +362,14 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
     if (again := tried + dvref.ATTEMPT_GAP) > now:  # one attempt an hour, even a failed one
         return [{"text": f"DVRef was tried less than an hour ago. It can be tried again after {_clock(again)} "
                          f"(in {_wait(again - now)}).", "error": True}]
+    conn = repeater_db.get_connection()
     try:
-        result = dvref.download(keys.get("dvref"), progress)  # a pause DVRef asks for is kept, never retried
+        done = repeater_db.dvref_round(conn, now)
+        first = {dvref.network_key(n) for n in repeater_db.dmr_networks_in_use(conn)}
+    finally:
+        conn.close()
+    try:  # a pause DVRef asks for is kept, never retried
+        result = dvref.download(keys.get("dvref"), progress, done=done, first=first)
     except dvref.DvrefPause as e:
         until = now + _retry_after(e.retry_after, now)
         conn = repeater_db.get_connection()
@@ -392,8 +398,14 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
         return [{"text": text, "error": True}]
     conn = repeater_db.get_connection()
     try:
-        repeater_db.replace_dvref(conn, result)
-        repeater_db.log_download(conn, uid, "dvref", "", True)
+        saved = repeater_db.merge_dvref(conn, result, now)
+        text = dvref.summary(result, *saved)
+        if result["left"]:  # this round goes on at the next attempt, an hour from now
+            text += f"; the download can go on after {_clock(now + dvref.ATTEMPT_GAP)}."
+            repeater_db.log_download(conn, uid, "dvref", "", False, message=text)
+        else:
+            text += " Everything is saved; DVRef can be downloaded again in a day."
+            repeater_db.log_download(conn, uid, "dvref", "", True)
     finally:
         conn.close()
-    return [{"text": dvref.summary(result), "error": False}]
+    return [{"text": text, "error": False}]
