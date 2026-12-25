@@ -21,6 +21,7 @@ from codeplug.paths import ROOT as _PKG_ROOT
 
 import functools
 import json
+import re
 import threading
 import time
 from datetime import datetime
@@ -802,19 +803,59 @@ def fetch_data(service: str, req: FetchInput):
     _progress.update(running=True, service=service, done=0, total=0, text="Starting", wait_until=0.0)
     try:
         if service == "brandmeister":
-            return {"messages": fetchers.fetch_brandmeister(_report)}
-        if service == "dvref":
-            return {"messages": fetchers.fetch_dvref(_report)}
-        if service == "nedecn":
-            return {"messages": _fetch_nedecn()}
-        if chosen:
-            return {"messages": fetchers.fetch_continents(chosen, _report)}
-        return {"messages": fetchers.fetch_states(service, states, _report)}
+            messages = fetchers.fetch_brandmeister(_report)
+        elif service == "dvref":
+            messages = fetchers.fetch_dvref(_report)
+        elif service == "nedecn":
+            messages = _fetch_nedecn()
+        elif chosen:
+            messages = fetchers.fetch_continents(chosen, _report)
+        else:
+            messages = fetchers.fetch_states(service, states, _report)
+        for m in messages:  # logged here too, in case the page was closed before the download ended
+            if m.get("error"):
+                log_error(f"download {service}", m["text"])
+        return {"messages": messages}
     except fetchers.FetchError as e:
+        log_error(f"download {service}", str(e))
         raise HTTPException(status_code=400, detail=str(e))
     finally:
         _progress["running"] = False
         _fetching.release()
+
+
+# --- Errors the user is shown, kept in the server's log ("ERROR ...") so they can be reviewed later ---
+_ERROR_LIMIT = 30           # per account per minute, so a stuck page can't fill the log
+_errors_sent: dict = {}     # account id -> times of recent reports
+
+
+def log_error(where: str, text: str) -> None:
+    """One line in the server's log: ERROR [account] where: text. Never given keys or passwords."""
+    uid = users.user_id()
+    now = time.time()
+    recent = [t for t in _errors_sent.get(uid, []) if now - t < 60]
+    if len(recent) >= _ERROR_LIMIT:
+        return
+    _errors_sent[uid] = recent + [now]
+    conn = repeater_db.get_connection()
+    try:
+        who = (users.get(conn, uid) or {}).get("username") or f"account {uid}"
+    finally:
+        conn.close()
+    clean = lambda s, n: re.sub(r"[\x00-\x1f\x7f]+", " ", str(s)).strip()[:n]  # one line each, however it was sent
+    print(f"ERROR [{clean(who, 40)}] {clean(where, 40) or 'page'}: {clean(text, 400)}", flush=True)
+
+
+class ErrorReport(BaseModel):
+    where: str = Field(default="", max_length=60)
+    text: str = Field(min_length=1, max_length=1000)
+
+
+@app.post("/api/errors")
+def report_error(req: ErrorReport):
+    """An error the page showed, for the server's log."""
+    log_error(req.where, req.text)
+    return {"ok": True}
 
 
 @app.get("/api/fetch-progress")

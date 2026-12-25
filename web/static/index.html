@@ -1646,6 +1646,26 @@
     qsa('.source button').forEach(b => { b.onclick = () => sourceAction(b); });
 
     // -------------------------------------------------------------------------
+    // Errors this page shows are also sent to the server's log ("ERROR ..."), so they can be reviewed later.
+    // Every error box has the class "error"; each new text is reported once.
+    // -------------------------------------------------------------------------
+    const reportedErrors = new WeakMap();
+    function reportShownErrors() {
+      qsa('.error').forEach(el => {
+        const text = el.textContent.trim();
+        if (!text || el.closest('.hidden')) { reportedErrors.delete(el); return; }  // shown again later: reported again
+        if (reportedErrors.get(el) === text) return;
+        reportedErrors.set(el, text);
+        const where = el.id || el.parentElement?.id || el.closest('[id]')?.id || '';
+        fetch('/api/errors', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                               body: JSON.stringify({ where, text: text.slice(0, 1000) }) }).catch(() => {});
+      });
+    }
+    let errorScan = 0;
+    new MutationObserver(() => { clearTimeout(errorScan); errorScan = setTimeout(reportShownErrors, 300); })
+      .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+
+    // -------------------------------------------------------------------------
     // Step 4: Tabs and filtering
     // -------------------------------------------------------------------------
     function switchRepeaterTab(which) {

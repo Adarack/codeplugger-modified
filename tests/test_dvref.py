@@ -143,3 +143,17 @@ def test_an_answer_that_cannot_be_read_is_kept_with_the_reason(site):
         conn.close()
     site.answer = staticmethod(lambda request: httpx.Response(200, json=NETWORKS))
     assert not download()[0]["error"]  # a failed download doesn't count toward once a day
+
+
+def test_errors_the_user_sees_are_kept_in_the_server_log(site, capsys, monkeypatch):
+    import web.app
+    monkeypatch.setattr(web.app, "_errors_sent", {})  # other tests' errors count toward the limit
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    site.answer = staticmethod(lambda request: httpx.Response(200, json={"something": "else"}))
+    download()
+    assert client.post("/api/errors", json={"where": "genError", "text": "Bad\nthing\x1b[31m"}).status_code == 200
+    log = capsys.readouterr().out
+    lines = [l for l in log.splitlines() if l.startswith("ERROR ")]
+    assert any("download dvref: DVRef sent no DMR networks" in l for l in lines)
+    assert any(l.endswith("genError: Bad thing [31m") for l in lines)  # one line each, control characters gone
+    assert "secret-token" not in log
