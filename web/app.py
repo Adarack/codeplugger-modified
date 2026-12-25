@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import auth, continents, fetchers, keys, nedecn, places, repeater_db, user_files, user_lists, users
@@ -107,6 +107,9 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # Pydantic models
 # ---------------------------------------------------------------------------
 
+SELECTIONS_MAX = 256 * 1024  # bytes of saved page selections per account
+
+
 class Settings(BaseModel):
     """What the page remembers. A missing field is left as it is."""
     dmr_id: Optional[int] = Field(default=None, ge=1, lt=2 ** 24)
@@ -117,6 +120,16 @@ class Settings(BaseModel):
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
     firmware: Optional[Literal["factory", "wavex"]] = None  # which programming software the export is for
     keep_copy: Optional[bool] = None  # keep each generated codeplug in My files
+    # Everything picked on the page (networks, repeaters, talkgroups, reflectors, options), restored on the next
+    # visit. The page's own shape; the server only keeps it, within a size limit.
+    selections: Optional[dict] = None
+
+    @field_validator("selections")
+    @classmethod
+    def small_selections(cls, v):
+        if v is not None and len(json.dumps(v)) > SELECTIONS_MAX:
+            raise ValueError(f"selections are larger than {SELECTIONS_MAX // 1024} KB")
+        return v
 
     @field_validator("states")
     @classmethod
@@ -240,6 +253,15 @@ class GenerateRequest(BaseModel):
     wavex_project: Optional[dict] = None
     wavex_project_file: Optional[int] = None  # or one kept in My files
     wavex_add_dmr_contacts: bool = False  # and add the codeplug's talk groups to the radio's DMR contacts
+    # WaveX: reflectors ticked in the NXDN, P25, YSF and M17 tabs, by their number; each becomes a hotspot channel
+    reflectors: Dict[Literal["nxdn", "p25", "ysf", "m17"], List[str]] = Field(default={})
+
+    @field_validator("reflectors")
+    @classmethod
+    def _few_reflectors(cls, v):
+        if sum(len(x) for x in v.values()) > csv_export.WAVEX_CHANNELS:
+            raise ValueError(f"at most {csv_export.WAVEX_CHANNELS} reflectors")
+        return {k: [str(d)[:12] for d in x] for k, x in v.items()}
     keep_copy: bool = False  # also keep the ZIP in My files
 
 
@@ -438,6 +460,22 @@ def hotspot_talkgroups():
 _REFLECTOR_FIELDS = ("designator", "name", "country", "sponsor", "description")
 
 
+def _chosen_reflectors(chosen: dict) -> dict:
+    """The saved DVRef reflectors the user ticked, in the order of the list, by kind."""
+    if not any(chosen.values()):
+        return {}
+    conn = repeater_db.get_connection()
+    try:
+        saved = repeater_db.dvref_reflectors(conn)
+    finally:
+        conn.close()
+    out = {}
+    for kind, numbers in chosen.items():
+        want = {str(n).strip() for n in numbers}
+        out[kind] = [r for r in saved.get(kind, []) if isinstance(r, dict) and str(r.get("designator") or "").strip() in want]
+    return out
+
+
 @app.get("/api/reflectors")
 def reflectors():
     """DVRef's reflector lists for the modes WaveX supports besides DMR (YSF, P25, NXDN, M17), and when saved."""
@@ -463,7 +501,8 @@ def read_settings():
     return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
             "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
-            "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True)}
+            "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True),
+            "selections": saved.get("selections") or {}}
 
 
 @app.put("/api/settings")
@@ -1509,7 +1548,8 @@ def generate(req: GenerateRequest):
     now = datetime.now()
     if req.firmware == "wavex":
         write = functools.partial(csv_export.write_wavex_zip, project=req.wavex_project,
-                                  add_dmr_contacts=req.wavex_add_dmr_contacts)
+                                  add_dmr_contacts=req.wavex_add_dmr_contacts,
+                                  reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq)
     else:
         write = csv_export.write_zip
     zip_bytes = write(

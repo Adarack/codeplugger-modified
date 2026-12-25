@@ -228,3 +228,43 @@ def test_every_download_the_app_offers_has_a_credit():
     for service in _DOWNLOADS:
         assert service.split("_")[0] in csv_export.DATA_CREDITS, service
     assert "census" in csv_export.DATA_CREDITS  # town locations, codeplug/places.py
+
+
+SAVED_REFLECTORS = {
+    "ysf": [{"designator": "00006", "name": "HELLAS Zone A"}, {"designator": "12345", "name": "Not ticked"}],
+    "p25": [{"designator": 10200, "name": "North America"}],
+    "nxdn": [{"designator": 65000, "name": "World Wide"}],
+    "m17": [{"designator": "002", "name": "CumbriaCQ.com M17", "modules": ["A"]}],
+}
+
+
+def test_ticked_reflectors_become_hotspot_channels_in_their_modes(client):
+    with patch("codeplug.repeater_db.dvref_reflectors", return_value=SAVED_REFLECTORS):
+        resp, zf = generate(client, firmware="wavex", wavex_project=project(),
+                            reflectors={"ysf": ["00006"], "p25": ["10200"], "nxdn": ["65000"], "m17": ["002"]})
+    out = json.loads(zf.read("wavex_project.json"))
+    zones = {z["name"]: [out["records"][i] for i in z["members"]] for z in out["zones"]}
+    assert [r["mode"] for r in zones["HS NXDN"]] == [2] and zones["HS NXDN"][0]["tg"] == 65000
+    assert zones["HS P25"][0]["mode"] == 3 and zones["HS P25"][0]["tg"] == 10200
+    ysf, = zones["HS YSF"]                       # the ticked one only
+    assert ysf["mode"] == 6 and ysf["x"] == {"f26": 0, "f28": 0x80, "s35": [6, 0, 0, 0, 0]} and ysf["name"] == "HELLAS Zone A"
+    m17, = zones["HS M17"]
+    assert m17["mode"] == 7 and m17["name"].startswith("M17-002 A") and m17["x"]["s35"][3] == ord("A")
+    for r in ysf, m17, *zones["HS P25"], *zones["HS NXDN"]:
+        assert r["rx"] == r["tx"] == 433_550_000 and r["power"] == csv_export.WAVEX_POWER["Low"]
+    names = {(t["type"], t["number"]): t["name"] for t in out["talkgroupNames"]}
+    assert names[("P25", 10200)] == "North Americ" and names[("NXDN", 65000)] == "World Wide"
+    assert names[("YSF", 6)] == "HELLAS Zone" and names[("DMR", 777)] == "Kept"
+    assert "HS YSF: 1 hotspot channels" in zf.read("README.txt").decode()
+
+
+def test_reflectors_are_left_out_of_the_factory_files(client):
+    with patch("codeplug.repeater_db.dvref_reflectors", return_value=SAVED_REFLECTORS):
+        resp, zf = generate(client, reflectors={"p25": ["10200"]})
+    assert "HS P25" not in zf.read("zones.csv").decode()
+
+
+def test_m17_names_follow_wavex_alphabet():
+    assert csv_export._b40("M17-USA") and csv_export._b40("URF001")
+    assert csv_export._b40("M17-TOOLONG") == 0 and csv_export._b40("M17_X") == 0
+    assert csv_export.wavex_mode_record("p25", {"designator": 70000, "name": "too big"}, 433_550_000) is None

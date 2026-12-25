@@ -1089,6 +1089,10 @@
             <span class="summary-label">Talkgroups (DMR hotspot)</span>
             <span class="summary-value pending" id="sumHotspot">—</span>
           </div>
+          <div class="summary-row">
+            <span class="summary-label">Other modes (WaveX hotspot)</span>
+            <span class="summary-value pending" id="sumModes">—</span>
+          </div>
 
           <div class="estimate">
             <span>Estimated size</span>
@@ -1235,6 +1239,7 @@
 
     function saveFirmware() {
       showFirmware();
+      updateSummary();  // the other modes count only in the WaveX export
       saveSettings({ firmware: qs('#firmware').value });
     }
     function showFirmware() {
@@ -1313,7 +1318,8 @@
 
     /** WaveX projects kept in My files, offered in the WaveX box instead of an upload. */
     function showKeptProjects() {
-      const sel = qs('#wavexKept'), was = sel.value;
+      const sel = qs('#wavexKept'), was = savedPicks.wavexKept != null ? String(savedPicks.wavexKept) : sel.value;
+      savedPicks.wavexKept = null;
       const projects = myFiles.filter(f => f.kind === 'wavex');
       sel.replaceChildren(new Option('Upload one below', ''),
         ...projects.map(f => new Option(`${f.name} (${f.note})`, String(f.id))));
@@ -1348,6 +1354,7 @@
       qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
       qs('#firmware').value = saved.firmware === 'wavex' ? 'wavex' : 'factory';
       qs('#keepCopy').checked = saved.keep_copy !== false;
+      restoreSelections(saved.selections || {});
       showFirmware();
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
@@ -1516,7 +1523,9 @@
       const downWorld = world(down, 'Whole world');
       down.replaceChildren(down.querySelector('legend'), downWorld,
         ...names.map(n => make(down, n, n, false, was.includes(n))));
-      const inc = qs('#includeContinents'), had = pickedContinents('#includeContinents');
+      const inc = qs('#includeContinents');
+      const had = savedPicks.continents || pickedContinents('#includeContinents');
+      savedPicks.continents = null;
       // Whole world is every continent: only when each has people saved, not just the ones that do
       const total = names.reduce((sum, n) => sum + (counts[n] || 0), 0);
       const everywhere = names.length > 0 && names.every(n => counts[n]);
@@ -1723,10 +1732,115 @@
       .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
 
     // -------------------------------------------------------------------------
+    // Selections are kept on the server for each account and restored on the next visit: networks, repeater and
+    // analog ticks you changed, DMR talkgroups, manual talkgroups, reflectors and the options. The disclaimer and
+    // initials are not: they are agreed to each time.
+    // -------------------------------------------------------------------------
+    const hotspotChosen = new Set();          // DMR hotspot talkgroup numbers
+    const repeaterChoice = new Map();         // repeater key -> ticked, where you changed the default
+    const analogChoice = new Map();
+    const savedPicks = {};                    // saved choices for lists that are drawn later
+    let selectionsReady = false, selectionsTimer = 0;
+    const CHOICES_KEPT = 5000;
+
+    const chosenOr = (map, key, dflt) => map.has(key) ? map.get(key) : !!dflt;
+    const analogKey = r => [r.callsign, r.rx_freq, r.tx_freq, r.ctcss_encode || ''].join('|');
+    const tgKnown = id => Object.values(tgData).some(list => list.some(t => t.id === id));
+    function noteTg(cb) { const id = parseInt(cb.value, 10); cb.checked ? hotspotChosen.add(id) : hotspotChosen.delete(id); }
+    function noteRow(cb) {
+      if (cb.classList.contains('rep-cb')) {
+        const r = repeaterData[cb.dataset.idx]; if (r) setChoice(repeaterChoice, r.key, cb.checked, !!r.selected);
+      } else {
+        const r = analogData[cb.dataset.idx]; if (r) setChoice(analogChoice, analogKey(r), cb.checked, r.selected !== false);
+      }
+    }
+    function setChoice(map, key, on, dflt) {
+      map.delete(key);
+      if (on !== dflt) map.set(key, on);          // only what differs from the default is kept
+      while (map.size > CHOICES_KEPT) map.delete(map.keys().next().value);
+    }
+    document.addEventListener('change', e => {
+      const el = e.target;
+      if (el.classList.contains('tg-cb')) noteTg(el);
+      else if (el.classList.contains('rep-cb') || el.classList.contains('analog-cb')) noteRow(el);
+      if (el.closest('main') && !el.closest('#agreeBox, #initials')) saveSelectionsSoon();
+    });
+    document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq')) saveSelectionsSoon(); });
+
+    function collectSelections() {
+      return {
+        networks: [...qsa('.net-cb')].filter(cb => !cb.checked).map(cb => cb.value),   // the unticked ones
+        hotspot_tgs: [...hotspotChosen],
+        manual_tgs: getManualTgs(),
+        reflectors: chosenReflectors(),
+        repeaters: Object.fromEntries(repeaterChoice),
+        analog: Object.fromEntries(analogChoice),
+        power: qs('#power').value,
+        hotspot_freq: qs('#hsFreq').value.trim(),
+        export: qs('#exportMode').value,
+        include_contacts: qs('#includeContacts').checked,
+        continents: savedPicks.continents || pickedContinents('#includeContinents'),
+        wavex_add_contacts: qs('#wavexAddContacts').checked,
+        wavex_kept: savedPicks.wavexKept != null ? savedPicks.wavexKept : (keptProjectId() || null),
+      };
+    }
+    function saveSelectionsSoon() {
+      if (!selectionsReady) return;   // not before the saved ones are back, or they would be overwritten
+      clearTimeout(selectionsTimer);
+      selectionsTimer = setTimeout(() => {
+        api('/api/settings', { method: 'PUT', body: JSON.stringify({ selections: collectSelections() }) })
+          .catch(() => listMessage('Could not save your selections.', true));
+      }, 1000);
+    }
+    function restoreSelections(s) {
+      const off = new Set(Array.isArray(s.networks) ? s.networks : []);
+      qsa('.net-cb').forEach(cb => { cb.checked = !off.has(cb.value); });
+      (s.hotspot_tgs || []).forEach(id => Number.isInteger(id) && hotspotChosen.add(id));
+      (s.manual_tgs || []).forEach(m => m && addManualTg(String(m.name || ''), String(m.tg_id || '')));
+      for (const [kind, list] of Object.entries(s.reflectors || {}))
+        if (reflectorChosen[kind]) (list || []).forEach(d => reflectorChosen[kind].add(String(d)));
+      Object.keys(reflectorChosen).forEach(kind => { if (reflectorChosen[kind].size) qs('#modeTab-' + kind).textContent += ` (${reflectorChosen[kind].size})`; });
+      for (const [k, v] of Object.entries(s.repeaters || {})) repeaterChoice.set(k, !!v);
+      for (const [k, v] of Object.entries(s.analog || {})) analogChoice.set(k, !!v);
+      if (['High', 'Middle', 'Low'].includes(s.power)) qs('#power').value = s.power;
+      if (s.hotspot_freq) qs('#hsFreq').value = s.hotspot_freq;
+      if (['both', 'digital', 'analog'].includes(s.export)) qs('#exportMode').value = s.export;
+      if (typeof s.include_contacts === 'boolean') qs('#includeContacts').checked = s.include_contacts;
+      if (typeof s.wavex_add_contacts === 'boolean') qs('#wavexAddContacts').checked = s.wavex_add_contacts;
+      if (Array.isArray(s.continents) && s.continents.length) savedPicks.continents = s.continents.map(String);
+      if (s.wavex_kept != null) savedPicks.wavexKept = s.wavex_kept;
+      selectionsReady = true;
+      if (qs('#tgContainer').children.length) renderTalkgroups(qs('#tgSearch').value);
+      updateSummary();
+    }
+
+    // -------------------------------------------------------------------------
     // Step 5: one tab per digital mode WaveX supports. DMR holds the hotspot talkgroups; NXDN, P25, YSF and M17
     // show DVRef's reflector lists, loaded the first time their tab is opened.
     // -------------------------------------------------------------------------
     let reflectorLists = null;
+    const reflectorChosen = { nxdn: new Set(), p25: new Set(), ysf: new Set(), m17: new Set() };
+
+    function reflectorCount(kind) {
+      const n = reflectorChosen[kind].size, el = qs('#count-' + kind);
+      if (el) el.textContent = n ? `${n} ticked` : 'None ticked';
+      qs('#modeTab-' + kind).textContent = { nxdn: 'NXDN', p25: 'P25', ysf: 'YSF', m17: 'M17' }[kind] + (n ? ` (${n})` : '');
+      updateSummary();
+    }
+    function tickReflector(cb) {
+      const set = reflectorChosen[cb.dataset.kind];
+      cb.checked ? set.add(cb.value) : set.delete(cb.value);
+      reflectorCount(cb.dataset.kind);
+    }
+    function tickShownReflectors(kind, on) {
+      qsa(`#refl-${kind} tr:not(.filtered-out) .refl-cb`).forEach(cb => { cb.checked = on; on ? reflectorChosen[kind].add(cb.value) : reflectorChosen[kind].delete(cb.value); });
+      reflectorCount(kind);
+    }
+    function chosenReflectors() {
+      const out = {};
+      for (const [kind, set] of Object.entries(reflectorChosen)) if (set.size) out[kind] = [...set];
+      return out;
+    }
 
     function switchModeTab(kind) {
       qsa('.mode-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.id === 'modeTab-' + kind)));
@@ -1755,15 +1869,26 @@
       const id = 'refl-' + pane.dataset.kind;
       pane.innerHTML = `
         <p class="muted mb-1">${rows.length} ${escapeHtml(pane.dataset.what)}, from DVRef${saved ? ' (last downloaded ' + escapeHtml(saved) + ')' : ''}.
-          They aren't added to codeplugs yet: that comes with WaveX channels for this mode.</p>
-        <input type="text" class="tg-search" placeholder="Search by number, name, country or sponsor…"
-               aria-label="Search ${escapeHtml(pane.dataset.kind.toUpperCase())} reflectors" oninput="filterTable('${id}', this.value)">
+          Each one you tick becomes a channel in an "HS ${escapeHtml(pane.dataset.kind.toUpperCase())}" zone on your hotspot
+          frequency, in the <strong>WaveX</strong> export only: Baofeng's own CPS has no ${escapeHtml(pane.dataset.kind.toUpperCase())}.</p>
+        <div class="table-toolbar">
+          <input type="text" class="tg-search" style="flex:1;margin:0" placeholder="Search by number, name, country or sponsor…"
+                 aria-label="Search ${escapeHtml(pane.dataset.kind.toUpperCase())} reflectors" oninput="filterTable('${id}', this.value)">
+          <button class="secondary" onclick="tickShownReflectors('${pane.dataset.kind}', true)">Tick all shown</button>
+          <button class="secondary" onclick="tickShownReflectors('${pane.dataset.kind}', false)">Untick all shown</button>
+          <span class="muted" id="count-${pane.dataset.kind}" role="status"></span>
+        </div>
         <div class="scroll-box"><table class="repeater-table">
-          <thead><tr><th>Number</th><th>Name</th><th>Country</th><th>Sponsor</th></tr></thead>
-          <tbody id="${id}">${rows.map(r => `<tr title="${escapeHtml(r.description)}"><td>${escapeHtml(r.designator)}</td>
+          <thead><tr><th><span class="sr-only">Add</span></th><th>Number</th><th>Name</th><th>Country</th><th>Sponsor</th></tr></thead>
+          <tbody id="${id}">${rows.map(r => `<tr title="${escapeHtml(r.description)}">
+            <td><input type="checkbox" class="refl-cb" data-kind="${pane.dataset.kind}" value="${escapeHtml(r.designator)}"
+                 ${reflectorChosen[pane.dataset.kind].has(r.designator) ? 'checked' : ''} onchange="tickReflector(this)"
+                 aria-label="Add ${escapeHtml(r.designator)} ${escapeHtml(r.name)}"></td>
+            <td>${escapeHtml(r.designator)}</td>
             <td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.country)}</td><td>${escapeHtml(r.sponsor)}</td></tr>`).join('')}</tbody>
         </table></div>
         <p class="muted mt-1">Reflector data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0).</p>`;
+      reflectorCount(pane.dataset.kind);
     }
 
     // -------------------------------------------------------------------------
@@ -1828,7 +1953,7 @@
       repeaterData.forEach((r, idx) => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${r.selected ? 'checked' : ''}
+          <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${chosenOr(repeaterChoice, r.key, r.selected) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
           <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${r.nedecn === 'listed' ? '<span class="badge badge-both" title="On NEDECN\'s own repeater list: details and talkgroups from its NEDECN page">NEDECN</span>' : ''}${r.nedecn === 'not listed' ? '<span class="badge badge-warn" title="RadioID lists this as a NEDECN repeater, but NEDECN\'s own list does not have it. It may be off the air or no longer on NEDECN.">Not on NEDECN\'s list</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td>${escapeHtml(r.city)}${milesText(r)}</td>
@@ -1847,7 +1972,7 @@
     function toggleAllRepeaters() {
       const checked = qs('#selectAll').checked;
       // Only touch rows the current filter leaves visible.
-      qsa('#repeaterTbody tr:not(.filtered-out) .rep-cb').forEach(cb => cb.checked = checked);
+      qsa('#repeaterTbody tr:not(.filtered-out) .rep-cb').forEach(cb => { cb.checked = checked; noteRow(cb); });
       updateSummary();
     }
 
@@ -1888,7 +2013,7 @@
       analogData.forEach((r, idx) => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td><input type="checkbox" class="analog-cb" data-idx="${idx}" ${r.selected === false ? '' : 'checked'}
+          <td><input type="checkbox" class="analog-cb" data-idx="${idx}" ${chosenOr(analogChoice, analogKey(r), r.selected !== false) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.name)}"></td>
           <td><strong>${escapeHtml(r.name)}</strong>${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same output, input and tone as ${escapeHtml(r.same_channel.join(', '))}: the radio can't tell them apart, so only one is ticked. Usually one repeater listed twice. Tick the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td class="hide-mobile">${escapeHtml(r.callsign)}</td>
@@ -1904,7 +2029,7 @@
 
     function toggleAllAnalog() {
       const checked = qs('#selectAllAnalog').checked;
-      qsa('#analogTbody tr:not(.filtered-out) .analog-cb').forEach(cb => cb.checked = checked);
+      qsa('#analogTbody tr:not(.filtered-out) .analog-cb').forEach(cb => { cb.checked = checked; noteRow(cb); });
       updateSummary();
     }
 
@@ -1930,6 +2055,7 @@
           return;
         }
         renderTalkgroups();
+        updateSummary();  // saved talkgroups count once the catalog is here
       } catch (e) {
         setError('tgError', e || 'Failed to load talkgroups');
       }
@@ -1974,7 +2100,7 @@
               <div class="tg-subgroup-body" id="sgb-${cc}">
                 ${ctgs.map(t => `<label class="tg-item">
                   <input type="checkbox" class="tg-cb" data-group="${escapeHtml(groupName)}"
-                         data-country="${cc}" value="${t.id}" data-name="${escapeHtml(t.name)}">
+                         data-country="${cc}" value="${t.id}" data-name="${escapeHtml(t.name)}" ${hotspotChosen.has(t.id) ? 'checked' : ''}>
                   <span>${escapeHtml(t.name)}</span>
                   <span class="tg-id">${t.id}</span>
                 </label>`).join('')}
@@ -1984,7 +2110,7 @@
         } else {
           bodyHtml = items.map(t => `<label class="tg-item">
             <input type="checkbox" class="tg-cb" data-group="${escapeHtml(groupName)}"
-                   value="${t.id}" data-name="${escapeHtml(t.name)}">
+                   value="${t.id}" data-name="${escapeHtml(t.name)}" ${hotspotChosen.has(t.id) ? 'checked' : ''}>
             <span>${escapeHtml(t.name)}</span>
             <span class="tg-id">${t.id}</span>
           </label>`).join('');
@@ -2016,14 +2142,14 @@
     function toggleGroupAll(cb) {
       const group = cb.dataset.group;
       const checked = cb.checked;
-      qsa(`.tg-cb[data-group="${group}"]`).forEach(c => c.checked = checked);
+      qsa(`.tg-cb[data-group="${group}"]`).forEach(c => { c.checked = checked; noteTg(c); });
       qsa(`.tg-country-all`).forEach(c => c.checked = checked);
       updateSummary();
     }
 
     function toggleCountryAll(cb) {
       const checked = cb.checked;
-      qsa(`.tg-cb[data-country="${cb.dataset.country}"]`).forEach(c => c.checked = checked);
+      qsa(`.tg-cb[data-country="${cb.dataset.country}"]`).forEach(c => { c.checked = checked; noteTg(c); });
       updateSummary();
     }
 
@@ -2065,7 +2191,7 @@
       if (!userCallsign) b.push('Look up your DMR ID');
       if (!getSelectedStates().length) b.push('Add at least one state');
       const mode = qs('#exportMode').value;
-      const digital = qsa('.rep-cb:checked').length + qsa('.tg-cb:checked').length + getManualTgs().length;
+      const digital = qsa('.rep-cb:checked').length + [...hotspotChosen].filter(id => tgKnown(id)).length + getManualTgs().length;
       const analog = qsa('.analog-cb:checked').length;
       if (mode !== 'analog' && !qsa('.net-cb:checked').length) b.push('Select at least one network');
       if (mode === 'digital' && !digital) b.push('Select at least one DMR repeater or talkgroup');
@@ -2078,6 +2204,7 @@
     }
 
     function updateSummary() {
+      saveSelectionsSoon();
       const states     = getSelectedStates();
       saveSettings({ states });
       showStaleNotice();
@@ -2085,7 +2212,7 @@
       const mode = qs('#exportMode').value;
       const repChecked = mode === 'analog' ? [] : qsa('.rep-cb:checked');
       const anaChecked = mode === 'digital' ? [] : qsa('.analog-cb:checked');
-      const tgChecked  = mode === 'analog' ? 0 : qsa('.tg-cb:checked').length + getManualTgs().length;
+      const tgChecked  = mode === 'analog' ? 0 : [...hotspotChosen].filter(id => tgKnown(id)).length + getManualTgs().length;
 
       const set = (id, value, ok) => {
         const el = qs('#' + id);
@@ -2097,6 +2224,9 @@
       set('sumRepeaters', repChecked.length ? `${repChecked.length} of ${repeaterData.length}` : '—', repChecked.length > 0);
       set('sumAnalog',    anaChecked.length ? `${anaChecked.length} of ${analogData.length}` : '—', anaChecked.length > 0);
       set('sumHotspot',   tgChecked || '—', tgChecked > 0);
+      const other = Object.entries(reflectorChosen).filter(([, s]) => s.size).map(([k, s]) => `${s.size} ${k.toUpperCase()}`);
+      set('sumModes', other.length ? other.join(', ') + (qs('#firmware').value === 'wavex' ? '' : ' (WaveX only)') : '—',
+          other.length > 0 && qs('#firmware').value === 'wavex');
 
       // Channel estimate: one per talkgroup plus a disconnect channel per zone.
       // Approximate, but it warns you before download if you are near the
@@ -2159,7 +2289,7 @@
         const r = repeaterData[cb.dataset.idx];
         return r.key;
       });
-      const hotspotTgs = Array.from(qsa('.tg-cb:checked')).map(cb => parseInt(cb.value, 10));
+      const hotspotTgs = [...hotspotChosen].filter(id => tgKnown(id));
 
       busy(qs('#btnGenerate'), 'Generating…');
       try {
@@ -2181,6 +2311,7 @@
           wavex_add_dmr_contacts: qs('#wavexAddContacts').checked,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
+          reflectors: chosenReflectors(),
           selected_analog: getSelectedAnalog(),
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           power: qs('#power').value,

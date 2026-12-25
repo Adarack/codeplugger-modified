@@ -591,6 +591,62 @@ def _wavex_record(ch: Channel, contacts: dict[str, Contact]) -> dict:
     return rec
 
 
+# Hotspot channels in WaveX's other digital modes, one per reflector the user ticked (DVRef's lists). WaveX's own
+# encodings (wx-core.js, chmode.c): modes 2 NXDN, 3 P25, 6 YSF, 7 M17; on P25 and NXDN a reflector is reached by its
+# talk group number; a YSF room and an M17 reflector are WaveX 1.7 channel settings, kept in rxTone, txTone and
+# x.s35, with x.f28 bit 7 marking them set.
+WAVEX_MODES = {"nxdn": (2, "NXDN"), "p25": (3, "P25"), "ysf": (6, "YSF"), "m17": (7, "M17")}
+_B40 = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/."
+
+
+def _b40(text: str, size: int = 7) -> int:
+    """WaveX's b40Enc: an M17 name, first character in the lowest place; 0 if it won't fit."""
+    text = text.upper().rstrip()
+    if not text or len(text) > size or any(c not in _B40 for c in text):
+        return 0
+    v = 0
+    for c in reversed(text):
+        v = v * 40 + _B40.index(c)
+    return v
+
+
+def _number(text) -> int:
+    try:
+        return int(str(text).strip())
+    except (TypeError, ValueError):
+        return -1
+
+
+def wavex_mode_record(kind: str, refl: dict, hz: int) -> dict | None:
+    """A hotspot channel for one reflector, or None if its number won't fit the mode."""
+    mode, label = WAVEX_MODES[kind]
+    number, name = _number(refl.get("designator")), str(refl.get("name") or "").strip()
+    rec = {"rx": hz, "tx": hz, "mode": mode, "wide": False, "rxTone": 0, "txTone": 0, "cc": 1, "ts": 1, "tg": 0,
+           "group": True, "power": WAVEX_POWER["Low"], "sq": 0, "rxg": 0, "skip": False, "x": None}
+    if kind in ("p25", "nxdn"):
+        if not 1 <= number <= 65535:
+            return None
+        rec.update(tg=number, name=f"{number} {name}")
+    elif kind == "ysf":
+        if not 0 <= number <= 99999:
+            return None
+        rec.update(name=name or f"YSF {number}",
+                   x={"f26": 0, "f28": 0x80, "s35": [number & 255, number >> 8 & 255, number >> 16 & 255, 0, 0]})
+    else:  # m17: "M17-002" on its first module
+        reflector = str(refl.get("designator") or "").strip().upper()
+        reflector = reflector if reflector.startswith(("M17-", "URF")) else f"M17-{reflector}"
+        v = _b40(reflector)
+        if not v:
+            return None
+        modules = [m for m in refl.get("modules") or [] if isinstance(m, str) and len(m) == 1 and m.isalpha()]
+        module = (modules[0] if modules else "A").upper()
+        high = v // 65536
+        rec.update(name=f"{reflector} {module} {name}", txTone=v % 65536,
+                   x={"f26": 0, "f28": 0x80, "s35": [high & 255, high >> 8 & 255, high >> 16 & 255, ord(module), 0]})
+    rec["name"] = _wavex_ascii(rec["name"], WAVEX_CHANNEL_NAME_LEN).rstrip()
+    return rec
+
+
 def wavex_problems(codeplug: Codeplug) -> list[str]:
     """What the radio could not hold, in words for the README (empty when everything fits)."""
     out = []
@@ -610,7 +666,8 @@ def wavex_problems(codeplug: Codeplug) -> list[str]:
 
 
 def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
-                        saved: str = "") -> tuple[dict, list[str]]:
+                        saved: str = "", reflectors: dict | None = None,
+                        hotspot_mhz: float = 0.0) -> tuple[dict, list[str]]:
     """
     The user's project with this codeplug's zones, channels and talk group names in place
     of the ones it had. Everything else (identity, settings, Memories, receive lists,
@@ -641,13 +698,42 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
             members.append(index[name])
             places += 1
         out_zones.append({"name": _wavex_ascii(zone_name, WAVEX_ZONE_NAME_LEN).rstrip(), "members": members, "x": None})
+
+    # A hotspot zone for each other mode with reflectors ticked
+    mode_names = []
+    for kind, (_, label) in WAVEX_MODES.items():
+        chosen = (reflectors or {}).get(kind) or []
+        if not chosen or not hotspot_mhz:
+            continue
+        if len(out_zones) >= WAVEX_ZONES:
+            notes.append(f"The HS {label} zone was left out: WaveX holds {WAVEX_ZONES} zones.")
+            continue
+        members, skipped = [], 0
+        for refl in chosen:
+            rec = wavex_mode_record(kind, refl, _wavex_hz(hotspot_mhz))
+            if rec is None or len(records) >= WAVEX_CHANNELS or places >= WAVEX_MEMBERS:
+                skipped += 1
+                continue
+            members.append(len(records))
+            records.append(rec)
+            places += 1
+            number = _number(refl.get("designator"))
+            if kind != "m17" and number > 0 and refl.get("name"):
+                mode_names.append({"type": label, "number": number,
+                                   "name": _wavex_ascii(str(refl["name"]), WAVEX_TG_NAME_LEN).rstrip()})
+        if members:
+            out_zones.append({"name": f"HS {label}", "members": members, "x": None})
+            notes.append(f"HS {label}: {len(members)} hotspot channels on {hotspot_mhz:.4f} MHz"
+                         + (" (WaveX 1.7 or newer: the room is a channel setting)" if kind == "ysf" else "")
+                         + (" (WaveX 1.7 or newer: the reflector is a channel setting)" if kind == "m17" else "")
+                         + (f"; {skipped} left out" if skipped else "") + ".")
     project.update(zones=out_zones, records=records)
 
     # Talk group names: this codeplug's, then the project's own for other numbers, 511 in all
-    names = [{"type": "DMR", "number": n, "name": name} for n, name in _wavex_tg_names(codeplug)]
-    ours = {n for n, _ in _wavex_tg_names(codeplug)}
+    names = [{"type": "DMR", "number": n, "name": name} for n, name in _wavex_tg_names(codeplug)] + mode_names
+    ours = {("DMR", n) for n, _ in _wavex_tg_names(codeplug)} | {(t["type"], t["number"]) for t in mode_names}
     kept = [t for t in project.get("talkgroupNames") or []
-            if isinstance(t, dict) and not (str(t.get("type", "DMR")).upper() == "DMR" and t.get("number") in ours)]
+            if isinstance(t, dict) and (str(t.get("type", "DMR")).upper(), t.get("number")) not in ours]
     project["talkgroupNames"] = (names + kept)[:WAVEX_TG_NAMES]
     if len(names) + len(kept) > WAVEX_TG_NAMES:
         notes.append(f"{len(names) + len(kept) - WAVEX_TG_NAMES} talk group names left out: "
@@ -752,9 +838,9 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
 
 
 def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
-                    generated: str = "") -> bytes:
+                    generated: str = "", reflectors: dict | None = None, hotspot_mhz: float = 0.0) -> bytes:
     """The user's WaveX project with this codeplug in it, the DMR ID list and a README, with the factory credits."""
-    out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10])
+    out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10], reflectors, hotspot_mhz)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_wavex_readme(codeplug, out, notes, generated)
