@@ -175,7 +175,7 @@ def test_best_export_has_no_warning_and_chirp_points_to_it():
 
 
 def test_settings_are_saved_on_the_server():
-    assert client.get("/api/settings").json() == {"dmr_id": None, "states": [], "origin": "", "max_miles": 0, "hide_unknown": True, "name_length": 12, "firmware": "factory", "keep_copy": True}
+    assert client.get("/api/settings").json() == {"dmr_id": None, "states": [], "origin": "", "max_miles": 0, "hide_unknown": True, "name_length": 12, "firmware": "factory", "keep_copy": True, "selections": {}}
     assert client.put("/api/settings", json={"dmr_id": 3100001}).status_code == 200
     r = client.put("/api/settings", json={"states": ["Vermont", "Maine", "Vermont"]}).json()
     assert (r["dmr_id"], r["states"]) == (3100001, ["Vermont", "Maine"])

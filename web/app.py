@@ -107,6 +107,9 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # Pydantic models
 # ---------------------------------------------------------------------------
 
+SELECTIONS_MAX = 256 * 1024  # bytes of saved page selections per account
+
+
 class Settings(BaseModel):
     """What the page remembers. A missing field is left as it is."""
     dmr_id: Optional[int] = Field(default=None, ge=1, lt=2 ** 24)
@@ -117,6 +120,16 @@ class Settings(BaseModel):
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
     firmware: Optional[Literal["factory", "wavex"]] = None  # which programming software the export is for
     keep_copy: Optional[bool] = None  # keep each generated codeplug in My files
+    # Everything picked on the page (networks, repeaters, talkgroups, reflectors, options), restored on the next
+    # visit. The page's own shape; the server only keeps it, within a size limit.
+    selections: Optional[dict] = None
+
+    @field_validator("selections")
+    @classmethod
+    def small_selections(cls, v):
+        if v is not None and len(json.dumps(v)) > SELECTIONS_MAX:
+            raise ValueError(f"selections are larger than {SELECTIONS_MAX // 1024} KB")
+        return v
 
     @field_validator("states")
     @classmethod
@@ -488,7 +501,8 @@ def read_settings():
     return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
             "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
-            "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True)}
+            "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True),
+            "selections": saved.get("selections") or {}}
 
 
 @app.put("/api/settings")

@@ -310,3 +310,17 @@ def test_builder_zone_name_disambiguation():
     assert len(zone_names) == 2
     assert len(set(zone_names)) == 2
 
+
+
+def test_selections_are_kept_between_visits():
+    from fastapi.testclient import TestClient
+    from web.app import app
+    client = TestClient(app)
+    picks = {"hotspot_tgs": [91, 3125], "reflectors": {"ysf": ["00006"]}, "repeaters": {"W1AW:145.0": False},
+             "manual_tgs": [{"name": "Club", "tg_id": 31999}], "power": "Low", "export": "digital"}
+    assert client.put("/api/settings", json={"selections": picks}).status_code == 200
+    assert client.get("/api/settings").json()["selections"] == picks
+    client.put("/api/settings", json={"name_length": 14})                 # other settings leave them alone
+    assert client.get("/api/settings").json()["selections"] == picks
+    huge = {"repeaters": {f"K{i}": False for i in range(30000)}}
+    assert client.put("/api/settings", json={"selections": huge}).status_code == 422

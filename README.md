@@ -169,7 +169,8 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
    "HS YSF" or "HS M17" zone, in the WaveX export only (Baofeng's CPS has no such modes). On P25 and NXDN the channel's
    talk group is the reflector's number; a YSF room and an M17 reflector are WaveX 1.7 channel settings. There is no
    dPMR or D-STAR list yet.
-7. Set TX power and hotspot frequency
+7. Set TX power and hotspot frequency. Everything you pick, from networks and repeaters to talkgroups, reflectors
+   and options, is saved with your account and comes back on your next visit (the disclaimer and initials don't).
 8. Agree to the disclaimer, type your initials, click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
 
 ---
