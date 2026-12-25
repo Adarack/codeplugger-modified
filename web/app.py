@@ -780,6 +780,13 @@ def delete_key(service: str):
     return key_status()
 
 
+@app.get("/api/fetch-pauses")
+def fetch_pauses():
+    """Sites that asked for a pause, and until when (seconds since 1970), so the page can turn their buttons off."""
+    now = time.time()
+    return {s: until for s in ("repeaterbook", "dvref") if (until := fetchers.paused_until(s)) > now}
+
+
 @app.put("/api/fetch/{service}")
 def fetch_data(service: str, req: FetchInput):
     """Download from one site into the local database."""

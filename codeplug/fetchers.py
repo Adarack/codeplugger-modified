@@ -114,6 +114,19 @@ def _wait(seconds: float) -> str:
     return f"{minutes} minutes" if minutes < 120 else f"{math.ceil(minutes / 60)} hours"
 
 
+def _clock(at: float) -> str:
+    """A time of day in the server's time zone, such as 06:39."""
+    return time.strftime("%H:%M", time.localtime(at))
+
+
+def paused_until(site: str) -> float:
+    conn = repeater_db.get_connection()
+    try:
+        return repeater_db.site_paused_until(conn, site)
+    finally:
+        conn.close()
+
+
 def _retry_after(value: str, now: float) -> float:
     """Seconds to stay away after a 429: what the site asks for, or an hour if it does not say."""
     try:
@@ -328,8 +341,28 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
         return [{"text": "DVRef's data was downloaded less than a day ago" + (f" by {last[1]}" if last[1] else "")
                          + f". It can be downloaded again in about {hours} h.", "error": False}]
     uid = users.user_id()
+    now = time.time()
+    conn = repeater_db.get_connection()
     try:
-        result = dvref.download(keys.get("dvref"), progress)  # a pause DVRef asks for is reported, never retried
+        until = repeater_db.site_paused_until(conn, "dvref")
+    finally:
+        conn.close()
+    if until > now:  # DVRef asked for a pause: no request before it ends
+        return [{"text": f"DVRef asked for a pause. It can be downloaded again after {_clock(until)} "
+                         f"(in {_wait(until - now)}).", "error": True}]
+    try:
+        result = dvref.download(keys.get("dvref"), progress)  # a pause DVRef asks for is kept, never retried
+    except dvref.DvrefPause as e:
+        until = now + _retry_after(e.retry_after, now)
+        conn = repeater_db.get_connection()
+        try:
+            repeater_db.pause_site(conn, "dvref", until)
+        finally:
+            conn.close()
+        text = (f"DVRef says there were too many requests and asked for a pause. It can be downloaded again after "
+                f"{_clock(until)} (in {_wait(until - now)}). Nothing was changed.")
+        _log(uid, "dvref", "", False, text)
+        return [{"text": text, "error": True}]
     except dvref.DvrefError as e:
         _log(uid, "dvref", "", False, f"DVRef: {e}.")
         return [{"text": f"DVRef: {e}.", "error": True}]

@@ -157,3 +157,21 @@ def test_errors_the_user_sees_are_kept_in_the_server_log(site, capsys, monkeypat
     assert any("download dvref: DVRef sent no DMR networks" in l for l in lines)
     assert any(l.endswith("genError: Bad thing [31m") for l in lines)  # one line each, control characters gone
     assert "secret-token" not in log
+
+
+@pytest.mark.parametrize("seconds", ["300", "600"])
+def test_a_pause_dvref_asks_for_is_kept_and_no_request_is_made_before_it_ends(site, seconds, monkeypatch):
+    from codeplug import fetchers
+    client.put("/api/keys/dvref", json={"key": "t"})
+    site.answer = staticmethod(lambda request: httpx.Response(429, headers={"Retry-After": seconds}))
+    first = download()[0]
+    assert first["error"] and "asked for a pause" in first["text"] and len(site.seen) == 1
+    until = client.get("/api/fetch-pauses").json()["dvref"]
+    assert abs(until - (fetchers.time.time() + int(seconds))) < 5
+    site.seen.clear()
+    site.answer = staticmethod(lambda request: httpx.Response(200, json=NETWORKS))
+    again = download()[0]
+    assert again["error"] and "can be downloaded again after" in again["text"] and site.seen == []  # nothing sent
+    later = fetchers.time.time() + int(seconds) + 1
+    monkeypatch.setattr(fetchers.time, "time", lambda: later)
+    assert not download()[0]["error"] and site.seen  # after the pause it works

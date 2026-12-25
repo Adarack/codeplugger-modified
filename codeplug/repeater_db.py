@@ -159,6 +159,8 @@ CREATE TABLE IF NOT EXISTS nedecn_repeaters (
 
 CREATE TABLE IF NOT EXISTS repeaterbook_requests (requested_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS repeaterbook_pause (id INTEGER PRIMARY KEY CHECK (id = 1), until REAL NOT NULL);
+-- A pause another site asked for (HTTP 429 with Retry-After), kept across restarts: no request before it ends.
+CREATE TABLE IF NOT EXISTS site_pause (site TEXT PRIMARY KEY, until REAL NOT NULL);
 
 -- Every download from a site: who asked, and whether something was saved.
 CREATE TABLE IF NOT EXISTS downloads (
@@ -373,6 +375,19 @@ def log_repeaterbook_request(conn: sqlite3.Connection, state: str, now: float) -
 def forget_repeaterbook_request(conn: sqlite3.Connection, state: str, at: float) -> None:
     with conn:
         conn.execute("DELETE FROM repeaterbook_requests WHERE state = ? AND requested_at = ?", (state, at))
+
+
+def pause_site(conn: sqlite3.Connection, site: str, until: float) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO site_pause (site, until) VALUES (?, ?)", (site, until))
+
+
+def site_paused_until(conn: sqlite3.Connection, site: str) -> float:
+    if site == "repeaterbook":
+        row = conn.execute("SELECT until FROM repeaterbook_pause").fetchone()
+    else:
+        row = conn.execute("SELECT until FROM site_pause WHERE site = ?", (site,)).fetchone()
+    return row[0] if row else 0.0
 
 
 def pause_repeaterbook(conn: sqlite3.Connection, until: float) -> None:

@@ -1572,19 +1572,41 @@
     const KEY_STATES = { saved: '(saved)', environment: '(set by the server)', file: '(from an older settings file)' };
     const NEEDS_KEY = new Set(['radioid', 'repeaterbook', 'dvref']);
 
+    let keyStatus = {}, sitePauses = {}, pauseTimer = 0;
+
     function showKeys(status) {
+      keyStatus = status;
       qsa('.source').forEach(el => {
         if (!el.querySelector('.key-state')) return;  // a source without a key, such as NEDECN
-        const from = status[el.dataset.service];
+        const service = el.dataset.service, from = status[service];
         el.querySelector('.key-state').textContent = KEY_STATES[from] || '(none)';
         el.querySelector('[data-act=remove]').classList.toggle('hidden', from !== 'saved');
-        if (NEEDS_KEY.has(el.dataset.service)) {  // a new download needs your own key; saved repeaters do not
-          el.querySelectorAll('[data-act=fetch]').forEach(b => {
+        const until = sitePauses[service] ? new Date(sitePauses[service] * 1000) : null;
+        el.querySelectorAll('[data-act=fetch]').forEach(b => {
+          if (until) {  // the site asked for a pause: no request before it ends
+            b.disabled = true;
+            b.title = `The site asked for a pause. Try again after ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
+          } else if (NEEDS_KEY.has(service)) {  // a new download needs your own key; saved repeaters do not
             b.disabled = !from;
             b.title = from ? '' : 'Save your own key first. Repeaters already downloaded work without one.';
-          });
-        }
+          } else {
+            b.disabled = false; b.title = '';
+          }
+        });
+        let note = el.querySelector('.pause-note');
+        if (until && !note) { note = document.createElement('p'); note.className = 'pause-note muted'; note.setAttribute('role', 'status'); el.querySelector('.row').after(note); }
+        if (note) note.textContent = until ? `Paused: the site asked for a pause. The download can be used again after ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : '';
+        if (note && !until) note.remove();
       });
+    }
+
+    /** Sites that asked for a pause turn their download buttons off until it ends, then on again by themselves. */
+    async function loadPauses() {
+      try { sitePauses = await api('/api/fetch-pauses'); } catch (e) { sitePauses = {}; }
+      showKeys(keyStatus);
+      clearTimeout(pauseTimer);
+      const next = Math.min(...Object.values(sitePauses).map(s => s * 1000 - Date.now()));
+      if (Number.isFinite(next)) pauseTimer = setTimeout(loadPauses, Math.max(1000, next + 1000));
     }
 
     /** A progress bar under the button's row, filled from the server while the download runs. Returns a stop function. */
@@ -1630,6 +1652,7 @@
           try { ({ messages } = await api('/api/fetch/' + service, { method: 'PUT', body })); }
           finally { stop(); }
           messages.forEach(m => say(m.text, m.error));
+          await loadPauses();
           clearResults();
           await loadLists();
           if (service === 'radioid_contacts' && messages.some(m => !m.error)) {
@@ -1640,8 +1663,10 @@
         }
       } catch (e) {
         say(typeof e === 'string' ? e : 'That did not work. Pick at most 10 states and try again.', true);
+        if (act === 'fetch') await loadPauses();  // a refusal may have started a pause
       }
       idle(button, label);
+      showKeys(keyStatus);  // idle() turned the button on: a missing key or a pause turns it off again
     }
     qsa('.source button').forEach(b => { b.onclick = () => sourceAction(b); });
 
@@ -2267,7 +2292,7 @@
     loadMe().catch(() => {});
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     loadFiles().catch(() => fileMessage('Could not read your files.', true));
-    api('/api/keys').then(showKeys).catch(() => {});
+    api('/api/keys').then(showKeys).then(loadPauses).catch(() => {});
     // The lists and files sections stay as they were left: open or closed.
     [['#listsDetails', 'listsOpen'], ['#filesDetails', 'filesOpen']].forEach(([sel, key]) => {
       const box = qs(sel);
