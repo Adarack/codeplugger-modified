@@ -1089,6 +1089,10 @@
             <span class="summary-label">Talkgroups (DMR hotspot)</span>
             <span class="summary-value pending" id="sumHotspot">—</span>
           </div>
+          <div class="summary-row">
+            <span class="summary-label">Other modes (WaveX hotspot)</span>
+            <span class="summary-value pending" id="sumModes">—</span>
+          </div>
 
           <div class="estimate">
             <span>Estimated size</span>
@@ -1235,6 +1239,7 @@
 
     function saveFirmware() {
       showFirmware();
+      updateSummary();  // the other modes count only in the WaveX export
       saveSettings({ firmware: qs('#firmware').value });
     }
     function showFirmware() {
@@ -1727,6 +1732,28 @@
     // show DVRef's reflector lists, loaded the first time their tab is opened.
     // -------------------------------------------------------------------------
     let reflectorLists = null;
+    const reflectorChosen = { nxdn: new Set(), p25: new Set(), ysf: new Set(), m17: new Set() };
+
+    function reflectorCount(kind) {
+      const n = reflectorChosen[kind].size, el = qs('#count-' + kind);
+      if (el) el.textContent = n ? `${n} ticked` : 'None ticked';
+      qs('#modeTab-' + kind).textContent = { nxdn: 'NXDN', p25: 'P25', ysf: 'YSF', m17: 'M17' }[kind] + (n ? ` (${n})` : '');
+      updateSummary();
+    }
+    function tickReflector(cb) {
+      const set = reflectorChosen[cb.dataset.kind];
+      cb.checked ? set.add(cb.value) : set.delete(cb.value);
+      reflectorCount(cb.dataset.kind);
+    }
+    function tickShownReflectors(kind, on) {
+      qsa(`#refl-${kind} tr:not(.filtered-out) .refl-cb`).forEach(cb => { cb.checked = on; on ? reflectorChosen[kind].add(cb.value) : reflectorChosen[kind].delete(cb.value); });
+      reflectorCount(kind);
+    }
+    function chosenReflectors() {
+      const out = {};
+      for (const [kind, set] of Object.entries(reflectorChosen)) if (set.size) out[kind] = [...set];
+      return out;
+    }
 
     function switchModeTab(kind) {
       qsa('.mode-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.id === 'modeTab-' + kind)));
@@ -1755,15 +1782,26 @@
       const id = 'refl-' + pane.dataset.kind;
       pane.innerHTML = `
         <p class="muted mb-1">${rows.length} ${escapeHtml(pane.dataset.what)}, from DVRef${saved ? ' (last downloaded ' + escapeHtml(saved) + ')' : ''}.
-          They aren't added to codeplugs yet: that comes with WaveX channels for this mode.</p>
-        <input type="text" class="tg-search" placeholder="Search by number, name, country or sponsor…"
-               aria-label="Search ${escapeHtml(pane.dataset.kind.toUpperCase())} reflectors" oninput="filterTable('${id}', this.value)">
+          Each one you tick becomes a channel in an "HS ${escapeHtml(pane.dataset.kind.toUpperCase())}" zone on your hotspot
+          frequency, in the <strong>WaveX</strong> export only: Baofeng's own CPS has no ${escapeHtml(pane.dataset.kind.toUpperCase())}.</p>
+        <div class="table-toolbar">
+          <input type="text" class="tg-search" style="flex:1;margin:0" placeholder="Search by number, name, country or sponsor…"
+                 aria-label="Search ${escapeHtml(pane.dataset.kind.toUpperCase())} reflectors" oninput="filterTable('${id}', this.value)">
+          <button class="secondary" onclick="tickShownReflectors('${pane.dataset.kind}', true)">Tick all shown</button>
+          <button class="secondary" onclick="tickShownReflectors('${pane.dataset.kind}', false)">Untick all shown</button>
+          <span class="muted" id="count-${pane.dataset.kind}" role="status"></span>
+        </div>
         <div class="scroll-box"><table class="repeater-table">
-          <thead><tr><th>Number</th><th>Name</th><th>Country</th><th>Sponsor</th></tr></thead>
-          <tbody id="${id}">${rows.map(r => `<tr title="${escapeHtml(r.description)}"><td>${escapeHtml(r.designator)}</td>
+          <thead><tr><th><span class="sr-only">Add</span></th><th>Number</th><th>Name</th><th>Country</th><th>Sponsor</th></tr></thead>
+          <tbody id="${id}">${rows.map(r => `<tr title="${escapeHtml(r.description)}">
+            <td><input type="checkbox" class="refl-cb" data-kind="${pane.dataset.kind}" value="${escapeHtml(r.designator)}"
+                 ${reflectorChosen[pane.dataset.kind].has(r.designator) ? 'checked' : ''} onchange="tickReflector(this)"
+                 aria-label="Add ${escapeHtml(r.designator)} ${escapeHtml(r.name)}"></td>
+            <td>${escapeHtml(r.designator)}</td>
             <td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.country)}</td><td>${escapeHtml(r.sponsor)}</td></tr>`).join('')}</tbody>
         </table></div>
         <p class="muted mt-1">Reflector data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0).</p>`;
+      reflectorCount(pane.dataset.kind);
     }
 
     // -------------------------------------------------------------------------
@@ -2097,6 +2135,9 @@
       set('sumRepeaters', repChecked.length ? `${repChecked.length} of ${repeaterData.length}` : '—', repChecked.length > 0);
       set('sumAnalog',    anaChecked.length ? `${anaChecked.length} of ${analogData.length}` : '—', anaChecked.length > 0);
       set('sumHotspot',   tgChecked || '—', tgChecked > 0);
+      const other = Object.entries(reflectorChosen).filter(([, s]) => s.size).map(([k, s]) => `${s.size} ${k.toUpperCase()}`);
+      set('sumModes', other.length ? other.join(', ') + (qs('#firmware').value === 'wavex' ? '' : ' (WaveX only)') : '—',
+          other.length > 0 && qs('#firmware').value === 'wavex');
 
       // Channel estimate: one per talkgroup plus a disconnect channel per zone.
       // Approximate, but it warns you before download if you are near the
@@ -2181,6 +2222,7 @@
           wavex_add_dmr_contacts: qs('#wavexAddContacts').checked,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
+          reflectors: chosenReflectors(),
           selected_analog: getSelectedAnalog(),
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           power: qs('#power').value,

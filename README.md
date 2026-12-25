@@ -165,7 +165,10 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 5. Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
 6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, dPMR, YSF, M17,
    D-STAR). On the **DMR** tab, pick hotspot talkgroups from the catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox. The NXDN, P25, YSF and M17 tabs list
-   DVRef's reflectors once downloaded; they aren't added to codeplugs yet. There is no dPMR or D-STAR list yet.
+   DVRef's reflectors once downloaded: each one you tick becomes a hotspot channel in an "HS NXDN", "HS P25",
+   "HS YSF" or "HS M17" zone, in the WaveX export only (Baofeng's CPS has no such modes). On P25 and NXDN the channel's
+   talk group is the reflector's number; a YSF room and an M17 reflector are WaveX 1.7 channel settings. There is no
+   dPMR or D-STAR list yet.
 7. Set TX power and hotspot frequency
 8. Agree to the disclaimer, type your initials, click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
 
