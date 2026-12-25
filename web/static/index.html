@@ -1026,12 +1026,13 @@
             </select>
           </div>
           <div>
-            <label for="hsFreq">Hotspot frequency (MHz)</label>
+            <label for="hsFreq">Radio receives on: the hotspot's TX frequency (MHz)</label>
             <input type="text" id="hsFreq" value="433.550" inputmode="decimal" aria-describedby="hsFreqNote">
-            <label for="hsTxFreq" style="display:block;margin-top:.5rem">Hotspot input, for a duplex hotspot (MHz)</label>
-            <input type="text" id="hsTxFreq" value="" inputmode="decimal" placeholder="Blank: simplex" aria-describedby="hsFreqNote">
-            <p class="muted" style="margin:.3rem 0 0;font-size:.8rem" id="hsFreqNote">A duplex hotspot works like a repeater: your radio
-              listens on its frequency (its TX) and transmits on its input (its RX). Hotspot channels are always Low power.</p>
+            <label for="hsTxFreq" style="display:block;margin-top:.5rem">Radio transmits on: the hotspot's RX frequency (MHz)</label>
+            <input type="text" id="hsTxFreq" value="" inputmode="decimal" placeholder="Blank: simplex, the same frequency" aria-describedby="hsFreqNote">
+            <p class="muted" style="margin:.3rem 0 0;font-size:.8rem" id="hsFreqNote">Copy them from the hotspot's settings: in WPSD,
+              its TX frequency goes in the first box and its RX frequency in the second. A duplex hotspot works like a repeater;
+              leave the second box blank for a simplex hotspot. Hotspot channels are always Low power.</p>
           </div>
         </div>
         <label><input type="checkbox" id="includeContacts" disabled> Include my saved contacts for the states in step 2</label>
