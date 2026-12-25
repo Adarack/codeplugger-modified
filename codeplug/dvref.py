@@ -33,6 +33,14 @@ class DvrefError(Exception):
     """A problem worded for the user."""
 
 
+class DvrefPause(Exception):
+    """DVRef answered 429: too many requests. retry_after is its Retry-After header, as sent."""
+
+    def __init__(self, retry_after: str):
+        super().__init__("DVRef asked for a pause")
+        self.retry_after = retry_after
+
+
 def network_key(name: str) -> str:
     """
     How a DVRef network is matched to a repeater's network: by the label on talkgroup names (BM, DM, NE ...),
@@ -99,6 +107,8 @@ class _Client:
                                                     "Accept": "application/json"})
         if resp.is_redirect:
             raise DvrefError("DVRef answered with a redirect, so the request was stopped")
+        if resp.status_code == 429:  # however long DVRef asks for: 300 s, 600 s ...
+            raise DvrefPause(resp.headers.get("Retry-After", ""))
         resp.raise_for_status()
         return resp.json()
 
