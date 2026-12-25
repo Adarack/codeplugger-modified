@@ -35,7 +35,8 @@ def main():
     parser.add_argument("--max",      type=int, default=25,    help="Max repeaters to include")
     parser.add_argument("--power",    type=str, default="High", choices=["High", "Middle", "Low"])
     parser.add_argument("--hotspot",  action="store_true",     help="Include a hotspot zone")
-    parser.add_argument("--hs-freq",  type=float, default=433.550, help="Hotspot simplex frequency (default 433.550)")
+    parser.add_argument("--hs-freq",  type=float, default=433.550, help="Hotspot frequency, or its output on a duplex hotspot (default 433.550)")
+    parser.add_argument("--hs-tx-freq", type=float, default=0.0, help="A duplex hotspot's input, where the radio transmits (default: simplex)")
     parser.add_argument("--hs-tgs",   type=int, nargs="+", default=[],
                         help="Hotspot talkgroup IDs (e.g. 91 93 3117 9 310 312)")
     parser.add_argument("--list-hs-tgs", action="store_true", help="List available hotspot TGs and exit")
@@ -207,6 +208,7 @@ def main():
         tx_power=args.power,
         include_hotspot=args.hotspot,
         hotspot_freq=args.hs_freq,
+        hotspot_tx_freq=args.hs_tx_freq,
         hotspot_talkgroup_ids=args.hs_tgs,
     )
 

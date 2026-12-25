@@ -268,3 +268,32 @@ def test_m17_names_follow_wavex_alphabet():
     assert csv_export._b40("M17-USA") and csv_export._b40("URF001")
     assert csv_export._b40("M17-TOOLONG") == 0 and csv_export._b40("M17_X") == 0
     assert csv_export.wavex_mode_record("p25", {"designator": 70000, "name": "too big"}, 433_550_000) is None
+
+
+def test_a_duplex_hotspot_is_programmed_like_a_repeater(client):
+    """WPSD's duplex hotspot sends on 439.755 and listens on 434.755: the radio listens on the first, sends on the
+    second, in every hotspot channel (catalog, manual, disconnect and the WaveX reflector channels)."""
+    resp, zf = generate(client, hotspot_freq=439.755, hotspot_tx_freq=434.755)
+    zones = {r["Zone Name"]: r for r in rows(zf, "zones.csv")}
+    hs = [z for z in zones if z.startswith("HS")]
+    assert hs
+    names = {n for z in hs for n in zones[z]["Channel Members"].split("|") if n}
+    chans = [r for r in rows(zf, "channels.csv") if r["Channel Name"] in names]
+    assert chans and any(r["Channel Name"] == "Custom TG" for r in chans)
+    for r in chans:
+        assert (r["RX Frequency[MHz]"], r["TX Frequency[MHz]"]) == ("439.75500", "434.75500"), r["Channel Name"]
+
+    with patch("codeplug.repeater_db.dvref_reflectors", return_value=SAVED_REFLECTORS):
+        resp, zf = generate(client, firmware="wavex", wavex_project=project(), reflectors={"ysf": ["00006"]},
+                            hotspot_freq=439.755, hotspot_tx_freq=434.755)
+    out = json.loads(zf.read("wavex_project.json"))
+    ysf, = [out["records"][i] for z in out["zones"] if z["name"] == "HS YSF" for i in z["members"]]
+    assert (ysf["rx"], ysf["tx"]) == (439_755_000, 434_755_000)
+    assert "439.7550 MHz (transmitting on 434.7550)" in zf.read("README.txt").decode()
+
+
+def test_a_blank_hotspot_input_stays_simplex(client):
+    resp, zf = generate(client, hotspot_tx_freq=0)
+    chans = {r["Channel Name"]: r for r in rows(zf, "channels.csv")}
+    assert chans["Custom TG"]["RX Frequency[MHz]"] == chans["Custom TG"]["TX Frequency[MHz]"] == "433.55000"
+    assert client.post("/api/generate", json={**REQUEST, "hotspot_tx_freq": -1}).status_code == 422

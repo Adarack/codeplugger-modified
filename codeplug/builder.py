@@ -483,8 +483,8 @@ class CodeplugBuilder:
 
     def _build_hotspot_zone(self) -> None:
         """Add a Hotspot zone using the user-selected talkgroups."""
-        rx_freq = self.req.hotspot_freq
-        tx_freq = self.req.hotspot_freq  # hotspot is simplex
+        rx_freq = self.req.hotspot_freq  # a duplex hotspot works like a repeater: listen on its output,
+        tx_freq = self.req.hotspot_tx    # transmit on its input (the same frequency on a simplex hotspot)
 
         contact_names: list[str] = []
         channel_names: list[str] = []

@@ -1027,8 +1027,11 @@
           </div>
           <div>
             <label for="hsFreq">Hotspot frequency (MHz)</label>
-            <input type="text" id="hsFreq" value="433.550" inputmode="decimal">
-            <p class="muted" style="margin:.3rem 0 0;font-size:.8rem">Hotspot channels are always Low power.</p>
+            <input type="text" id="hsFreq" value="433.550" inputmode="decimal" aria-describedby="hsFreqNote">
+            <label for="hsTxFreq" style="display:block;margin-top:.5rem">Hotspot input, for a duplex hotspot (MHz)</label>
+            <input type="text" id="hsTxFreq" value="" inputmode="decimal" placeholder="Blank: simplex" aria-describedby="hsFreqNote">
+            <p class="muted" style="margin:.3rem 0 0;font-size:.8rem" id="hsFreqNote">A duplex hotspot works like a repeater: your radio
+              listens on its frequency (its TX) and transmits on its input (its RX). Hotspot channels are always Low power.</p>
           </div>
         </div>
         <label><input type="checkbox" id="includeContacts" disabled> Include my saved contacts for the states in step 2</label>
@@ -1765,7 +1768,7 @@
       else if (el.classList.contains('rep-cb') || el.classList.contains('analog-cb')) noteRow(el);
       if (el.closest('main') && !el.closest('#agreeBox, #initials')) saveSelectionsSoon();
     });
-    document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq')) saveSelectionsSoon(); });
+    document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq, #hsTxFreq')) saveSelectionsSoon(); });
 
     function collectSelections() {
       return {
@@ -1777,6 +1780,7 @@
         analog: Object.fromEntries(analogChoice),
         power: qs('#power').value,
         hotspot_freq: qs('#hsFreq').value.trim(),
+        hotspot_tx_freq: qs('#hsTxFreq').value.trim(),
         export: qs('#exportMode').value,
         include_contacts: qs('#includeContacts').checked,
         continents: savedPicks.continents || pickedContinents('#includeContinents'),
@@ -1804,6 +1808,7 @@
       for (const [k, v] of Object.entries(s.analog || {})) analogChoice.set(k, !!v);
       if (['High', 'Middle', 'Low'].includes(s.power)) qs('#power').value = s.power;
       if (s.hotspot_freq) qs('#hsFreq').value = s.hotspot_freq;
+      if (typeof s.hotspot_tx_freq === 'string') qs('#hsTxFreq').value = s.hotspot_tx_freq;
       if (['both', 'digital', 'analog'].includes(s.export)) qs('#exportMode').value = s.export;
       if (typeof s.include_contacts === 'boolean') qs('#includeContacts').checked = s.include_contacts;
       if (typeof s.wavex_add_contacts === 'boolean') qs('#wavexAddContacts').checked = s.wavex_add_contacts;
@@ -2314,6 +2319,7 @@
           reflectors: chosenReflectors(),
           selected_analog: getSelectedAnalog(),
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
+          hotspot_tx_freq: parseFloat(qs('#hsTxFreq').value) || 0,
           power: qs('#power').value,
           initials: qs('#initials').value.trim().toUpperCase(),
           name_length: nameLength(),
