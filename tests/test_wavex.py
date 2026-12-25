@@ -208,12 +208,23 @@ def test_address_book_becomes_a_radioid_list():
     assert "Import wavex_dmr_ids.csv" in zf.read("README.txt").decode()
 
 
-def test_readmes_credit_this_project_and_the_original(client):
-    for firmware in ("factory", "wavex"):
-        _, zf = wavex(client) if firmware == "wavex" else generate(client)
-        credits = zf.read("README.txt").decode().split("\nCREDITS\n", 1)[1]
-        assert "https://github.com/Adarack/codeplugger-modified" in credits
-        assert "https://github.com/jimdawdy-hub/codeplugger" in credits and "KQ9I" in credits
+def test_readmes_credit_this_project_the_original_and_every_source(client):
     plug = Codeplug(contacts=[], rx_groups=[], channels=[], zones=[])
-    readme = zipfile.ZipFile(io.BytesIO(csv_export.write_wavex_zip(plug, project()))).read("README.txt").decode()
-    assert readme.count("CREDITS") == 1 and "codeplugger-modified" in readme and "RepeaterBook" not in readme
+    readmes = [zipfile.ZipFile(io.BytesIO(csv_export.write_wavex_zip(plug, project()))).read("README.txt").decode(),
+               zipfile.ZipFile(io.BytesIO(csv_export.write_zip(plug))).read("README.txt").decode(),
+               wavex(client)[1].read("README.txt").decode(), generate(client)[1].read("README.txt").decode()]
+    for readme in readmes:  # every source, used or not
+        assert readme.count("\nCREDITS\n") == 1
+        credits = readme.split("\nCREDITS\n", 1)[1]
+        for link in ("https://github.com/Adarack/codeplugger-modified", "https://github.com/jimdawdy-hub/codeplugger",
+                     "https://radioid.net/", "https://www.repeaterbook.com/", "https://nedecn.org/",
+                     "https://brandmeister.network/", "https://www.census.gov/"):
+            assert link in credits, link
+
+
+def test_every_download_the_app_offers_has_a_credit():
+    """A new data source must be credited: add it to csv_export.DATA_CREDITS."""
+    from web.app import _DOWNLOADS
+    for service in _DOWNLOADS:
+        assert service.split("_")[0] in csv_export.DATA_CREDITS, service
+    assert "census" in csv_export.DATA_CREDITS  # town locations, codeplug/places.py

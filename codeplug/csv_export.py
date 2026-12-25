@@ -261,16 +261,6 @@ def write_zones_csv(codeplug: Codeplug) -> str:
     return buf.getvalue()
 
 
-REPEATERBOOK_CREDIT = """
-
-
-CREDITS
--------
-Analog repeaters: Data courtesy of RepeaterBook.com.
-https://www.repeaterbook.com/
-"""
-
-
 def _left_out(codeplug: Codeplug, limit: int) -> str:
     """A README line when more people were chosen than the radio holds."""
     if not codeplug.address_book_left_out:
@@ -434,26 +424,26 @@ Based on CODEPLUGGER by James Dawdy, KQ9I:
 https://github.com/jimdawdy-hub/codeplugger
 """
 
-
-def _with_credits(readme: str, credit_repeaterbook: bool, credit_nedecn: bool) -> str:
-    """The README with its CREDITS section: this app and the original, then the data sources used."""
-    readme = readme.rstrip("\n") + "\n\n\nCREDITS\n-------\n" + APP_CREDIT.lstrip("\n")
-    if credit_repeaterbook:
-        readme = readme.rstrip("\n") + "\n\n" + REPEATERBOOK_CREDIT.split("-------\n", 1)[1]
-    if credit_nedecn:
-        readme = readme.rstrip("\n") + "\n" + NEDECN_CREDIT
-    return readme
-
-
-NEDECN_CREDIT = """
-NEDECN repeaters and talkgroups: from the New England Digital Emergency
-Communications Network's repeater list and repeater pages.
-https://nedecn.org/
-"""
+# Every source of data the app uses, credited in every README whether this codeplug used it or not.
+# A new source must be added here: tests/test_wavex.py checks each download the app offers has one.
+DATA_CREDITS = {
+    "radioid": "DMR repeaters and DMR ID contacts: RadioID.net.\nhttps://radioid.net/",
+    "repeaterbook": "Analog repeaters: Data courtesy of RepeaterBook.com.\nhttps://www.repeaterbook.com/",
+    "nedecn": "NEDECN repeaters and talkgroups: from the New England Digital Emergency\n"
+              "Communications Network's repeater list and repeater pages.\nhttps://nedecn.org/",
+    "brandmeister": "Talkgroup names and hotspot talkgroups: BrandMeister.\nhttps://brandmeister.network/",
+    "census": "Town locations for distances: US Census Bureau Gazetteer files.\n"
+              "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html",
+}
 
 
-def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: str = "",
-              credit_nedecn: bool = False) -> bytes:
+def _with_credits(readme: str) -> str:
+    """The README with its CREDITS section: this app and the original, then every data source."""
+    parts = [APP_CREDIT.strip("\n"), *DATA_CREDITS.values()]
+    return readme.rstrip("\n") + "\n\n\nCREDITS\n-------\n" + "\n\n".join(parts) + "\n"
+
+
+def write_zip(codeplug: Codeplug, generated: str = "") -> bytes:
     """Return a ZIP archive containing the CSV files plus a README, dated when generated is given."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -461,7 +451,7 @@ def write_zip(codeplug: Codeplug, credit_repeaterbook: bool = False, generated: 
         if generated:
             first, _, rest = readme.partition("\n")
             readme = f"{first}\nGenerated {generated}\n{rest}"
-        readme = _with_credits(readme, credit_repeaterbook, credit_nedecn)
+        readme = _with_credits(readme)
         zf.writestr("README.txt", readme)
         for fname, content in build_file_map(codeplug).items():
             zf.writestr(fname, content)
@@ -759,13 +749,13 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
 
 
 def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
-                    credit_repeaterbook: bool = False, generated: str = "", credit_nedecn: bool = False) -> bytes:
+                    generated: str = "") -> bytes:
     """The user's WaveX project with this codeplug in it, the DMR ID list and a README, with the factory credits."""
     out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10])
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_wavex_readme(codeplug, out, notes, generated)
-        readme = _with_credits(readme, credit_repeaterbook, credit_nedecn)
+        readme = _with_credits(readme)
         zf.writestr("README.txt", readme)
         zf.writestr(WAVEX_PROJECT_FILE, json.dumps(out, indent=1, ensure_ascii=False))
         if codeplug.address_book:

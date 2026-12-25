@@ -1386,8 +1386,7 @@ def generate(req: GenerateRequest):
     else:
         write = csv_export.write_zip
     zip_bytes = write(
-        codeplug, credit_repeaterbook=any(ar.from_repeaterbook for ar in req.selected_analog),
-        generated=now.strftime("%Y-%m-%d %H:%M"), credit_nedecn=any(r.nedecn == "listed" for r in repeaters))
+        codeplug, generated=now.strftime("%Y-%m-%d %H:%M"))
 
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"

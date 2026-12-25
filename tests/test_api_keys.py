@@ -493,7 +493,7 @@ def test_repeaterbook_data_is_credited_in_results_and_codeplug(site):
             "use_uploaded": True, "selected_repeaters": [], "hotspot_tg_ids": [], "initials": "ZZ", "selected_analog": [chosen]})
         assert r.status_code == 200, r.text
         readme = zipfile.ZipFile(io.BytesIO(r.content)).read("README.txt").decode()
-        assert ("Data courtesy of RepeaterBook.com" in readme) == chosen["from_repeaterbook"]
+        assert "Data courtesy of RepeaterBook.com" in readme  # every README credits every source
 
 
 # --- BrandMeister without a key ---
