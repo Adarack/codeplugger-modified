@@ -211,3 +211,24 @@ def test_clashing_state_names_use_codes():
 def test_hotspot_full_name_rules(tg_id, bm_name, name):
     from codeplug.builder import make_hotspot_full_name
     assert make_hotspot_full_name(tg_id, bm_name, 16) == name
+
+
+@pytest.mark.parametrize("tg, name, width, expected", [
+    (31285, "NorthEast MS", 14, "HS NE MS"), (31493, "Northeast Utah", 14, "HS NE Utah"),
+    (31124, "South-East-Florida", 14, "HS SE Florida"), (31124, "South-East-Florida", 12, "HS SE FL"),
+    (31167, "Southeastern Idaho", 14, "HS SE Idaho"), (31225, "Southeast Louisiana", 14, "HS SE LA"),
+    (31393, "SouthEast Ohio", 14, "HS SE Ohio"), (2351, "North West England", 14, "HS NW England"),
+])
+def test_regions_keep_what_tells_them_apart(tg, name, width, expected):
+    from codeplug.builder import make_hotspot_full_name
+    assert make_hotspot_full_name(tg, name, width) == expected
+
+
+def test_names_differing_only_in_capitals_are_kept_apart():
+    from codeplug.builder import CodeplugBuilder
+    from codeplug.models import CodeplugRequest
+    req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=14,
+                          hotspot_talkgroup_ids=[1111, 2222])
+    plug = CodeplugBuilder(req, bm_talkgroups={1111: "Ozark", 2222: "OZARK"}).build([])
+    names = [c.name for c in plug.contacts if c.dmr_id in (1111, 2222)]
+    assert len({n.casefold() for n in names}) == 2, names

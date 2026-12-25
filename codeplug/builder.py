@@ -187,6 +187,15 @@ def _code_states(text: str) -> str:
     return text
 
 
+_COMPASS = re.compile(r"\b(north|south)[\s-]*(east|west)(?:ern)?\b-?", re.I)
+
+
+def _code_compass(text: str) -> str:
+    """ "Northeast Utah" gives "NE Utah"; "South-East-Florida" and "Southeastern Idaho" give "SE ..."."""
+    text = _COMPASS.sub(lambda m: f"{m[1][0]}{m[2][0]} ".upper(), text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _fit_words(words: list[str], width: int) -> tuple[str, bool]:
     """ "HS" and as many whole words as fit; True when all of them did."""
     name, used = "HS", 0
@@ -215,12 +224,21 @@ def make_hotspot_full_name(tg_id: int, description: str, width: int = MAX_NAME_L
     if not words:
         return make_contact_name("HS", tg_id, "", width)
     name, whole = _fit_words(words, width)
-    if not whole and str(tg_id).startswith("31"):
-        coded = _code_states(" ".join(words))
-        if coded != " ".join(words):
-            name, _ = _fit_words(coded.split(), width)
-            if len(name) <= 5:  # only "HS NH" fits
-                return make_contact_name("HS", tg_id, description, width)
+    joined = " ".join(words)
+    us = str(tg_id).startswith("31")
+    if not whole:
+        # Shorter forms, until one fits whole: "NorthEast MS" and "Northeast Utah" must not both be "HS Northeast"
+        tries = [_code_compass(joined)] + ([_code_states(joined), _code_states(_code_compass(joined))] if us else [])
+        for coded in dict.fromkeys(t for t in tries if t != joined):
+            shorter, fits = _fit_words(coded.split(), width)
+            if fits and len(shorter) > 5:  # a bare "HS NH" gets its number below
+                return shorter
+        if us:
+            coded = _code_states(joined)
+            if coded != joined:
+                name, _ = _fit_words(coded.split(), width)
+                if len(name) <= 5:  # only "HS NH" fits
+                    return make_contact_name("HS", tg_id, description, width)
     return name if name != "HS" else f"HS {words[0]}"[:width]
 
 
@@ -295,7 +313,8 @@ class CodeplugBuilder:
         if (prefix, tg_id) in self._names:  # one name per network and number, however lists spell it
             return self._names[(prefix, tg_id)]
         name = name or make_contact_name(prefix, tg_id, desc, self.width, own_name)
-        taken = self._contacts.get(name)
+        # Names differing only in capitals count as taken: radios and WaveX tell them apart badly
+        taken = next((c for c in self._contacts.values() if c.name.casefold() == name.casefold()), None)
         if taken is not None and taken.dmr_id != tg_id:
             # "HS JOTA" is taken by another talkgroup: add the number, shortening the name to make room
             number = f" {tg_id}"
@@ -306,7 +325,8 @@ class CodeplugBuilder:
             if cut == prefix:  # one long word: cut inside it
                 cut = name[:room]
             longer = cut.rstrip() + number
-            name = longer if longer not in self._contacts and len(longer) > len(prefix) + len(number) \
+            free = longer.casefold() not in {n.casefold() for n in self._contacts}
+            name = longer if free and len(longer) > len(prefix) + len(number) \
                 else f"{prefix}{number}"[:self.width]
         self._names[(prefix, tg_id)] = name
         return name
