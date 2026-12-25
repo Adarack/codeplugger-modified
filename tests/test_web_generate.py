@@ -90,7 +90,7 @@ def test_web_generate_dmr_id_referential_integrity(client):
 
     channel_names = {c["Channel Name"] for c in channel_rows}
     # Check that hotspot and manual channels are present
-    assert any("HS" in name for name in channel_names)
+    assert any(name.startswith("BM ") for name in channel_names)  # hotspot channels carry their network
     assert "Custom TG" in channel_names
     assert "W9TET Analog" in channel_names
 
