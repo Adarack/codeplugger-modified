@@ -64,8 +64,9 @@ Then open <http://localhost:8000>. There is no login, so it only listens on this
 To update later: `docker compose pull && docker compose up -d`.
 
 The [`docker-compose.yml`](docker-compose.yml) in this repository lists every setting the app has (sign-in, Authentik,
-time zone, data folder, secret, API keys), commented out; copy the ones you need. From a clone of the repository,
-`docker compose up -d --build` builds the image from the source instead.
+time zone, data folder, secret, API keys), commented out; copy the ones you need. It uses the same published image. To
+build the image from a clone of the repository instead, switch to the two commented `build` lines at its top and run
+`docker compose up -d --build`.
 
 The image contains no repeater data. Your database is kept in the Compose volume.
 Downloading repeater lists needs internet access. Searching them does not.
