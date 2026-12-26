@@ -1,17 +1,67 @@
+# CodePlugger Modified: every setting the app knows. Lines starting with # are optional; uncomment the ones you need.
+# Start it with:  docker compose up -d --build     (or, with the published image, docker compose up -d)
+# See README.md: "Optional: sign-in and several users" and "Optional: behind Authentik".
+
 services:
   codeplugger-modified:
+    # Build from this folder...
     build: .
     image: codeplugger-modified:latest
+    # ...or use the published image instead (comment out "build: ." and the image line above):
+    # image: ghcr.io/adarack/codeplugger-modified:latest
     container_name: codeplugger-modified
-    ports:
-      - "127.0.0.1:8000:8000"  # sign-in is off by default, so only this computer
-    # environment:
-    #   - CODEPLUGGER_AUTH=local   # the app's own sign-in; then other computers may reach it (see README)
-    volumes:
-      # The repeater database (codeplugger/repeaters.db) and the BrandMeister
-      # caches live under $HOME/.config. Keep them in a volume.
-      - codeplugger-modified-data:/home/codeplugger/.config
     restart: unless-stopped
+
+    ports:
+      # Sign-in is off by default, so the app listens only on this computer.
+      - "127.0.0.1:8000:8000"
+      # With sign-in on (CODEPLUGGER_AUTH below), other computers may reach it instead:
+      # - "8000:8000"
+
+    # The image runs as its own unprivileged user (uid 10001). To run as a host folder's owner instead, such as
+    # Unraid's nobody:users, set the user, point HOME at a folder it can write, and mount the data under it:
+    # user: "99:100"      # with  - HOME=/config  below, and the volume  - /mnt/user/appdata/codeplugger-modified:/config/.config
+
+    environment:
+      - TZ=UTC            # your time zone, e.g. America/New_York: the times shown for downloads use it
+      # - HOME=/config      # only with a different user: above
+
+      # --- Sign-in ---------------------------------------------------------------------------------------------------
+      # none (default): one account, no sign-in; keep it on this computer or your own network.
+      # local: the app's own sign-in form; admins add accounts. The first setup code is printed to the log.
+      # proxy: trust the sign-in Authentik (through Traefik) does in front of the app.  proxy+local: both.
+      # - CODEPLUGGER_AUTH=local
+
+      # Only with proxy or proxy+local:
+      # - CODEPLUGGER_TRUSTED_PROXIES=172.20.0.0/16          # Traefik's address or network, as the app sees it (comma-separated)
+      # - CODEPLUGGER_PROXY_SECRET=change-me-to-a-long-random-value   # openssl rand -hex 32; Traefik adds it as X-CodePlugger-Proxy-Secret
+      # - CODEPLUGGER_ADMIN_GROUP=codeplugger-admins          # Authentik group whose members are admins here (this is the default)
+      # - CODEPLUGGER_USER_GROUP=codeplugger-users            # only this group (or the admin group) gets an account
+      # - CODEPLUGGER_LOGOUT_URL=https://codeplugger.example.org/outpost.goauthentik.io/sign_out
+
+      # --- Data and secrets ------------------------------------------------------------------------------------------
+      # Where the database, saved files and caches are kept. Default: $HOME/.config/codeplugger (the volume below).
+      # - CODEPLUGGER_DATA=/home/codeplugger/.config/codeplugger
+      # The key that encrypts saved API keys (a Fernet key). Default: secret.key in the data folder, made on first use.
+      # Keep it with your backups. Make one with:
+      #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+      # - CODEPLUGGER_SECRET=
+
+      # --- API keys from the environment (only with sign-in off; they win over keys saved on the page) -----------------
+      # Usually you enter these on the page under "Data downloads" instead.
+      # - RADIOID_API_KEY=
+      # - REPEATERBOOK_API_TOKEN=
+      # - BM_API_KEY=                  # optional: BrandMeister's lists are public
+      # - DVREF_API_TOKEN=
+      # - WPSD_API_TOKEN=              # your own WPSD hotspot, for "Read hotspot settings"
+
+    volumes:
+      # The repeater database, saved files, secret.key and the caches live under $HOME/.config. Keep them in a volume...
+      - codeplugger-modified-data:/home/codeplugger/.config
+      # ...or in a host folder (it must belong to the user above):
+      # - ./data:/home/codeplugger/.config
+
+    # Health is checked by the image itself (GET /api/health every 30 s).
 
 volumes:
   codeplugger-modified-data:

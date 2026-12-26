@@ -6,14 +6,29 @@
 This copy contains no repeater or talkgroup data. Those files were removed, including from its Git history; see
 [Your own data](#your-own-data).
 
-Analog repeaters that you download or export from RepeaterBook: **Data courtesy of
-[RepeaterBook.com](https://www.repeaterbook.com/)**. This project is not affiliated with or endorsed by RepeaterBook.
+Automatic codeplug generation for the **Baofeng DM-32UV** (DMR and analog), from repeater, talkgroup and reflector
+lists that you download or upload yourself.
 
-Automatic codeplug generation for the **Baofeng DM-32UV** DMR radio.
+**Firmware supported**, chosen in step 2:
 
-Pulls repeater data from RadioID, BrandMeister, and a local database that you
-fill yourself. Produces
-CSV files ready to import into the DM-32UV CPS programming software.
+| Firmware | What you get | Modes in the codeplug |
+|---|---|---|
+| **Baofeng factory firmware** | CSV files for Baofeng's DM-32UV CPS (import order in the ZIP's README) | Analog (FM) and DMR |
+| **[WaveX](https://wavexradio.com/dm32/)** (custom firmware, 1.4.1 or newer; 1.7+ for the per-mode settings) | Your own WaveX project with the codeplug put in, for the [WaveX CPS](https://wavexradio.com/dm32/cps) | FM, DMR, and P25, NXDN, System Fusion, D-STAR and M17 repeaters and hotspot reflectors |
+| **[RadioFoundry](https://radiofoundry.org/)** (open-source firmware) | A qdmr `codeplug.yaml` for the RadioFoundry Codeplug Editor | FM, DMR, and P25 and NXDN hotspot reflectors |
+
+See [WaveX firmware](#wavex-firmware) and [RadioFoundry firmware](#radiofoundry-firmware) for each export.
+
+**Repeaters from RepeaterBook: Data courtesy of [RepeaterBook.com](https://www.repeaterbook.com/).** This project is not
+affiliated with or endorsed by RepeaterBook. With your own RepeaterBook token, *Download repeaters* fetches every repeater
+RepeaterBook lists for a state (FM, DMR, P25, NXDN, System Fusion, D-STAR and M17) with its details: tones, use,
+operational status, landmark, notes, EmComm and linked nodes. RepeaterBook is the first source for what it lists
+(frequencies, offset, color code, town and location); RadioID adds DMR networks and talkgroups. Downloads are limited by
+RepeaterBook's terms (10 a day, one a state a day) and deleted after 24 hours; channels in codeplugs you made, and kept in
+My files, stay. You can also upload a CSV exported from RepeaterBook's website for analog repeaters.
+
+Other sources: RadioID (DMR, P25, NXDN and D-STAR repeaters, IDs and contacts), BrandMeister, NEDECN, DVRef, TGIF,
+FreeSTAR, DSTARInfo and your own WPSD hotspot; see [Credits and Data Sources](#credits-and-data-sources).
 
 Runs as a **Docker container**, **from source**, or as a **command-line tool**.
 
@@ -26,6 +41,9 @@ docker compose up -d --build
 ```
 
 Then open <http://localhost:8000>. There is no login, so it only listens on this computer.
+
+`docker-compose.yml` lists every setting the app has (sign-in, Authentik, time zone, data folder, secret, API keys,
+the published image instead of a local build), commented out; uncomment the ones you need.
 
 The image contains no repeater data. Your database is kept in the Compose volume.
 Downloading repeater lists needs internet access. Searching them does not.
