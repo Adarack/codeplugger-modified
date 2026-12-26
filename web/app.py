@@ -868,6 +868,13 @@ def search_digital(req: SearchAnalogRequest):
                                  ("RadioID", repeater_db.radioid_digital_in(conn, st))):
                 rows = [{**r, "where": (r["mode"], r["callsign"].upper(), round(r["rx_freq"], 3), r["state"].lower()),
                          "town": (r["city"] or "").strip().lower()} for r in rows if r["mode"] != "DMR"]  # DMR: own list
+                same_row, kept = set(), []   # a list can name one repeater twice (RadioID under two IDs): once is enough
+                for r in rows:
+                    exact = (r["where"], r["town"], round(r["tx_freq"], 3), json.dumps(r["settings"], sort_keys=True))
+                    if exact not in same_row:
+                        same_row.add(exact)
+                        kept.append(r)
+                rows = kept
                 left = []
                 for same_town in (True, False):   # same-town pairs first, so another site can't take a row's match
                     for row in (rows if same_town else left):

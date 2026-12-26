@@ -892,7 +892,8 @@ def test_one_callsign_at_two_sites_on_one_frequency_is_kept_twice(site):
     # RadioID lists KB1KVD on 146.49 in two towns; RepeaterBook lists the Rehoboth one, without its RAN
     nxdn = lambda city, ran: {"callsign": "KB1KVD", "city": city, "state": "Vermont", "country": "United States",
                               "frequency": "146.49000", "offset": "-1.5", "ran": ran, "status": "ACTIVE"}
-    site.answer = files(radioid(), other={"nxdn_repeaters.json": [nxdn("Rehoboth", 2), nxdn("Newton", 1)]})
+    # ... and Newton twice, under two IDs, as RadioID really does: shown once
+    site.answer = files(radioid(), other={"nxdn_repeaters.json": [nxdn("Rehoboth", 2), nxdn("Newton", 1), nxdn("Newton", 1)]})
     fetch("radioid")
     conn = repeater_db.get_connection()
     try:
