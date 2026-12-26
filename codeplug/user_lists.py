@@ -93,8 +93,48 @@ def _tone(value) -> str | None:
 
 def repeaterbook_api_row(r: dict, state: str) -> dict | None:
     """One result from the RepeaterBook export API."""
-    return _analog(r.get("Frequency"), r.get("Input Freq"), r.get("Callsign"), r.get("Nearest City"),
-                   state, r.get("Country"), _tone(r.get("PL")), r.get("Lat"), r.get("Long"))
+    row = _analog(r.get("Frequency"), r.get("Input Freq"), r.get("Callsign"), r.get("Nearest City"),
+                  state, r.get("Country"), _tone(r.get("PL")), r.get("Lat"), r.get("Long"))
+    if row:
+        row["details"] = repeaterbook_details(r)
+    return row
+
+
+# The rest of what RepeaterBook lists for a repeater, kept only because CodePlugger shows or uses each of these (its
+# terms allow the minimum the workflow needs) and deleted with the repeater after 24 hours. JSON keys, with the
+# spellings its API page uses as well.
+_RB_DETAILS = {
+    "rx_tone": ("TSQ", "PL/CTCSS TSQ Downlink"),           # the tone the repeater sends: receive tone squelch
+    "use": ("Use", "Use/Membership"),                        # OPEN, CLOSED or PRIVATE
+    "landmark": ("Landmark",),
+    "notes": ("Notes",),
+    "last_update": ("Last Update", "Last Updated"),
+    "rb_id": ("Rptr ID", "Repeater ID"),                     # for the link to its RepeaterBook page
+    "rb_state_id": ("State ID", "State ID (FIPS)"),
+}
+_RB_EMCOMM = {"ARES": ("ARES",), "RACES": ("RACES",), "SKYWARN": ("SKYWARN", "Skywarn"), "CANWARN": ("CANWARN", "Canwarn"),
+              "Emergency power": ("Emergency Power", "Emergency power")}
+_RB_NODES = {"EchoLink": ("EchoLink Node", "Echolink Node"), "AllStar": ("AllStar Node", "Allstar Node"),
+             "IRLP": ("IRLP Node",), "WIRES": ("Wires Node", "WIRES Node", "WIRES-X Node")}
+_NOT = ("", "no", "0", "false", "n", "none", "unknown", "null")
+
+
+def repeaterbook_details(r: dict) -> dict:
+    """What CodePlugger shows of a RepeaterBook result beyond the channel itself; only what it lists."""
+    out = {k: _first(r, names)[:300] for k, names in _RB_DETAILS.items()}
+    out["rx_tone"] = _tone(out["rx_tone"]) or ""
+    out["use"] = out["use"].upper()[:12]
+    out["emcomm"] = [name for name, keys in _RB_EMCOMM.items() if _first(r, keys).lower() not in _NOT]
+    out["nodes"] = {name: _first(r, keys)[:12] for name, keys in _RB_NODES.items() if _first(r, keys).lower() not in _NOT}
+    return {k: v for k, v in out.items() if v}
+
+
+def repeaterbook_link(details: dict) -> str:
+    """The repeater's RepeaterBook page, which its API page asks apps to link to where they can."""
+    rid, sid = str(details.get("rb_id") or ""), str(details.get("rb_state_id") or "")
+    if not rid.isdigit() or not sid.isdigit():
+        return ""
+    return f"https://www.repeaterbook.com/repeaters/details.php?state_id={sid}&ID={rid}"
 
 
 # RepeaterBook's API names its digital fields in words ("DMR Capable", "P-25 NAC"); the spellings below are the ones
@@ -133,6 +173,7 @@ def repeaterbook_digital_rows(r: dict, state: str) -> list[dict]:
     base = {"callsign": call, "city": _text((r.get("Nearest City") or "").split(",")[0]), "state": _state(state),
             "country": _text(r.get("Country")), "rx_freq": rx, "tx_freq": tx, **_where(r.get("Lat"), r.get("Long"))}
     out = []
+    details = repeaterbook_details(r)
     for mode, (flags, settings) in _RB_MODES.items():
         if not any(_yes(r.get(f)) for f in flags):
             continue
@@ -140,7 +181,7 @@ def repeaterbook_digital_rows(r: dict, state: str) -> list[dict]:
         if mode == "DMR":
             cc = values.get("color_code", "")
             values["color_code"] = int(cc) if cc.isdigit() and int(cc) <= 15 else None
-        out.append({**base, "mode": mode, "settings": values})
+        out.append({**base, "mode": mode, "settings": values, "details": {} if mode == "DMR" else details})
     return out
 
 

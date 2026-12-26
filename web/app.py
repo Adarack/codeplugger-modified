@@ -208,6 +208,47 @@ class ManualTG(BaseModel):
     tg_id: int
 
 
+class RepeaterDetails(BaseModel):
+    """What RepeaterBook lists for a repeater beyond its channel (user_lists.repeaterbook_details); shown and exported."""
+    rx_tone:     str = Field(default="", max_length=8)       # the tone it sends: for tone squelch, when chosen
+    use:         str = Field(default="", max_length=12)      # OPEN, CLOSED, PRIVATE
+    landmark:    str = Field(default="", max_length=300)
+    notes:       str = Field(default="", max_length=300)
+    last_update: str = Field(default="", max_length=40)
+    rb_id:       str = Field(default="", max_length=12)
+    rb_state_id: str = Field(default="", max_length=4)
+    emcomm:      List[str] = Field(default=[], max_length=8)
+    nodes:       Dict[str, str] = Field(default={}, max_length=8)
+
+
+def _repeater_details(saved: dict | None) -> RepeaterDetails:
+    """A stored details dict as the model, cut to its limits; {} when it doesn't fit."""
+    s = saved or {}
+    try:
+        return RepeaterDetails(
+            **{k: str(s.get(k) or "")[:n] for k, n in (("rx_tone", 8), ("use", 12), ("landmark", 300), ("notes", 300),
+                                                       ("last_update", 40), ("rb_id", 12), ("rb_state_id", 4))},
+            emcomm=[str(x)[:20] for x in (s.get("emcomm") or [])][:8],
+            nodes={str(k)[:12]: str(v)[:12] for k, v in list((s.get("nodes") or {}).items())[:8]})
+    except ValueError:
+        return RepeaterDetails()
+
+
+def _details_line(callsign: str, rx: float, town: str, state: str, d: RepeaterDetails, mode: str = "") -> str:
+    """One repeater in the README's REPEATER DETAILS section."""
+    parts = [x for x in (
+        d.landmark and f"at {d.landmark}", d.use and d.use.title(),
+        d.rx_tone and f"sends tone {d.rx_tone}", ", ".join(d.emcomm),
+        ", ".join(f"{k} {v}" for k, v in d.nodes.items()), d.last_update and f"listing updated {d.last_update}") if x]
+    head = f"- {callsign} {mode + ' ' if mode else ''}{rx:.4f} {town}{', ' + state if state else ''}".rstrip()
+    lines = [head + (": " + "; ".join(parts) if parts else "")]
+    if d.notes:
+        lines.append(f"    Notes: {d.notes}")
+    if link := user_lists.repeaterbook_link(d.model_dump()):
+        lines.append(f"    {link}")
+    return "\n".join(lines)
+
+
 class AnalogRepeaterInfo(BaseModel):
     name:         str
     callsign:     str
@@ -221,6 +262,8 @@ class AnalogRepeaterInfo(BaseModel):
     also_dmr: bool = False  # the same callsign and frequency is in the DMR list
     distance_miles: Optional[float] = None
     same_channel: List[str] = []  # other listings in the state the radio can't tell apart: same frequencies and tone
+    details: RepeaterDetails = RepeaterDetails()
+    link: str = ""  # its RepeaterBook page
 
 
 class SearchAnalogRequest(DistanceLimit):
@@ -236,6 +279,8 @@ class AnalogRepeaterInput(BaseModel):
     state:        str = ""
     from_repeaterbook: bool = False
     town:         str = ""  # sent by the page: the codeplug then names the channel at the chosen length
+    ctcss_decode: str = Field(default="None", pattern=r"^(None|\d{2,3}\.\d|D\d{3}[NI])$")  # tone squelch, when chosen
+    details:      RepeaterDetails = RepeaterDetails()
 
 
 class DigitalRepeaterInput(BaseModel):
@@ -247,6 +292,7 @@ class DigitalRepeaterInput(BaseModel):
     rx_freq: float = Field(gt=0, lt=2000)
     tx_freq: float = Field(gt=0, lt=2000)
     settings: Dict[str, Optional[str]] = Field(default={})   # nac, ran, dgid_up, dgid_down, dsc, can
+    details: RepeaterDetails = RepeaterDetails()
 
 
 class GenerateRequest(BaseModel):
@@ -798,6 +844,8 @@ class DigitalRepeaterInfo(BaseModel):
     tx_freq: float
     settings: Dict[str, Optional[str]]
     distance_miles: Optional[float] = None
+    details: RepeaterDetails = RepeaterDetails()
+    link: str = ""
 
 
 @app.post("/api/search-digital")
@@ -825,7 +873,8 @@ def search_digital(req: SearchAnalogRequest):
                 out.append(DigitalRepeaterInfo(
                     key=key, mode=row["mode"], callsign=row["callsign"], city=row["city"] or "", state=row["state"],
                     rx_freq=row["rx_freq"], tx_freq=row["tx_freq"], distance_miles=distance,
-                    settings={k: (None if v in (None, "") else str(v)) for k, v in row["settings"].items()}))
+                    settings={k: (None if v in (None, "") else str(v)) for k, v in row["settings"].items()},
+                    details=(d := _repeater_details(row["details"])), link=user_lists.repeaterbook_link(d.model_dump())))
         kept = repeater_db.analog_kept(conn, states)
     finally:
         conn.close()
@@ -849,7 +898,7 @@ def search_analog(req: SearchAnalogRequest):
     distance_of = _distances(req)
 
     def _add(city: str, state: str, callsign: str, rx: float, tx: float, ctcss: str, region: str,
-             from_repeaterbook: bool, lat=None, lon=None):
+             from_repeaterbook: bool, lat=None, lon=None, details=None):
         # Deduplicate by callsign+freq (catches same repeater in DB and RR).
         # Fall back to freq+state when callsign is unknown, so same-frequency
         # repeaters in different states are NOT collapsed into one.
@@ -866,7 +915,8 @@ def search_analog(req: SearchAnalogRequest):
         raw.append({"distance": distance, "city": city.split(",")[0].strip(), "state": state,
                     "callsign": callsign, "rx": rx, "tx": tx,
                     "ctcss": ctcss or "None", "region": region,
-                    "from_repeaterbook": from_repeaterbook, "where": places.coordinates(lat, lon)})
+                    "from_repeaterbook": from_repeaterbook, "where": places.coordinates(lat, lon),
+                    "details": details or {}})
 
     # --- Source 1: local database ---
     try:
@@ -877,7 +927,7 @@ def search_analog(req: SearchAnalogRequest):
             for r in db_rows:
                 _add(r.city or st, r.state or st, r.callsign, r.rx_freq, r.tx_freq,
                      r.ctcss_encode or "None", r.city or st,
-                     r.source in repeater_db.REPEATERBOOK_SOURCES, r.lat, r.lon)
+                     r.source in repeater_db.REPEATERBOOK_SOURCES, r.lat, r.lon, r.details)
         conn.close()
     except Exception as e:
         print(f"[search-analog] DB error: {e}")
@@ -890,12 +940,16 @@ def search_analog(req: SearchAnalogRequest):
     same = _same_analog_channels(raw, names)
     results: list[AnalogRepeaterInfo] = []
     for i, (e, name) in enumerate(zip(raw, names)):
+        details = _repeater_details(e["details"])
         results.append(AnalogRepeaterInfo(
             name=name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
-            ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"], selected=i not in same["unticked"],
+            ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"],
+            # closed and private repeaters start unticked, like ones the radio can't tell apart
+            selected=i not in same["unticked"] and details.use not in ("CLOSED", "PRIVATE"),
             from_repeaterbook=e["from_repeaterbook"],
             also_dmr=bool(e["callsign"]) and _mode_key(e["callsign"], e["rx"]) in dmr_keys,
             distance_miles=e["distance"], same_channel=same["others"].get(i, []),
+            details=details, link=user_lists.repeaterbook_link(details.model_dump()),
         ))
 
     # RepeaterBook's repeaters are deleted 24 hours after they were downloaded: say when, and which states are gone
@@ -1847,9 +1901,12 @@ def generate(req: GenerateRequest):
                 rx_group     = "None",
                 power        = req.power,
                 dmr_id       = req.callsign,
-                ctcss_decode = "None",
+                ctcss_decode = ar.ctcss_decode,
                 ctcss_encode = ar.ctcss_encode,
             ))
+            if ar.from_repeaterbook and ar.details != RepeaterDetails():
+                codeplug.repeater_details.append(
+                    _details_line(ar.callsign, ar.rx_freq, ar.town or ar.name, ar.state, ar.details, "FM"))
             st = _state_abbrev(ar.state) if ar.state else "XX"
             band = "2m" if 144 <= ar.rx_freq < 148 else "70cm"
             zone_channels.setdefault((st, band), []).append(name)
@@ -1884,6 +1941,10 @@ def generate(req: GenerateRequest):
     # The server's local time (TZ in the compose file), in the README and the file name
     now = datetime.now()
     if req.firmware == "wavex":
+        if req.export != "analog":
+            label = {"P25": "P25", "NXDN": "NXDN", "YSF": "YSF", "DSTAR": "D-STAR", "M17": "M17"}
+            codeplug.repeater_details += [_details_line(d.callsign, d.rx_freq, d.city, d.state, d.details, label[d.mode])
+                                          for d in req.selected_digital if d.details != RepeaterDetails()]
         write = functools.partial(csv_export.write_wavex_zip, project=req.wavex_project,
                                   add_dmr_contacts=req.wavex_add_dmr_contacts,
                                   reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
