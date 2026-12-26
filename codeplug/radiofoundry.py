@@ -98,7 +98,7 @@ def _mode_channels(reflectors: dict | None, hotspot_mhz: float, hotspot_tx_mhz: 
 
 
 def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflectors: dict | None = None,
-               hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0) -> tuple[str, list[str], dict]:
+               hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0) -> tuple[str, list[str], dict]:
     """The qdmr YAML text, notes for the README, and counts."""
     notes: list[str] = []
     dmr_id = int(dmr_id or codeplug.radio_id or 0)
@@ -254,8 +254,14 @@ def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflecto
         "zones:" + ("" if zone_lines else " []"),
         *zone_lines,
     ]
+    # The kinds' radio-wide records (qdmr-yaml.md 3.7): your NXDN unit ID and YSF call sign
+    mode_settings = []
+    if 1 <= int(nxdn_id or 0) <= 65519:
+        mode_settings.append(f"    NXDN: {{unitId: {int(nxdn_id)}}}")
     if callsign and re.fullmatch(r"[A-Z0-9/-]{1,10}", callsign.upper()):
-        lines += ["radioFoundry:", "  modeSettings:", f"    YSF: {{callsign: {callsign.upper()}}}"]
+        mode_settings.append(f"    YSF: {{callsign: {callsign.upper()}}}")
+    if mode_settings:
+        lines += ["radioFoundry:", "  modeSettings:", *mode_settings]
     lines.append("...")
     counts.update(zones=len(zone_lines), channels=len(ch_index), contacts=len(contact_lines), lists=len(list_lines))
     return "\n".join(lines) + "\n", notes, counts
@@ -298,8 +304,9 @@ def write_readme(codeplug: Codeplug, counts: dict, notes: list[str], generated: 
         f"  {GROUP_LIST_CONTACTS} talk groups.",
         "- Hotspot channels use Low power. P25 channels send NAC 293 and hear any;",
         "  NXDN channels run at 4800 bit/s, send RAN 1 and hear every RAN, as WPSD's",
-        "  defaults. Your P25 and NXDN IDs are the Radio tab's (blank: your DMR ID; NXDN",
-        "  uses 1 when the DMR ID is over 65519): set them there if yours differ.",
+        "  defaults. Your NXDN ID is the one in step 1 when it has one; your P25 ID is",
+        "  the Radio tab's (blank: your DMR ID). Without an NXDN ID, NXDN uses your DMR",
+        "  ID, or 1 when that is over 65519.",
         "- RadioFoundry's P25 and NXDN on the DM-32UV are built in but not yet",
         "  checked on the air by the project (its feature matrix).",
         "- The file follows RadioFoundry's description of the qdmr codeplug file",
@@ -314,8 +321,8 @@ def write_readme(codeplug: Codeplug, counts: dict, notes: list[str], generated: 
 
 def write_zip(codeplug: Codeplug, generated: str = "", callsign: str = "", dmr_id: int = 0,
               reflectors: dict | None = None, hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0,
-              with_credits=lambda text: text) -> bytes:
-    text, notes, counts = build_yaml(codeplug, callsign, dmr_id, reflectors, hotspot_mhz, hotspot_tx_mhz)
+              with_credits=lambda text: text, nxdn_id: int = 0) -> bytes:
+    text, notes, counts = build_yaml(codeplug, callsign, dmr_id, reflectors, hotspot_mhz, hotspot_tx_mhz, nxdn_id)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("README.txt", with_credits(write_readme(codeplug, counts, notes, generated)))

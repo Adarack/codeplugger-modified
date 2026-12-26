@@ -112,6 +112,11 @@ CREATE TABLE IF NOT EXISTS own_ids (
     radio_id INTEGER PRIMARY KEY, callsign TEXT, name TEXT, city TEXT, state TEXT
 );
 
+-- The NXDN IDs RadioID listed for a call sign looked up (a JSON list, maybe empty), so asking again needs no download.
+CREATE TABLE IF NOT EXISTS own_nxdn (
+    callsign TEXT PRIMARY KEY, nxdn_ids TEXT NOT NULL, checked_at REAL NOT NULL
+);
+
 -- RepeaterBook API results. Kept apart because they expire.
 CREATE TABLE IF NOT EXISTS fetched_analog (
     id            INTEGER PRIMARY KEY,
@@ -556,6 +561,18 @@ def find_own_id(conn: sqlite3.Connection, radio_id: int) -> dict | None:
 def save_own_id(conn: sqlite3.Connection, person: dict) -> None:
     with conn:
         conn.execute("INSERT OR REPLACE INTO own_ids VALUES (:radio_id, :callsign, :name, :city, :state)", person)
+
+
+def find_own_nxdn(conn: sqlite3.Connection, callsign: str) -> list[int] | None:
+    """The NXDN IDs found for this call sign before, or None if it wasn't searched."""
+    row = conn.execute("SELECT nxdn_ids FROM own_nxdn WHERE callsign = ?", (callsign.strip().upper(),)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def save_own_nxdn(conn: sqlite3.Connection, callsign: str, nxdn_ids: list[int]) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO own_nxdn VALUES (?, ?, ?)",
+                     (callsign.strip().upper(), json.dumps(list(nxdn_ids)), time.time()))
 
 
 def get_settings(conn: sqlite3.Connection) -> dict:

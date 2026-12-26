@@ -681,7 +681,7 @@ def wavex_problems(codeplug: Codeplug) -> list[str]:
 
 def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
                         saved: str = "", reflectors: dict | None = None,
-                        hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0) -> tuple[dict, list[str]]:
+                        hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0) -> tuple[dict, list[str]]:
     """
     The user's project with this codeplug's zones, channels and talk group names in place
     of the ones it had. Everything else (identity, settings, Memories, receive lists,
@@ -745,6 +745,15 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                          + (" (WaveX 1.7 or newer: the reflector is a channel setting)" if kind == "m17" else "")
                          + (f"; {skipped} left out" if skipped else "") + ".")
     project.update(zones=out_zones, records=records)
+
+    # Your NXDN ID from step 1, only where the radio has none: an ID set on the radio stays
+    ident = project.get("identity")
+    if isinstance(ident, dict) and 1 <= int(nxdn_id or 0) <= 65519:
+        if not ident.get("nxdnId"):
+            project["identity"] = {**ident, "nxdnId": int(nxdn_id)}
+            notes.append(f"NXDN ID {int(nxdn_id)} set: the project had none.")
+        elif int(ident["nxdnId"]) != int(nxdn_id):
+            notes.append(f"The radio's NXDN ID {ident['nxdnId']} is kept (step 1 has {int(nxdn_id)}).")
 
     # Talk group names: this codeplug's, then the project's own for other numbers, 511 in all
     names = [{"type": "DMR", "number": n, "name": name} for n, name in _wavex_tg_names(codeplug)] + mode_names
@@ -860,10 +869,10 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
 
 def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
                     generated: str = "", reflectors: dict | None = None, hotspot_mhz: float = 0.0,
-                    hotspot_tx_mhz: float = 0.0) -> bytes:
+                    hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0) -> bytes:
     """The user's WaveX project with this codeplug in it, the DMR ID list and a README, with the factory credits."""
     out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10], reflectors, hotspot_mhz,
-                                     hotspot_tx_mhz)
+                                     hotspot_tx_mhz, nxdn_id)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_wavex_readme(codeplug, out, notes, generated)

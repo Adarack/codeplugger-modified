@@ -129,3 +129,8 @@ def test_saved_firmware_can_be_radiofoundry(client):
     assert client.put("/api/settings", json={"firmware": "radiofoundry"}).status_code == 200
     assert client.get("/api/settings").json()["firmware"] == "radiofoundry"
     client.put("/api/settings", json={"firmware": "factory"})
+
+
+def test_the_nxdn_id_goes_in_mode_settings(client):
+    resp, zf, doc = generate(client, nxdn_id=12345)
+    assert doc["radioFoundry"]["modeSettings"]["NXDN"] == {"unitId": 12345}

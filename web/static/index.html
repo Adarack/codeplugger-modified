@@ -662,7 +662,7 @@
 
   <nav class="rail-wrap" aria-label="Progress">
     <div class="rail" id="rail">
-      <a href="#step1" data-step="step1"><span class="dot"><span class="n">1</span></span>DMR ID</a>
+      <a href="#step1" data-step="step1"><span class="dot"><span class="n">1</span></span>Call Sign</a>
       <a href="#stepFw" data-step="stepFw"><span class="dot"><span class="n">2</span></span>Firmware</a>
       <a href="#step2" data-step="step2"><span class="dot"><span class="n">3</span></span>States</a>
       <a href="#step3" data-step="step3"><span class="dot"><span class="n">4</span></span>Networks</a>
@@ -684,22 +684,36 @@
 
       <!-- STEP 1 -->
       <section class="step" id="step1">
-        <h2><span class="step-number">1</span> Your DMR ID</h2>
-        <p class="step-hint">Found in RadioID.net's user list. The first lookup downloads that list (about 17 MB), so it can take a moment. Your callsign becomes the Radio ID name that every channel references.</p>
+        <h2><span class="step-number">1</span> Your Call Sign</h2>
+        <p class="step-hint">Enter your call sign, DMR ID or NXDN ID and press Look Up: the others are filled in from
+          RadioID.net's DMR and NXDN lists. A call sign search downloads the DMR list (about 17 MB) the first time, so it
+          can take a moment. Your call sign becomes the Radio ID name that every channel references.</p>
         <div class="row">
-          <div style="flex:2">
+          <div>
+            <label for="callsignIn">Call sign</label>
+            <input type="text" id="callsignIn" placeholder="e.g. KQ9I" maxlength="12" autocomplete="off"
+                   autocapitalize="characters" spellcheck="false" onkeydown="if (event.key === 'Enter') lookupUser()">
+          </div>
+          <div>
             <label for="dmrId">DMR ID</label>
-            <input type="number" id="dmrId" placeholder="e.g. 3179879" min="1" autocomplete="off">
+            <input type="number" id="dmrId" placeholder="e.g. 3179879" min="1" autocomplete="off"
+                   onkeydown="if (event.key === 'Enter') lookupUser('dmr')">
+            <select id="dmrIdPick" class="hidden mt-1" onchange="pickDmrId()" aria-label="Your DMR IDs"></select>
+          </div>
+          <div>
+            <label for="nxdnId">NXDN ID</label>
+            <input type="number" id="nxdnId" placeholder="e.g. 12345" min="1" max="65519" autocomplete="off"
+                   onkeydown="if (event.key === 'Enter') lookupUser('nxdn')">
           </div>
           <div class="btn-inline">
             <button onclick="lookupUser()" id="btnLookup">Look Up</button>
           </div>
         </div>
         <div id="userInfo" class="hidden mt-1">
-          <div class="summary-row"><span class="summary-label">Callsign</span><span class="summary-value" id="uiCallsign"></span></div>
           <div class="summary-row"><span class="summary-label">Name</span><span class="summary-value" id="uiName"></span></div>
           <div class="summary-row"><span class="summary-label">Location</span><span class="summary-value" id="uiLocation"></span></div>
         </div>
+        <p id="lookupNote" class="muted hidden" style="margin:.4rem 0 0"></p>
         <div id="lookupError" class="error hidden"></div>
       </section>
 
@@ -1445,9 +1459,10 @@
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
       if (savedStates.length) searchAgain();  // the lists in step 5 are back, with your saved ticks
+      if (Number.isInteger(saved.nxdn_id) && !qs('#nxdnId').value) qs('#nxdnId').value = saved.nxdn_id;
       if (Number.isInteger(saved.dmr_id) && !qs('#dmrId').value) {
         qs('#dmrId').value = saved.dmr_id;
-        lookupUser();  // the app keeps looked-up IDs, so this does not download anything again
+        lookupUser();  // the app keeps looked-up IDs (and the NXDN search), so this downloads nothing again
       }
     }
     let repeaterData = [];
@@ -1507,23 +1522,33 @@
     // -------------------------------------------------------------------------
     // Step 1: DMR lookup
     // -------------------------------------------------------------------------
-    async function lookupUser() {
-      const id = parseInt(qs('#dmrId').value, 10);
-      if (!id || id < 1000) { setError('lookupError', 'Enter a valid DMR ID'); return; }
+    // Step 1 searches RadioID by whichever box changed: a new call sign is searched by itself; otherwise the DMR ID
+    // (or, with none, the NXDN ID). The server fills in the rest. `by` names the box Enter was pressed in.
+    let lookedUp = { callsign: '', dmr: 0, nxdn: 0 };
+    async function lookupUser(by) {
+      const callsign = qs('#callsignIn').value.trim().toUpperCase();
+      const dmr = parseInt(qs('#dmrId').value, 10) || 0, nxdn = parseInt(qs('#nxdnId').value, 10) || 0;
+      let ask;
+      if (by === 'dmr' && dmr) ask = { dmr_id: dmr };
+      else if (by === 'nxdn' && nxdn) ask = { nxdn_id: nxdn };
+      else if (callsign && callsign !== lookedUp.callsign) ask = { callsign };
+      else if (dmr && dmr !== lookedUp.dmr) ask = { dmr_id: dmr, ...(nxdn ? { nxdn_id: nxdn } : {}) };
+      else if (nxdn && !dmr) ask = { nxdn_id: nxdn };
+      else if (dmr) ask = { dmr_id: dmr, ...(nxdn ? { nxdn_id: nxdn } : {}) };
+      else if (callsign) ask = { callsign };
+      if (!ask) { setError('lookupError', 'Enter your call sign, DMR ID or NXDN ID'); return; }
+      if (ask.dmr_id && ask.dmr_id < 1000) { setError('lookupError', 'Enter a valid DMR ID'); return; }
+      if (ask.nxdn_id && ask.nxdn_id > 65519) { setError('lookupError', 'An NXDN ID is 1 to 65519'); return; }
       clearError('lookupError');
+      hide(qs('#lookupNote'));
       busy(qs('#btnLookup'), 'Looking up…');
       try {
-        const data = await api('/api/lookup-user', { method: 'POST', body: JSON.stringify({ dmr_id: id }) });
-        userCallsign = data.callsign;
-        saveSettings({ dmr_id: id });
-        if (!qs('#origin').value && data.city && data.state) {  // measure from your own town unless you chose a place
+        const data = await api('/api/lookup-user', { method: 'POST', body: JSON.stringify(ask) });
+        showPerson(data);
+        if (data.state && !qs('#origin').value && data.city) {  // measure from your own town unless you chose a place
           qs('#origin').value = `${data.city}, ${data.state}`;
           saveDistance();
         }
-        qs('#uiCallsign').textContent = data.callsign;
-        qs('#uiName').textContent = data.name;
-        qs('#uiLocation').textContent = data.city + ', ' + data.state;
-        show(qs('#userInfo'));
         // Seed the state list with the operator's own state when it is empty.
         if (data.state && !getSelectedStates().length) addState(data.state);
       } catch (e) {
@@ -1532,6 +1557,37 @@
         idle(qs('#btnLookup'), 'Look Up');
         updateSummary();
       }
+    }
+    let personFound = null;
+    function showPerson(data) {
+      // a DMR ID looked up alone keeps the list of the call sign's IDs found before
+      if ((data.dmr_ids || []).length < 2 && personFound && personFound.callsign === data.callsign
+          && (personFound.dmr_ids || []).includes(data.dmr_id)) data = { ...data, dmr_ids: personFound.dmr_ids };
+      personFound = data;
+      userCallsign = data.dmr_id ? data.callsign : '';   // a codeplug needs the DMR ID too
+      qs('#callsignIn').value = data.callsign;
+      qs('#dmrId').value = data.dmr_id || '';
+      qs('#nxdnId').value = data.nxdn_id || '';
+      lookedUp = { callsign: data.callsign.toUpperCase(), dmr: data.dmr_id || 0, nxdn: data.nxdn_id || 0 };
+      const pick = qs('#dmrIdPick');
+      pick.replaceChildren(...(data.dmr_ids || []).map(n => new Option(`DMR ID ${n}`, String(n))));
+      pick.value = String(data.dmr_id || '');
+      pick.classList.toggle('hidden', (data.dmr_ids || []).length < 2);
+      qs('#uiName').textContent = data.name;
+      qs('#uiLocation').textContent = [data.city, data.state].filter(Boolean).join(', ');
+      show(qs('#userInfo'));
+      const notes = [...(data.notes || [])];
+      if ((data.dmr_ids || []).length > 1) notes.push(`RadioID lists ${data.dmr_ids.length} DMR IDs for ${data.callsign}: choose this radio's in the list.`);
+      if ((data.nxdn_ids || []).length > 1) notes.push(`RadioID lists NXDN IDs ${data.nxdn_ids.join(', ')} for ${data.callsign}; ${data.nxdn_id} is filled in.`);
+      if (!data.dmr_id) notes.push(`RadioID has no DMR ID for ${data.callsign}. Register one at RadioID.net, then enter it: a codeplug needs it.`);
+      if (!data.nxdn_id) notes.push(`No NXDN ID in RadioID's list for ${data.callsign}: leave it blank unless you have one.`);
+      qs('#lookupNote').textContent = notes.join(' ');
+      qs('#lookupNote').classList.toggle('hidden', !notes.length);
+      saveSettings({ ...(data.dmr_id ? { dmr_id: data.dmr_id } : {}), nxdn_id: data.nxdn_id || 0 });
+    }
+    async function pickDmrId() {
+      qs('#dmrId').value = qs('#dmrIdPick').value;
+      lookupUser('dmr');
     }
 
     // -------------------------------------------------------------------------
@@ -2482,7 +2538,7 @@
     // -------------------------------------------------------------------------
     function collectBlockers() {
       const b = [];
-      if (!userCallsign) b.push('Look up your DMR ID');
+      if (!userCallsign) b.push('Look up your call sign and DMR ID in step 1');
       if (!getSelectedStates().length) b.push('Add at least one state');
       const mode = qs('#exportMode').value;
       const digital = qsa('.rep-cb:checked').length + [...hotspotChosen].filter(id => tgKnown(id)).length + getManualTgs().length;
@@ -2597,6 +2653,7 @@
       try {
         const body = JSON.stringify({
           dmr_id: dmrId,
+          nxdn_id: parseInt(qs('#nxdnId').value, 10) || 0,
           callsign: userCallsign,
           city: locations[0].city,
           state: locations[0].state,

@@ -307,3 +307,12 @@ def test_readme_counts_every_zone_and_channel_written(client):
     dmr = sum(r["mode"] == 1 for r in out["records"]); fm = sum(r["mode"] == 0 for r in out["records"])
     head = f'{len(out["zones"])} zones, {len(out["records"])} channels ({dmr} DMR, {fm} FM, 1 P25, 1 YSF).'
     assert head in zf.read("README.txt").decode()
+
+
+def test_the_nxdn_id_fills_a_project_without_one(client):
+    resp, zf = generate(client, firmware="wavex", wavex_project=project(), nxdn_id=12345)
+    assert json.loads(zf.read("wavex_project.json"))["identity"]["nxdnId"] == 12345
+    ident = {**PROJECT["identity"], "nxdnId": 777}
+    resp, zf = generate(client, firmware="wavex", wavex_project=project(identity=ident), nxdn_id=12345)
+    assert json.loads(zf.read("wavex_project.json"))["identity"]["nxdnId"] == 777    # the radio's stays
+    assert "NXDN ID 777 is kept" in zf.read("README.txt").decode()
