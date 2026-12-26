@@ -194,6 +194,7 @@ class RepeaterInfo(BaseModel):
     distance_miles: Optional[float] = None  # None: no location given, or the town is unknown
     same_channel: List[str] = []  # other listings in the town on this frequency and color code
     nedecn: str = ""  # "listed" or "not listed" on NEDECN's own repeater list; "" when it does not apply
+    listed_by: str = ""  # "RepeaterBook" or "RepeaterBook + RadioID"; "": RadioID (or NEDECN) alone
 
 
 class SearchRepeatersResponse(BaseModel):
@@ -1214,12 +1215,49 @@ def _with_nedecn(state: str, saved: list[Repeater], listed: list[dict]) -> list[
 
 
 def _repeaters_in(state: str) -> list[Repeater]:
-    """Saved DMR repeaters in one state, with NEDECN's list applied. Searching never goes online."""
+    """
+    Saved DMR repeaters in one state: RadioID's with NEDECN's list applied, then RepeaterBook's on top. Searching
+    never goes online.
+    """
     conn = repeater_db.get_connection()
     try:
-        return _with_nedecn(state, repeater_db.search_uploaded_dmr(conn, state), repeater_db.nedecn_in(conn, state))
+        saved = _with_nedecn(state, repeater_db.search_uploaded_dmr(conn, state), repeater_db.nedecn_in(conn, state))
+        return _with_repeaterbook(saved, repeater_db.fetched_digital_in(conn, state, "DMR"))
     finally:
         conn.close()
+
+
+def _with_repeaterbook(saved: list[Repeater], listed: list[dict]) -> list[Repeater]:
+    """
+    RepeaterBook is the primary source for the repeaters it lists: its frequencies, color code, town and
+    coordinates win. RadioID (or NEDECN) fills in the network and talkgroups, matched by callsign and output
+    frequency; repeaters RepeaterBook doesn't list stay as they are, and ones only RepeaterBook lists are added
+    without a network. Once RepeaterBook's data is deleted (24 hours) this is RadioID's list alone.
+    """
+    if not listed:
+        return saved
+    unused = list(listed)
+    for r in saved:
+        same = [m for m in unused if m["callsign"] == r.callsign.upper() and abs(m["rx_freq"] - r.rx_freq) < 0.0006]
+        if not same:
+            continue
+        m = same[0]
+        unused.remove(m)
+        r.rx_freq, r.offset = m["rx_freq"], round(m["tx_freq"] - m["rx_freq"], 5)
+        if m["settings"].get("color_code") is not None:
+            r.color_code = m["settings"]["color_code"]
+        r.city = m["city"] or r.city
+        if m["lat"] is not None:
+            r.lat, r.lon = m["lat"], m["lon"]
+        r.listed_by = "RepeaterBook + " + (r.listed_by or "RadioID")
+    for m in unused:
+        if m["settings"].get("color_code") is None:
+            continue  # a DMR repeater without a color code can't be programmed
+        saved.append(Repeater(callsign=m["callsign"], city=m["city"], state=m["state"], country=m["country"],
+                              rx_freq=m["rx_freq"], offset=round(m["tx_freq"] - m["rx_freq"], 5),
+                              color_code=m["settings"]["color_code"], network="Not listed", status="on-air",
+                              lat=m["lat"], lon=m["lon"], listed_by="RepeaterBook"))
+    return saved
 
 
 @app.post("/api/search-repeaters")
@@ -1303,7 +1341,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             also_fm=_mode_key(r.callsign, r.rx_freq) in analog_keys,
             distance_miles=distances.get(_repeater_key(r)),
             same_channel=same_channel(r),
-            nedecn=r.nedecn,
+            nedecn=r.nedecn, listed_by=r.listed_by,
         ))
 
     return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band}

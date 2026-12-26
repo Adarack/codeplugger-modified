@@ -1,4 +1,5 @@
 """API keys and downloads. No request leaves this computer: every site is faked."""
+import json
 import csv
 import io
 import sqlite3
@@ -786,3 +787,56 @@ def test_a_callsign_with_several_dmr_ids_lists_them(site):
     site.answer = files(people=people)
     r = client.post("/api/lookup-user", json={"callsign": "W1ZZZ"}).json()
     assert r["dmr_ids"] == [1234567, 1234999] and r["dmr_id"] == 1234567
+
+
+def test_repeaterbook_download_asks_for_every_mode_and_keeps_the_digital_ones(site):
+    site.answer = pages(
+        book(),
+        book(Callsign="W1DMR", Frequency="442.05000", **{"Input Freq": "447.05000", "FM Analog": "No", "DMR": "Yes",
+                                                         "DMR Color Code": "3", "DMR ID": "310999"}),
+        book(Callsign="W1P25", Frequency="443.10000", **{"Input Freq": "448.10000", "FM Analog": "No", "APCO P25": "Yes",
+                                                         "P-25 NAC": "293"}),
+        book(Callsign="W1YSF", **{"System Fusion": "Yes", "YSF DG ID Uplink": "10"}),   # FM and YSF
+        book(Callsign="W1OFFD", **{"FM Analog": "No", "DMR": "Yes", "DMR Color Code": "1",
+                                   "Operational Status": "Off-air"}))
+    save("repeaterbook", "rbuapp_x")
+    assert "5 repeaters saved" in fetch("repeaterbook").json()["messages"][0]["text"]  # 2 analog, 3 digital
+    assert "mode" not in site.seen[0].url.params                                       # every mode, one request
+    conn = repeater_db.get_connection()
+    try:
+        digital = repeater_db.fetched_digital_in(conn, "Vermont")
+        fields = json.loads(conn.execute("SELECT fields FROM site_fields WHERE site = 'repeaterbook'").fetchone()[0])
+        assert {(d["callsign"], d["mode"]) for d in digital} == {("W1DMR", "DMR"), ("W1P25", "P25"), ("W1YSF", "YSF")}
+        assert next(d for d in digital if d["mode"] == "DMR")["settings"] == {"color_code": 3, "dmr_id": "310999"}
+        assert next(d for d in digital if d["mode"] == "P25")["settings"] == {"nac": "293"}
+        assert "DMR Color Code" in fields and "Callsign" in fields and "W1DMR" not in json.dumps(fields)  # names only
+        with conn:
+            conn.execute("UPDATE fetched_digital SET imported_at = datetime('now', '-25 hours')")
+    finally:
+        conn.close()
+    conn = repeater_db.get_connection()          # deleted after 24 hours, like the analog ones
+    assert repeater_db.fetched_digital_in(conn, "Vermont") == []
+    conn.close()
+
+
+def test_repeaterbook_comes_first_for_dmr_repeaters_and_radioid_fills_in():
+    from codeplug.models import Repeater, Talkgroup
+    from web.app import _with_repeaterbook
+    radioid = [Repeater("W1AAA", "Oldtown", "Vermont", "United States", 442.0500, 5.0, 1, "BrandMeister", "on-air",
+                        [Talkgroup(3150, 1, "Vermont")]),
+               Repeater("W1ZZZ", "Town", "Vermont", "United States", 444.0, 5.0, 2, "DMR-MARC", "on-air")]
+    book_rows = [{"callsign": "W1AAA", "city": "Newtown", "state": "Vermont", "country": "United States",
+                  "rx_freq": 442.0502, "tx_freq": 447.0502, "settings": {"color_code": 7}, "lat": 44.1, "lon": -72.5},
+                 {"callsign": "W1NEW", "city": "Elsewhere", "state": "Vermont", "country": "United States",
+                  "rx_freq": 145.33, "tx_freq": 144.73, "settings": {"color_code": 1}, "lat": None, "lon": None},
+                 {"callsign": "W1NOCC", "city": "X", "state": "Vermont", "country": "United States",
+                  "rx_freq": 441.0, "tx_freq": 446.0, "settings": {"color_code": None}, "lat": None, "lon": None}]
+    out = {r.callsign: r for r in _with_repeaterbook(radioid, book_rows)}
+    a = out["W1AAA"]   # RepeaterBook's frequencies, color code and town; RadioID's network and talkgroups
+    assert (a.rx_freq, a.offset, a.color_code, a.city, a.lat) == (442.0502, 5.0, 7, "Newtown", 44.1)
+    assert (a.network, [t.id for t in a.talkgroups], a.listed_by) == ("BrandMeister", [3150], "RepeaterBook + RadioID")
+    assert out["W1ZZZ"].listed_by == "" and out["W1ZZZ"].color_code == 2          # only RadioID: as it was
+    n = out["W1NEW"]
+    assert (n.network, n.talkgroups, n.listed_by, n.offset) == ("Not listed", [], "RepeaterBook", -0.6)
+    assert "W1NOCC" not in out                                                    # no color code: can't be used
+    assert _with_repeaterbook(radioid[:1], []) == radioid[:1]                     # RepeaterBook deleted: RadioID alone

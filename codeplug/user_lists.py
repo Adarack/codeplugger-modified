@@ -97,6 +97,53 @@ def repeaterbook_api_row(r: dict, state: str) -> dict | None:
                    state, r.get("Country"), _tone(r.get("PL")), r.get("Lat"), r.get("Long"))
 
 
+# RepeaterBook's API names its digital fields in words ("DMR Capable", "P-25 NAC"); the spellings below are the ones
+# its JSON is known or expected to use. A value counts as yes when it is "Yes" or 1.
+_RB_MODES = {  # mode -> (fields that say the repeater has it, {setting: fields})
+    "DMR":  (("DMR", "DMR Capable"), {"color_code": ("DMR Color Code", "DMR CC", "Color Code"), "dmr_id": ("DMR ID",)}),
+    "P25":  (("APCO P25", "P-25", "P25", "P-25 Capable", "P25 Capable"), {"nac": ("P-25 NAC", "P25 NAC", "NAC")}),
+    "NXDN": (("NXDN", "NXDN Capable"), {"ran": ("NXDN RAN", "RAN")}),
+    "YSF":  (("System Fusion", "YSF", "Yaesu System Fusion", "Yaesu System Fusion Capable"),
+             {"dgid_up": ("YSF DG ID Uplink", "YSF DG-ID Uplink", "YSF Digital ID Uplink"),
+              "dgid_down": ("YSF DG ID Downlink", "YSF DG-ID Downlink", "YSF Digital ID Downlink"),
+              "dsc": ("YSF DSC",)}),
+    "DSTAR": (("D-Star", "D-STAR", "DStar", "D-Star Capable"), {}),
+    "M17":  (("M17", "M17 Capable"), {"can": ("M17 CAN", "CAN")}),
+}
+
+
+def _yes(value) -> bool:
+    return str(value).strip().lower() in ("yes", "1", "true", "y")
+
+
+def _first(r: dict, names) -> str:
+    for name in names:
+        if r.get(name) not in (None, ""):
+            return str(r[name]).strip()
+    return ""
+
+
+def repeaterbook_digital_rows(r: dict, state: str) -> list[dict]:
+    """One row per digital mode a RepeaterBook API result has (DMR, P25, NXDN, YSF, D-STAR, M17), on-air only."""
+    if "off" in str(r.get("Operational Status", "")).lower():
+        return []
+    rx, tx, call = _number(r.get("Frequency")), _number(r.get("Input Freq")), _text(r.get("Callsign")).upper()
+    if rx is None or tx is None or not call or not _state(state) or not in_ham_bands(rx, tx):
+        return []
+    base = {"callsign": call, "city": _text((r.get("Nearest City") or "").split(",")[0]), "state": _state(state),
+            "country": _text(r.get("Country")), "rx_freq": rx, "tx_freq": tx, **_where(r.get("Lat"), r.get("Long"))}
+    out = []
+    for mode, (flags, settings) in _RB_MODES.items():
+        if not any(_yes(r.get(f)) for f in flags):
+            continue
+        values = {k: _first(r, names) for k, names in settings.items()}
+        if mode == "DMR":
+            cc = values.get("color_code", "")
+            values["color_code"] = int(cc) if cc.isdigit() and int(cc) <= 15 else None
+        out.append({**base, "mode": mode, "settings": values})
+    return out
+
+
 def _where(lat, lon) -> dict:
     """A repeater's own coordinates, when the list has usable ones."""
     found = places.coordinates(lat, lon)
