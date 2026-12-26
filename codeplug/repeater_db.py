@@ -595,6 +595,17 @@ def last_download(conn: sqlite3.Connection, service: str, state: str = "") -> tu
     return (row[0], row[1]) if row else None
 
 
+def saved_since(conn: sqlite3.Connection, service: str, kind: str, state: str) -> float | None:
+    """When a site's rows for this state were last saved, if any are still saved; None otherwise."""
+    last = last_download(conn, service, state)
+    if not last:
+        return None
+    table, where = UPLOADS[kind]
+    count = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where} AND COALESCE({_area(kind)}, '') = ? "
+                         f"AND {_owner(kind)} IS NULL", (state or "",)).fetchone()[0]
+    return last[0] if count else None
+
+
 def last_attempt(conn: sqlite3.Connection, service: str) -> float:
     """When a download was last tried, whether it saved anything or not."""
     row = conn.execute("SELECT MAX(at) FROM downloads WHERE service = ?", (service,)).fetchone()

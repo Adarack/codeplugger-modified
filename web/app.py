@@ -244,7 +244,9 @@ class RepeaterInfo(BaseModel):
     distance_miles: Optional[float] = None  # None: no location given, or the town is unknown
     same_channel: List[str] = []  # other listings in the town on this frequency and color code
     nedecn: str = ""  # "listed" or "not listed" on NEDECN's own repeater list; "" when it does not apply
-    listed_by: str = ""  # "RepeaterBook" or "RepeaterBook + RadioID"; "": RadioID (or NEDECN) alone
+    listed_by: str = ""  # "RepeaterBook", "RepeaterBook + RadioID" or "BrandMeister"; "": RadioID (or NEDECN) alone
+    tg_source: str = ""  # where the talkgroups shown came from: "BrandMeister", "NEDECN", "RadioID"; "": none
+    bm_later: bool = False  # on BrandMeister: its own talkgroups are read when the codeplug is made
 
 
 class SearchRepeatersResponse(BaseModel):
@@ -404,6 +406,7 @@ class GenerateRequest(BaseModel):
             raise ValueError(f"at most {csv_export.WAVEX_CHANNELS} reflectors")
         return {k: [str(d)[:12] for d in x] for k, x in v.items()}
     keep_copy: bool = False  # also keep the ZIP in My files
+    check_only: bool = False  # only say what wouldn't fit in the radio: nothing is downloaded, kept or recorded
 
 
 # ---------------------------------------------------------------------------
@@ -1199,6 +1202,12 @@ def delete_key(service: str):
     return key_status()
 
 
+@app.get("/api/download-ages")
+def download_ages():
+    """For each download box: how old its data is, when it is deleted, and when it can be downloaded again."""
+    return fetchers.download_ages()
+
+
 @app.get("/api/fetch-pauses")
 def fetch_pauses():
     """Sites that asked for a pause, and until when (seconds since 1970), so the page can turn their buttons off."""
@@ -1297,6 +1306,62 @@ def fetch_progress():
     wait_until = p.pop("wait_until", 0.0)
     wait = max(0.0, wait_until - time.time()) if p.get("running") else 0.0
     return {"running": False, **p, "wait": round(wait)}
+
+
+_LIMIT_WORDS = re.compile(r"left out|holds|show as numbers|more than", re.I)
+
+
+def _limits(codeplug, req: "GenerateRequest") -> list[str]:
+    """What the chosen radio firmware can't hold, in words; the same notes the README gets."""
+    out: list[str] = []
+    if req.firmware == "wavex":
+        out += csv_export.wavex_problems(codeplug)
+        try:
+            _, notes = csv_export.build_wavex_project(
+                codeplug, req.wavex_project, req.wavex_add_dmr_contacts, "", _chosen_reflectors(req.reflectors),
+                req.hotspot_freq, req.hotspot_tx_freq, req.nxdn_id,
+                [d.model_dump() for d in req.selected_digital] if req.export != "analog" else [], req.power)
+        except (csv_export.WaveXProjectError, ValueError, KeyError, TypeError) as e:
+            out.append(f"Your WaveX project couldn't be checked ({type(e).__name__}: {e}).")
+            notes = []
+        out += [n for n in notes if _LIMIT_WORDS.search(n) and n not in out]
+        limit = csv_export.WAVEX_CONTACTS
+    elif req.firmware == "radiofoundry":
+        limit = 0
+    else:  # Baofeng's factory CPS
+        cp = type(codeplug)
+        for count, most, what in ((len(codeplug.channels), cp.MAX_CHANNELS, "channels"),
+                                  (len(codeplug.zones), cp.MAX_ZONES, "zones"),
+                                  (len(codeplug.contacts), cp.MAX_CONTACTS, "talk group contacts"),
+                                  (len(codeplug.rx_groups), cp.MAX_RX_GROUPS, "receive groups")):
+            if count > most:
+                out.append(f"{count} {what}: the factory CPS holds {most}, so its import may stop or leave the rest out.")
+        for g in codeplug.rx_groups:
+            if len(g.contacts) > cp.MAX_CONTACTS_PER_GROUP:
+                out.append(f"Receive group {g.name} has {len(g.contacts)} talk groups: the radio keeps the first "
+                           f"{cp.MAX_CONTACTS_PER_GROUP}.")
+        limit = csv_export.FACTORY_CONTACTS
+    if codeplug.address_book_left_out and limit:
+        out.append(f"{codeplug.address_book_left_out:,} more people were chosen as contacts, but the radio holds "
+                   f"{limit:,}: the ones farthest away are left out.")
+    return out
+
+
+def _sources_note(repeaters: list[Repeater]) -> str:
+    """One README line: where each repeater's talkgroups came from, so old lists can be told from live ones."""
+    by: dict[str, list[str]] = {}
+    for r in repeaters:
+        by.setdefault(_tg_source(r) or "none", []).append(f"{r.callsign} {r.city} {r.rx_freq:g}".strip())
+    if not by:
+        return ""
+    words = {"BrandMeister": "BrandMeister's own settings", "NEDECN": "NEDECN's pages",
+             "RadioID": "RadioID's list (entered by hand, may be old)", "none": "none known (network defaults)"}
+    parts = []
+    for source in ("BrandMeister", "NEDECN", "RadioID", "none"):
+        if names := by.get(source):
+            shown = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+            parts.append(f"{words[source]}: {shown}")
+    return "Where each repeater's talkgroups came from. " + "; ".join(parts) + "."
 
 
 def _repeater_key(r: Repeater) -> str:
@@ -1399,6 +1464,7 @@ def _with_nedecn(state: str, saved: list[Repeater], listed: list[dict]) -> list[
         r.lat, r.lon = match["lat"], match["lon"]
         if match["talkgroups"]:
             r.talkgroups = [Talkgroup(tg, slot, name) for slot, tg, name in match["talkgroups"]]
+            r.tg_source = "NEDECN"
         return r
 
     out = []
@@ -1418,7 +1484,7 @@ def _with_nedecn(state: str, saved: list[Repeater], listed: list[dict]) -> list[
             callsign=m["callsign"], city=m["city"], state=state, country="United States", rx_freq=m["rx_freq"],
             offset=round(m["tx_freq"] - m["rx_freq"], 5), color_code=m["color_code"], network="NEDECN", status="on-air",
             talkgroups=[Talkgroup(tg, slot, name) for slot, tg, name in m["talkgroups"]],
-            lat=m["lat"], lon=m["lon"], nedecn="listed"))
+            lat=m["lat"], lon=m["lon"], nedecn="listed", tg_source="NEDECN" if m["talkgroups"] else ""))
     return out
 
 
@@ -1468,6 +1534,63 @@ def _with_repeaterbook(saved: list[Repeater], listed: list[dict]) -> list[Repeat
     return saved
 
 
+def _tg_source(r: Repeater) -> str:
+    """Where a repeater's talkgroups came from; RadioID's list is the one left when no other source set it."""
+    return r.tg_source or ("RadioID" if r.talkgroups else "")
+
+
+def _bm_talkgroups(raw, names: dict[int, str]) -> list[Talkgroup]:
+    """BrandMeister's static talkgroups for a device, as {talkgroup, slot} entries; bad entries are left out."""
+    found = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            number, slot = int(entry.get("talkgroup") or 0), int(entry.get("slot") or 2)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            found.append(Talkgroup(id=number, timeslot=slot if slot in (1, 2) else 2, description=names.get(number, "")))
+    return found
+
+
+def _with_brandmeister_only(state: str, saved: list[Repeater], index: dict[str, list[dict]]) -> list[Repeater]:
+    """
+    Repeaters BrandMeister lists in this state that no saved list has (matched by callsign and output frequency).
+    Only devices BrandMeister shows as linked (status 3), with a town and state it can read, in the ham bands.
+    Their talkgroups are read from BrandMeister when the codeplug is made, or now if saved in the last day.
+    """
+    have = {(brandmeister.base_callsign(r.callsign), round(r.rx_freq, 3)) for r in saved}
+    added = []
+    for devices in index.values():
+        for d in devices:
+            if d.get("status") != brandmeister.STATUS_LINKED:
+                continue
+            place = brandmeister.place_of(d)
+            if not place or place[1] != state:
+                continue
+            try:
+                tx, rx, cc = float(d.get("tx")), float(d.get("rx")), int(d.get("colorcode"))
+            except (TypeError, ValueError):
+                continue
+            call = brandmeister.base_callsign(d.get("callsign") or "")
+            if not call or not 0 <= cc <= 15 or (call, round(tx, 3)) in have or not user_lists.in_ham_bands(tx, rx):
+                continue
+            have.add((call, round(tx, 3)))
+            lat, lon = brandmeister.coordinates(d)
+            added.append(Repeater(callsign=call, city=place[0], state=state, country="United States", rx_freq=tx,
+                                  offset=round(rx - tx, 5), color_code=cc, network="BrandMeister", status="on-air",
+                                  lat=lat, lon=lon, listed_by="BrandMeister"))
+    return saved + added
+
+
+def _bm_devices(problems: list[str], skipped: str) -> dict[str, list[dict]]:
+    """BrandMeister's repeaters by callsign, from the device list saved by its download ({} when none)."""
+    devices = _from_brandmeister(brandmeister.get_all_devices, brandmeister._load_api_key(), problems=problems,
+                                 skipped=skipped)
+    return brandmeister.build_repeater_index(devices) if devices else {}
+
+
 @app.post("/api/search-repeaters")
 def search_repeaters(req: SearchRepeatersRequest):
     # Search by state only; the user selects from results
@@ -1480,11 +1603,13 @@ def search_repeaters(req: SearchRepeatersRequest):
     distances: dict[str, Optional[float]] = {}
     missing: list[str] = []
     out_of_band = 0
+    problems: list[str] = []
+    bm_index = _bm_devices(problems, "Repeaters weren't checked against BrandMeister (no ✓BM marks).")
     for state in unique_states:
         saved = _repeaters_in(state)
         if not saved:
             missing.append(state)
-        for r in saved:
+        for r in _with_brandmeister_only(state, saved, bm_index):
             if not user_lists.in_ham_bands(r.rx_freq, r.tx_freq):
                 out_of_band += 1  # lists saved before this check was added can still hold them
                 continue
@@ -1510,14 +1635,21 @@ def search_repeaters(req: SearchRepeatersRequest):
         where = (round(r.rx_freq, 4), round(r.tx_freq, 4), r.color_code, r.state, r.city.casefold())
         return [o.callsign for o in channels[where] if o is not r]
 
-    # BM verification
-    bm_index: dict = {}
-    bm_key = brandmeister._load_api_key()
-    problems: list[str] = []
-    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key, problems=problems,
-                                 skipped="Repeaters weren't checked against BrandMeister (no ✓BM marks).")
-    if devices:
-        bm_index = brandmeister.build_repeater_index(devices)
+    # BrandMeister's own talkgroups where they were read in the last day; else they're read when the codeplug is made
+    on_bm: set[int] = set()
+    names = bm_catalog_mod.load_tg_names() if bm_index else {}
+    for r in all_repeaters:
+        devices = brandmeister.devices_for(r.callsign, r.rx_freq, bm_index) if bm_index else []
+        if not devices:
+            continue
+        on_bm.add(id(r))
+        if r.nedecn == "listed":
+            continue
+        for d in devices:
+            found = _bm_talkgroups(brandmeister.cached_device_talkgroups(d.get("id")), names) if d.get("id") else []
+            if found:
+                r.talkgroups, r.tg_source = found, "BrandMeister"
+                break
 
     analog_keys = _keys_in(unique_states, analog=True)
 
@@ -1543,7 +1675,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             color_code=r.color_code,
             network=r.network,
             timeslot_summary=ts_summary,
-            bm_verified=brandmeister.is_on_brandmeister(r.callsign, bm_index),
+            bm_verified=id(r) in on_bm,
             talkgroup_count=len(r.talkgroups),
             # Without talkgroups the builder falls back to BrandMeister defaults, which
             # is a guess. Leave those for the user to pick.
@@ -1551,7 +1683,8 @@ def search_repeaters(req: SearchRepeatersRequest):
             also_fm=_mode_key(r.callsign, r.rx_freq) in analog_keys,
             distance_miles=distances.get(_repeater_key(r)),
             same_channel=same_channel(r),
-            nedecn=r.nedecn, listed_by=r.listed_by,
+            nedecn=r.nedecn, listed_by=r.listed_by, tg_source=_tg_source(r),
+            bm_later=id(r) in on_bm and r.nedecn != "listed" and r.tg_source != "BrandMeister",
         ))
 
     return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band, "problems": problems}
@@ -1755,8 +1888,10 @@ def generate(req: GenerateRequest):
     all_repeaters: list[Repeater] = []
     unique_states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
 
+    problems: list[str] = []   # what went wrong without stopping the codeplug: on the page and in the README
+    bm_index = _bm_devices(problems, "Repeaters weren't filled in from BrandMeister.")
     for state in unique_states:
-        for r in _repeaters_in(state):
+        for r in _with_brandmeister_only(state, _repeaters_in(state), bm_index):
             key = _repeater_key(r)
             if key not in seen and user_lists.in_ham_bands(r.rx_freq, r.tx_freq):
                 all_repeaters.append(r)
@@ -1778,16 +1913,10 @@ def generate(req: GenerateRequest):
     # BM data — use CSV catalog as primary TG name source; API for device verification
     bm_talkgroups: dict[int, str] = bm_catalog_mod.load_tg_names()
     bm_key = brandmeister._load_api_key()
-    bm_index: dict = {}
-    problems: list[str] = []   # what went wrong without stopping the codeplug: on the page and in the README
     # Merge API names (API wins for any overlap, but CSV covers most)
     api_names = _from_brandmeister(brandmeister.get_all_talkgroups, bm_key, problems=problems,
                                    skipped="Talkgroup names came from the saved catalog only.")
     bm_talkgroups.update(api_names)
-    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key, problems=problems,
-                                 skipped="Repeaters without talkgroups weren't filled in from BrandMeister.")
-    if devices:
-        bm_index = brandmeister.build_repeater_index(devices)
 
     # A BrandMeister repeater's static talkgroups come from BrandMeister's own device settings, ahead of RadioID's
     # list, which is entered by hand and often old. RadioID's list stays when BrandMeister has none or can't be read.
@@ -1816,18 +1945,9 @@ def generate(req: GenerateRequest):
                                     f"{fetchers.explain('BrandMeister', e)} {kept}")
                     bm_failed = True
                     break
-                raw_tgs = [t for t in raw_tgs if isinstance(t, dict)] if isinstance(raw_tgs, list) else []
-                found = []
-                for entry in raw_tgs:
-                    try:
-                        number, slot = int(entry.get("talkgroup") or 0), int(entry.get("slot") or 2)
-                    except (TypeError, ValueError):
-                        continue
-                    if number > 0:
-                        found.append(Talkgroup(id=number, timeslot=slot if slot in (1, 2) else 2,
-                                               description=bm_talkgroups.get(number, "")))
+                found = _bm_talkgroups(raw_tgs, bm_talkgroups)
                 if found:
-                    rep.talkgroups = found
+                    rep.talkgroups, rep.tg_source = found, "BrandMeister"
                     break  # use first device record that has TG data
 
     # Build request
@@ -1863,6 +1983,8 @@ def generate(req: GenerateRequest):
                         f"RadioID's talkgroups where it had them ({', '.join(unasked[:8])}"
                         f"{'…' if len(unasked) > 8 else ''}).")
     codeplug.notes += problems
+    if note := _sources_note(repeaters):
+        codeplug.notes.append(note)
 
     # --- Reorganize hotspot into per-category zones ---
     # The builder created a single "Hotspot" zone; replace it with category zones.
@@ -2066,6 +2188,10 @@ def generate(req: GenerateRequest):
                                    (p["country"] or "").lower() != req.country.lower(),
                                    continents.continent_of(p["country"] or "") != mine))
         codeplug.address_book, codeplug.address_book_left_out = people[:limit], max(0, len(people) - limit)
+
+    if req.check_only:  # before the download: what the radio can't hold, so the user can change it first
+        return {"limits": _limits(codeplug, req), "channels": len(codeplug.channels), "zones": len(codeplug.zones),
+                "contacts": len(codeplug.contacts), "problems": problems}
 
     # The server's local time (TZ in the compose file), in the README and the file name
     now = datetime.now()

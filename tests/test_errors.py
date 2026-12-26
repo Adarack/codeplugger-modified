@@ -213,3 +213,69 @@ def test_radioids_talkgroups_stay_when_brandmeister_has_none_or_fails(isolated, 
         "1 more BrandMeister repeaters weren't asked after that, so they keep RadioID's talkgroups where it had them "
         "(W1CCC)."]
     assert [t.id for t in a.talkgroups] == [1] and [t.id for t in c.talkgroups] == [1]
+
+
+def test_search_shows_where_talkgroups_come_from_and_brandmeister_only_repeaters(isolated, monkeypatch):
+    from codeplug.models import Talkgroup
+    radioid_rep = Repeater(callsign="W9AAA", city="Chicago", state="Illinois", country="United States",
+                           rx_freq=442.1, offset=5.0, color_code=1, network="BrandMeister", status="on-air",
+                           talkgroups=[Talkgroup(id=1, timeslot=1, description="")])
+    bm_rep = Repeater(callsign="W9BBB", city="Chicago", state="Illinois", country="United States", rx_freq=442.2,
+                      offset=5.0, color_code=1, network="BrandMeister", status="on-air",
+                      talkgroups=[Talkgroup(id=1, timeslot=1, description="")])
+    devices = [{"id": 11, "callsign": "W9BBB Chicago", "tx": "442.2000", "rx": "447.2000", "status": 3,
+                "city": "Chicago, IL", "colorcode": 1},
+               {"id": 12, "callsign": "W9CCC", "tx": "443.3000", "rx": "448.3000", "status": 3, "colorcode": 3,
+                "city": "OAK PARK,IL", "lat": 50, "lng": -3},
+               {"id": 13, "callsign": "W9DDD", "tx": "443.4000", "rx": "448.4000", "status": 4, "colorcode": 3,
+                "city": "Oak Park, IL"},   # not linked: left out
+               {"id": 14, "callsign": "W9EEE", "tx": "443.5000", "rx": "448.5000", "status": 3, "colorcode": 3,
+                "city": "Gary, IN"}]       # another state
+    monkeypatch.setattr(brandmeister, "_load_api_key", lambda: "")
+    monkeypatch.setattr(brandmeister, "get_all_devices", lambda *a, **k: devices)
+    monkeypatch.setattr(brandmeister, "cached_device_talkgroups",
+                        lambda d, **k: [{"talkgroup": 31093, "slot": 2}] if d == 11 else None)
+    with patch("web.app._repeaters_in", return_value=[radioid_rep, bm_rep]):
+        found = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Illinois"}]}).json()
+    rows = {r["callsign"]: r for r in found["repeaters"]}
+    assert set(rows) == {"W9AAA", "W9BBB", "W9CCC"}
+    assert (rows["W9AAA"]["tg_source"], rows["W9AAA"]["bm_verified"], rows["W9AAA"]["bm_later"]) == ("RadioID", False, False)
+    assert (rows["W9BBB"]["tg_source"], rows["W9BBB"]["timeslot_summary"], rows["W9BBB"]["bm_verified"]) == \
+        ("BrandMeister", "TS2:31093", True)
+    c = rows["W9CCC"]
+    assert (c["listed_by"], c["city"], c["color_code"], c["tg_source"], c["bm_later"], c["selected"]) == \
+        ("BrandMeister", "Oak Park", 3, "", True, False)
+    assert abs(c["tx_freq"] - 448.3) < 1e-6
+
+
+def test_the_readme_says_where_talkgroups_came_from(isolated, monkeypatch):
+    rep = Repeater(callsign="W9XYZ", city="Chicago", state="Illinois", country="United States", rx_freq=442.0625,
+                   offset=5.0, color_code=1, network="BrandMeister", status="on-air", talkgroups=[])
+    monkeypatch.setattr(brandmeister, "get_all_devices", lambda *a, **k: [])
+    with patch("web.app._repeaters_in", return_value=[rep]):
+        r = client.post("/api/generate", json=GENERATE)
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    readme = zf.read(next(n for n in zf.namelist() if "README" in n.upper())).decode()
+    assert ("Where each repeater's talkgroups came from. none known (network defaults): W9XYZ Chicago 442.062"
+            in readme)
+
+
+def test_check_only_says_what_wont_fit_and_downloads_nothing(isolated, monkeypatch):
+    from codeplug.models import Codeplug
+    rep = Repeater(callsign="W9XYZ", city="Chicago", state="Illinois", country="United States", rx_freq=442.0625,
+                   offset=5.0, color_code=1, network="BrandMeister", status="on-air", talkgroups=[])
+    monkeypatch.setattr(brandmeister, "get_all_devices", lambda *a, **k: [])
+    monkeypatch.setattr(Codeplug, "MAX_CHANNELS", 1)
+    with patch("web.app._repeaters_in", return_value=[rep]):
+        r = client.post("/api/generate", json={**GENERATE, "check_only": True, "keep_copy": True})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/json")
+    body = r.json()
+    assert body["channels"] > 1
+    assert body["limits"] == [f"{body['channels']} channels: the factory CPS holds 1, so its import may stop or "
+                              "leave the rest out."]
+    conn = repeater_db.get_connection()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM codeplug_history").fetchone()[0] == 0  # nothing recorded
+    finally:
+        conn.close()
+    assert client.get("/api/files").json().get("files", []) == []

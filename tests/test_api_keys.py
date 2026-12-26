@@ -28,6 +28,7 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setattr(keys, "KEYS_PATH", tmp_path / "data" / "keys.json")
     monkeypatch.setattr(keys, "SECRET_PATH", tmp_path / "data" / "secret.key")
     monkeypatch.setattr(radioid_files, "CACHE_DIR", tmp_path / "radioid-files")
+    monkeypatch.setattr(radioid_files, "VERSIONS", tmp_path / "radioid-versions.json")
     monkeypatch.setattr(brandmeister, "_DEVICES_CACHE", tmp_path / "devices.json")
     monkeypatch.setattr(brandmeister, "_TALKGROUPS_CACHE", tmp_path / "talkgroups.json")
 
@@ -913,3 +914,102 @@ def test_one_callsign_at_two_sites_on_one_frequency_is_kept_twice(site):
     assert len(set(keys)) == 2
     analog = [r["county_name"] for r in client.post("/api/search-analog", json=where).json()["repeaters"] if r["callsign"] == "W1TWO"]
     assert sorted(analog) == ["Aton", "Bton"]
+
+
+def test_an_unchanged_radioid_file_is_not_downloaded_again(site):
+    """After a day the file is gone, but RadioID is asked with its ETag: a 304 keeps what is saved."""
+    import os
+    import time
+    plain = files(radioid())
+
+    def answer(request):
+        if request.headers.get("If-None-Match") == '"v1"':
+            return httpx.Response(304)
+        response = plain(request)
+        if response.status_code == 200:
+            response.headers["ETag"] = '"v1"'
+        return response
+    site.answer = answer
+    assert not fetch("radioid").json()["messages"][0]["error"]
+    assert len(site.seen) == 4 and not any("If-None-Match" in r.headers for r in site.seen)
+    for p in radioid_files.CACHE_DIR.glob("*"):
+        os.utime(p, (time.time() - 24 * 3600 - 5,) * 2)
+    client.get("/api/health")  # the day-old files are deleted
+    message = fetch("radioid").json()["messages"][0]
+    assert not message["error"] and "hasn't changed since" in message["text"] and "kept" in message["text"]
+    # rptrs.json with its ETag; the lists RadioID doesn't offer are asked again after a day, and are still missing
+    assert [r.headers.get("If-None-Match") for r in site.seen[4:]] == ['"v1"', None, None, None]
+    assert not list(radioid_files.CACHE_DIR.glob("*.json"))  # nothing was downloaded
+    assert client.get("/api/data").json()["lists"][0]["count"] == 1
+    fetch("radioid")  # asked again within a day: RadioID already said it is unchanged
+    assert len(site.seen) == 8
+    saved = json.loads(radioid_files.VERSIONS.read_text())
+    assert saved["rptrs.json"]["etag"] == '"v1"' and keys.get("radioid") not in radioid_files.VERSIONS.read_text()
+
+
+def test_a_changed_radioid_file_is_downloaded_and_a_deleted_list_is_asked_in_full(site):
+    import os
+    import time
+    version = {"tag": '"v1"'}
+
+    def answer(request):
+        if request.headers.get("If-None-Match") == version["tag"]:
+            return httpx.Response(304)
+        response = files(radioid(), radioid(callsign="W1NEW"))(request) if version["tag"] == '"v2"' else \
+            files(radioid())(request)
+        response.headers["ETag"] = version["tag"]
+        return response
+    site.answer = answer
+    fetch("radioid")
+    version["tag"] = '"v2"'
+    for p in radioid_files.CACHE_DIR.glob("*"):
+        os.utime(p, (time.time() - 24 * 3600 - 5,) * 2)
+    client.get("/api/health")
+    message = fetch("radioid").json()["messages"][0]
+    assert message["text"] == "Vermont: 2 repeaters saved from RadioID."
+    # a list deleted by hand has nothing to keep, so it is downloaded in full
+    client.delete("/api/data/radioid?state=Vermont")
+    for p in radioid_files.CACHE_DIR.glob("*"):
+        p.unlink()
+    before = len(site.seen)
+    assert fetch("radioid").json()["messages"][0]["text"] == "Vermont: 2 repeaters saved from RadioID."
+    assert not any("If-None-Match" in r.headers for r in site.seen[before:])
+
+
+def test_download_ages_say_how_old_each_list_is(site):
+    import time
+    now = time.time()
+    conn = repeater_db.get_connection()
+    for at, service, state, ok in ((now - 3 * 3600, "repeaterbook", "Vermont", 1),
+                                   (now - 25 * 3600, "repeaterbook", "Maine", 1),
+                                   (now - 2 * 3600, "brandmeister", "", 1),
+                                   (now - 600, "dvref", "", 0)):
+        repeater_db.log_download(conn, None, service, state, bool(ok), now=at)
+    conn.close()
+    ages = client.get("/api/download-ages").json()
+    assert set(ages) >= {"radioid", "radioid_contacts", "repeaterbook", "nedecn", "brandmeister", "dvref", "tgif",
+                         "freestar"}
+    assert ages["radioid"] == "Not downloaded yet."
+    assert ages["repeaterbook"].startswith("Downloaded for 2 states: newest 3 h ago, oldest 25 h ago (Maine).")
+    assert "Deleted after 24 hours for Maine: download again to use them." in ages["repeaterbook"]
+    assert "Kept 24 hours: the next is deleted in 21 h." in ages["repeaterbook"]
+    assert ages["brandmeister"].startswith("Downloaded 2 h ago. Can be downloaded again after ")
+    assert ages["dvref"].startswith("Not downloaded yet. The last try, at ") and "saved nothing" in ages["dvref"]
+    assert "Can be downloaded again after" in ages["dvref"]  # an hour after a failed try
+
+
+def test_unchanged_contacts_are_not_downloaded_again(site):
+    def answer(request):
+        if request.headers.get("If-None-Match") == '"p1"':
+            return httpx.Response(304)
+        response = files()(request)
+        response.headers["ETag"] = '"p1"'
+        return response
+    site.answer = answer
+    body = {"states": [], "continents": ["North America"]}
+    assert not fetch("radioid_contacts", body).json()["messages"][0]["error"]
+    for p in radioid_files.CACHE_DIR.glob("*"):
+        p.unlink()
+    message = fetch("radioid_contacts", body).json()["messages"][0]
+    assert not message["error"] and message["text"].startswith("RadioID's user list hasn't changed since ")
+    assert site.seen[-1].headers.get("If-None-Match") == '"p1"'
