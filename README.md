@@ -158,11 +158,16 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 
 ## What the app does
 
+The page runs top to bottom in one column:
+
 1. Enter your **DMR ID** — your callsign and name are filled in automatically
-2. Pick one or more **states** to search
-3. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate)
-4. Press **Download DMR repeaters**, then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
-5. Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
+2. Choose your radio's **firmware**. For WaveX, pick or upload your WaveX project; **My files** follows, with your
+   kept codeplugs and projects
+3. Pick one or more **states** to search
+4. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate). **Data downloads** (your own API keys)
+   and **Your repeater lists** follow
+5. Press **Download DMR repeaters**, then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
+   Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
 6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, dPMR, YSF, M17,
    D-STAR). On the **DMR** tab, pick hotspot talkgroups from the BrandMeister catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox.
    The **TGIF** and **SystemX** sub-tabs list those networks' talkgroups once downloaded; ticked ones go in "HS TGIF" and
@@ -177,15 +182,16 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
    dPMR or D-STAR list yet.
 7. Set TX power and hotspot frequency. The boxes are named from the radio's side: "Radio receives on" takes
    the hotspot's TX frequency and "Radio transmits on" its RX frequency (blank for a simplex hotspot). Everything you pick, from networks and repeaters to talkgroups, reflectors
-   and options, is saved with your account and comes back on your next visit (the disclaimer and initials don't).
-   The repeater searches in step 4 run again by themselves, and the page warns before making a codeplug without repeaters.
-8. Agree to the disclaimer, type your initials, click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
+   and options, is saved with your account and comes back on your next visit (the terms of use aren't).
+   The repeater searches in step 5 run again by themselves, and the page warns before making a codeplug without repeaters.
+8. Under **Generate**, choose what to export and whether to keep a copy in My files, check the summary of your codeplug,
+   agree to the terms of use and click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
 
 ---
 
 ## Optional: your own API keys
 
-Enter keys under "Your API keys" on the page, then press the download button to fill the local database for the states
+Enter keys under "Data downloads" on the page, then press the download button to fill the local database for the states
 you picked. Downloads run only when you press a button.
 
 | Site | What you need | What it adds |
@@ -234,9 +240,9 @@ many.
 Only the states you picked and the IDs you looked up are kept. The contact list is for your own radio: don't share it.
 
 **Contacts by continent.** Tick one or more continents under the RadioID key before *Download contacts* to save everyone
-registered on them instead of the states in step 2; each continent is one list, and the same daily file serves them all.
+registered on them instead of the states in step 3; each continent is one list, and the same daily file serves them all.
 Countries are placed with a built-in table (`codeplug/continents.py`); a country it doesn't know is named in the message
-so it can be added. In step 6, tick the continents to put in the codeplug. The DM-32UV takes 50,000 contacts from
+so it can be added. In step 7 (Options), tick the continents to put in the codeplug. The DM-32UV takes 50,000 contacts from
 Baofeng's CPS (Baofeng's listing) and about 326,000 with WaveX; beyond that the codeplug keeps people in your states
 first, then your country, then your continent, and the README says how many were left out. **Whole world** ticks every
 continent at once: RadioID's whole user list (about 320,000 people), which fits on a radio running WaveX.
@@ -423,7 +429,7 @@ python import_data.py --pdf Iowa_RC.pdf
 python import_data.py --stats
 ```
 
-**Hotspot talkgroups** need a list. Either press "Download talkgroups" under "Your API keys", or put your own
+**Hotspot talkgroups** need a list. Either press "Download talkgroups" under "Data downloads", or put your own
 `Talkgroups BrandMeister.csv` with the columns `Country`, `Talkgroup` and `Name` in the folder.
 Without a list you can still add talkgroups by hand.
 

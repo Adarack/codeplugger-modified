@@ -243,7 +243,7 @@ class GenerateRequest(BaseModel):
     hotspot_tx_freq: float = Field(default=0.0, ge=0)       # a duplex hotspot's input, where the radio transmits; 0: simplex
     power: str = "High"
     country: str = "United States"
-    initials: str
+    initials: str = ""  # no longer asked for; old pages still send it
     name_length: int = Field(default=12, ge=8, le=16)  # characters in channel, zone and talkgroup names
     include_contacts: bool = False  # add saved contacts for these states
     contact_continents: List[str] = Field(default=[], max_length=6)  # and saved contacts on these continents
@@ -909,7 +909,7 @@ def fetch_data(service: str, req: FetchInput):
     if chosen:
         states = []
     elif service not in _WHOLE_LISTS and not states:
-        raise HTTPException(status_code=400, detail="Add at least one state in step 2 first.")
+        raise HTTPException(status_code=400, detail="Add at least one state in step 3 first.")
     if not set(states) <= set(fetchers._FIPS):
         raise HTTPException(status_code=400, detail="Unknown state")
     if not _fetching.acquire(blocking=False):
@@ -1366,8 +1366,6 @@ def _kept_wavex_project(fid: int) -> dict:
 
 @app.post("/api/generate")
 def generate(req: GenerateRequest):
-    if not req.initials or len(req.initials.strip()) < 2:
-        raise HTTPException(status_code=400, detail="Initials required")
     if req.firmware == "wavex":  # WaveX keeps 14 characters of a channel name
         req.name_length = min(req.name_length, csv_export.WAVEX_CHANNEL_NAME_LEN)
         if req.wavex_project is None and req.wavex_project_file is not None:
