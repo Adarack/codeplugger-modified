@@ -316,7 +316,7 @@ def write_readme(codeplug: Codeplug, counts: dict, notes: list[str], generated: 
         lines.append("- Contacts by DMR ID aren't in this file: use the Codeplug Editor's DMR ID")
         lines.append("  Database tab instead.")
     lines += ["- " + n for n in [*codeplug.notes, *notes]]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + codeplug.details_section()
 
 
 def write_zip(codeplug: Codeplug, generated: str = "", callsign: str = "", dmr_id: int = 0,

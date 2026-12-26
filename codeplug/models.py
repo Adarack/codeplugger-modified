@@ -103,6 +103,15 @@ class Codeplug:
     address_book: list[dict] = field(default_factory=list)  # people, for digital_contacts.csv
     address_book_left_out: int = 0  # people chosen but left out: more than the radio holds
     notes: list[str] = field(default_factory=list)  # for the README's NOTES, such as talkgroups left out
+    # RepeaterBook's details of the repeaters in the codeplug (nodes, emergency nets, use, notes, its page): README lines
+    repeater_details: list[str] = field(default_factory=list)
+
+    def details_section(self) -> str:
+        """The README's REPEATER DETAILS section ("" when there are none)."""
+        if not self.repeater_details:
+            return ""
+        return ("\n\nREPEATER DETAILS (Data courtesy of RepeaterBook.com)\n"
+                "----------------------------------------------------\n" + "\n".join(self.repeater_details) + "\n")
 
     # The radio's own DMR ID, exported as dmr_id.csv.  Channel.dmr_id is a
     # *name* reference into that table, so the two must stay in sync.

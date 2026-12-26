@@ -275,7 +275,7 @@ def write_readme(codeplug: Codeplug) -> str:
     if codeplug.notes:
         notes = "NOTES\n-----\n" + "\n".join("- " + n for n in codeplug.notes) + "\n\n\n"
         text = text.replace("FILE CONTENTS\n", notes + "FILE CONTENTS\n", 1)
-    return text
+    return text.rstrip("\n") + "\n" + codeplug.details_section()
 
 
 def _factory_readme(codeplug: Codeplug) -> str:
@@ -976,7 +976,7 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
                      f"{dmr_id}: the radio keeps {dmr_id}.")
     lines += ["- " + p for p in wavex_problems(codeplug)]
     lines += ["- " + n for n in [*codeplug.notes, *notes]]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + codeplug.details_section()
 
 
 def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,

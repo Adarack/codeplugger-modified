@@ -86,3 +86,12 @@ def test_search_digital_lists_repeaterbooks_other_modes(client):
     got = client.post("/api/search-digital", json={"locations": [{"city": "", "state": "Vermont"}]}).json()
     assert [(r["mode"], r["callsign"], r["settings"]) for r in got["repeaters"]] == [("NXDN", "W1NX", {"ran": "1"})]
     assert "Vermont" in got["repeaterbook_until"]
+
+
+def test_other_digital_details_in_the_readme(client):
+    rows = [{**DIGITAL[0], "details": {"use": "OPEN", "emcomm": ["ARES"], "nodes": {"EchoLink": "1234"},
+                                       "rb_id": "77", "rb_state_id": "25"}}]
+    resp, zf = generate(client, firmware="wavex", wavex_project=project(), selected_digital=rows)
+    readme = zf.read("README.txt").decode()
+    assert "- W1P25 P25 443.1000 Boston, Massachusetts: Open; ARES; EchoLink 1234" in readme
+    assert "details.php?state_id=25&ID=77" in readme

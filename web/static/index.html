@@ -361,6 +361,8 @@
     .badge-bm   { background: var(--success-soft); color: var(--success); }
     .badge-warn { background: rgba(251,191,36,.12); color: var(--warning); }
     .badge-both { background: rgba(96,165,250,.14); color: #60a5fa; margin-left: .35rem; }
+    .badge-info { background: rgba(148,163,184,.14); color: var(--text-muted, #94a3b8); margin-left: .35rem; }
+    .rb-detail  { display: block; font-size: .78rem; margin-top: .1rem; }
 
     .empty-note {
       padding: 1.25rem; text-align: center;
@@ -1011,7 +1013,9 @@
 
         <div id="paneAnalog" role="tabpanel" aria-labelledby="tabAnalogBtn" class="hidden">
           <p class="muted mb-1">FM repeaters from your own local database, which starts empty, grouped into zones by state and band
-            (e.g. <em>NC 2m Analog</em>). CTCSS is encode-only, per normal ham practice.</p>
+            (e.g. <em>NC 2m Analog</em>). CTCSS is encode-only, per normal ham practice. Closed and private repeaters start unticked.</p>
+          <label class="mb-1" style="display:block"><input type="checkbox" id="useRxTone" onchange="updateSummary()">
+            Also set the receive tone (tone squelch) where RepeaterBook lists one: you then hear only that repeater</label>
           <button onclick="searchAnalog()" id="btnAnalog">Search analog repeaters</button>
           <div id="analogResults" class="hidden">
             <div class="table-toolbar">
@@ -2011,6 +2015,7 @@
         hotspot_freq: qs('#hsFreq').value.trim(),
         hotspot_tx_freq: qs('#hsTxFreq').value.trim(),
         export: qs('#exportMode').value,
+        use_rx_tone: qs('#useRxTone').checked,
         include_contacts: qs('#includeContacts').checked,
         continents: savedPicks.continents || pickedContinents('#includeContinents'),
         wavex_add_contacts: qs('#wavexAddContacts').checked,
@@ -2045,6 +2050,7 @@
       if (s.hotspot_freq) qs('#hsFreq').value = s.hotspot_freq;
       if (typeof s.hotspot_tx_freq === 'string') qs('#hsTxFreq').value = s.hotspot_tx_freq;
       if (['both', 'digital', 'analog'].includes(s.export)) qs('#exportMode').value = s.export;
+      if (typeof s.use_rx_tone === 'boolean') qs('#useRxTone').checked = s.use_rx_tone;
       if (typeof s.include_contacts === 'boolean') qs('#includeContacts').checked = s.include_contacts;
       if (typeof s.wavex_add_contacts === 'boolean') qs('#wavexAddContacts').checked = s.wavex_add_contacts;
       if (Array.isArray(s.continents) && s.continents.length) savedPicks.continents = s.continents.map(String);
@@ -2305,7 +2311,7 @@
           <td><input type="checkbox" class="other-cb" data-idx="${idx}" ${chosenOr(otherChoice, r.key, false) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)} ${OTHER_LABEL[r.mode] || r.mode}"></td>
           <td>${escapeHtml(OTHER_LABEL[r.mode] || r.mode)}</td>
-          <td><strong>${escapeHtml(r.callsign)}</strong></td>
+          <td><strong>${escapeHtml(r.callsign)}</strong>${rbDetails(r)}</td>
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
           <td>${escapeHtml(otherSetting(r)) || '<span class="muted">—</span>'}</td>
@@ -2323,7 +2329,8 @@
       if (qs('#firmware').value !== 'wavex') return [];
       return Array.from(qsa('.other-cb:checked')).map(cb => {
         const r = otherData[parseInt(cb.dataset.idx)];
-        return { mode: r.mode, callsign: r.callsign, city: r.city, state: r.state, rx_freq: r.rx_freq, tx_freq: r.tx_freq, settings: r.settings };
+        return { mode: r.mode, callsign: r.callsign, city: r.city, state: r.state, rx_freq: r.rx_freq, tx_freq: r.tx_freq,
+                 settings: r.settings, details: r.details || {} };
       });
     }
 
@@ -2491,6 +2498,22 @@
       }
     }
 
+    /** RepeaterBook's details of a repeater: badges after its name and a line below it. */
+    function rbDetails(r) {
+      const d = r.details || {}, out = [];
+      if (d.use && d.use !== 'OPEN') out.push(`<span class="badge badge-warn" title="RepeaterBook lists it as ${escapeHtml(d.use.toLowerCase())}">${escapeHtml(d.use[0] + d.use.slice(1).toLowerCase())}</span>`);
+      (d.emcomm || []).forEach(x => out.push(`<span class="badge badge-info">${escapeHtml(x)}</span>`));
+      const line = [
+        d.landmark && escapeHtml(d.landmark),
+        d.rx_tone && `sends ${escapeHtml(d.rx_tone)}`,
+        Object.entries(d.nodes || {}).map(([k, v]) => `${escapeHtml(k)} ${escapeHtml(v)}`).join(', '),
+        d.last_update && `updated ${escapeHtml(d.last_update.slice(0, 10))}`,
+        r.link && `<a href="${escapeHtml(r.link)}" target="_blank" rel="noopener">RepeaterBook</a>`,
+      ].filter(Boolean).join(' · ');
+      const notes = d.notes ? ` title="${escapeHtml(d.notes)}"` : '';
+      return out.join('') + (line || d.notes ? `<span class="rb-detail muted"${notes}>${line || 'notes'}${d.notes ? ' ⓘ' : ''}</span>` : '');
+    }
+
     function renderAnalog() {
       const tbody = qs('#analogTbody');
       tbody.innerHTML = '';
@@ -2504,7 +2527,7 @@
         tr.innerHTML = `
           <td><input type="checkbox" class="analog-cb" data-idx="${idx}" ${chosenOr(analogChoice, analogKey(r), r.selected !== false) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.name)}"></td>
-          <td><strong>${escapeHtml(r.name)}</strong>${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same output, input and tone as ${escapeHtml(r.same_channel.join(', '))}: the radio can't tell them apart, so only one is ticked. Usually one repeater listed twice. Tick the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
+          <td><strong>${escapeHtml(r.name)}</strong>${rbDetails(r)}${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same output, input and tone as ${escapeHtml(r.same_channel.join(', '))}: the radio can't tell them apart, so only one is ticked. Usually one repeater listed twice. Tick the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td class="hide-mobile">${escapeHtml(r.callsign)}</td>
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
@@ -2525,9 +2548,11 @@
     function getSelectedAnalog() {
       return Array.from(qsa('.analog-cb:checked')).map(cb => {
         const r = analogData[parseInt(cb.dataset.idx)];
+        const d = r.details || {};
         return { name: r.name, callsign: r.callsign, rx_freq: r.rx_freq,
                  tx_freq: r.tx_freq, ctcss_encode: r.ctcss_encode,
-                 state: r.state || '', town: r.county_name || '', from_repeaterbook: r.from_repeaterbook };
+                 ctcss_decode: qs('#useRxTone').checked && d.rx_tone ? d.rx_tone : 'None',
+                 state: r.state || '', town: r.county_name || '', from_repeaterbook: r.from_repeaterbook, details: d };
       });
     }
 
