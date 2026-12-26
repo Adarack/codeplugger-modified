@@ -355,6 +355,12 @@
       position: sticky; top: 0; z-index: 1;
     }
     .repeater-table tbody tr:hover { background: var(--card-hover); }
+    /* Sortable headers (every table): click or Enter for ascending, again for descending */
+    th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+    th.sortable:hover, th.sortable:focus-visible { color: var(--text); }
+    th.sortable::after { content: " ⇅"; opacity: .35; font-size: .85em; }
+    th.sortable[aria-sort="ascending"]::after { content: " ▲"; opacity: 1; }
+    th.sortable[aria-sort="descending"]::after { content: " ▼"; opacity: 1; }
     .repeater-table tbody tr:last-child td { border-bottom: none; }
     .repeater-table tbody tr.filtered-out { display: none; }
     .repeater-table td strong { font-weight: 600; }
@@ -1470,8 +1476,8 @@
         <tr data-id="${f.id}">
           <td><a href="/api/files/${f.id}" download>${escapeHtml(f.name)}</a></td>
           <td>${escapeHtml(f.kind_label)}${f.note ? `<div class="note">${escapeHtml(f.note)}</div>` : ''}</td>
-          <td class="num">${sizeText(f.size)}</td>
-          <td class="num">${escapeHtml(new Date(f.created_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</td>
+          <td class="num" data-sort="${f.size}">${sizeText(f.size)}</td>
+          <td class="num" data-sort="${f.created_at}">${escapeHtml(new Date(f.created_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</td>
           <td class="actions">
             <button class="secondary" data-act="rename" aria-label="Rename ${escapeHtml(f.name)}">Rename</button>
             <button class="secondary" data-act="delete" aria-label="Delete ${escapeHtml(f.name)}">Delete</button>
@@ -2257,6 +2263,7 @@
             <td>${r.tg}</td><td>${escapeHtml(r.name)}</td><td class="dialled"></td></tr>`).join('')}</tbody>
         </table></div>
         <p class="muted mt-1">Talkgroup data from <a href="${escapeHtml(info.url)}">${escapeHtml(info.site)}</a>.</p>`;
+      prepareSortable(pane);
       redrawDialled(net);
     }
 
@@ -2339,6 +2346,7 @@
         </table></div>
         <p class="muted mt-1">${dstar ? `Reflector list from <a href="http://www2.dstarinfo.com/reflectors.aspx">DSTARInfo</a>:
           information provided for personal use only; Compilation Copyright DSTARInfo.</p>` : `Reflector data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0)${rows.some(r => r.sponsor === 'FreeSTAR') ? ', and by the <a href="https://freestar.network/services/">FreeSTAR Network API</a> (GPL-3.0-or-later)' : ''}.</p>`}`;
+      prepareSortable(pane);
       reflectorCount(kind);
     }
 
@@ -2418,11 +2426,76 @@
     }
     function getSelectedOther() {
       if (qs('#firmware').value !== 'wavex') return [];
-      return Array.from(qsa('.other-cb:checked')).map(cb => {
+      return checkedInListOrder('.other-cb:checked').map(cb => {
         const r = otherData[parseInt(cb.dataset.idx)];
         return { mode: r.mode, callsign: r.callsign, city: r.city, state: r.state, rx_freq: r.rx_freq, tx_freq: r.tx_freq,
                  settings: r.settings, details: r.details || {} };
       });
+    }
+
+    // -------------------------------------------------------------------------
+    // Sorting any table by a column: click a header (or Enter / Space on it) to sort ascending, again for descending.
+    // Headers with a checkbox or no visible text (Add, Actions) don't sort. A sorted table stays sorted when its rows
+    // are drawn again. Sorting only moves rows: what is ticked, and the order things go into the codeplug, don't change.
+    // -------------------------------------------------------------------------
+    const sortCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const NUMBER = /^[-+]?\d*\.?\d+$/;
+    function cellSortValue(td) {
+      if (!td) return '';
+      if (td.dataset.sort !== undefined) return td.dataset.sort;
+      const box = td.querySelector('input[type=checkbox]');
+      if (box && !td.textContent.trim()) return box.checked ? '1' : '0';
+      const input = td.querySelector('input[type=text], input:not([type]), select');
+      if (input && !td.textContent.trim()) return input.value;
+      return td.textContent.replace(/\s+/g, ' ').trim();
+    }
+    function compareSortValues(a, b) {
+      if (!a !== !b) return a ? -1 : 1;                       // empty cells last
+      if (NUMBER.test(a) && NUMBER.test(b)) return parseFloat(a) - parseFloat(b);
+      return sortCollator.compare(a, b);
+    }
+    function sortTable(table) {
+      const col = Number(table.dataset.sortCol), dir = table.dataset.sortDir === 'desc' ? -1 : 1;
+      const tbody = table.tBodies[0];
+      if (!tbody || Number.isNaN(col)) return;
+      const rows = [...tbody.rows], notes = rows.filter(tr => tr.cells.length === 1 && tr.cells[0].colSpan > 1);
+      if (notes.length === rows.length) return;            // only an "empty" or error message
+      const keyed = rows.filter(tr => !notes.includes(tr)).map(tr => [cellSortValue(tr.cells[col]), tr]);
+      keyed.sort((x, y) => {
+        if (!x[0] !== !y[0]) return x[0] ? -1 : 1;          // empty cells last either way
+        return dir * compareSortValues(x[0], y[0]);
+      });
+      tbody.append(...keyed.map(k => k[1]), ...notes);
+      table._sortWatch?.takeRecords();                      // our own moves aren't a new drawing of the rows
+    }
+    function sortBy(th) {
+      const table = th.closest('table'), col = th.cellIndex;
+      const same = table.dataset.sortCol === String(col);
+      table.dataset.sortCol = col;
+      table.dataset.sortDir = same && table.dataset.sortDir === 'asc' ? 'desc' : 'asc';
+      table.tHead.querySelectorAll('th.sortable').forEach(h =>
+        h.cellIndex === col ? h.setAttribute('aria-sort', table.dataset.sortDir === 'asc' ? 'ascending' : 'descending')
+                            : h.removeAttribute('aria-sort'));
+      if (!table._sortWatch && table.tBodies[0]) {            // rows drawn again (a new search): sort them the same way
+        table._sortWatch = new MutationObserver(() => sortTable(table));
+        table._sortWatch.observe(table.tBodies[0], { childList: true });
+      }
+      sortTable(table);
+    }
+    function prepareSortable(root) {
+      (root || document).querySelectorAll('table thead th').forEach(th => {
+        if (th.classList.contains('sortable') || th.querySelector('input') || !th.textContent.trim()
+            || th.querySelector('.sr-only') && th.textContent.trim() === th.querySelector('.sr-only').textContent.trim()) return;
+        th.classList.add('sortable');
+        th.tabIndex = 0;
+        th.title = 'Sort by ' + th.textContent.trim().toLowerCase() + ' (click again to reverse)';
+        th.addEventListener('click', () => sortBy(th));
+        th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sortBy(th); } });
+      });
+    }
+    /** Ticked rows in their list's own order, however the table is sorted (the codeplug keeps that order). */
+    function checkedInListOrder(sel) {
+      return Array.from(qsa(sel)).sort((a, b) => Number(a.dataset.idx) - Number(b.dataset.idx));
     }
 
     /** Client-side row filter shared by both repeater tables. */
@@ -2652,7 +2725,7 @@
     }
 
     function getSelectedAnalog() {
-      return Array.from(qsa('.analog-cb:checked')).map(cb => {
+      return checkedInListOrder('.analog-cb:checked').map(cb => {
         const r = analogData[parseInt(cb.dataset.idx)];
         const d = r.details || {};
         return { name: r.name, callsign: r.callsign, rx_freq: r.rx_freq,
@@ -3013,7 +3086,7 @@
       const locations = states.map(s => ({ city: '', state: s }));
       const networks = Array.from(qsa('.net-cb:checked')).map(cb => cb.value);
 
-      const selected = Array.from(qsa('.rep-cb:checked')).map(cb => {
+      const selected = checkedInListOrder('.rep-cb:checked').map(cb => {
         const r = repeaterData[cb.dataset.idx];
         return r.key;
       });
@@ -3244,6 +3317,7 @@
       } catch (err) { qs('#usersError').textContent = why(err, 'Could not add the user.'); }
     };
 
+    prepareSortable(document);   // the tables already on the page; the TGIF/SystemX and reflector tabs do theirs
     loadMe().catch(e => listMessage(why(e, 'Could not read your account.'), true));
     loadLists().catch(e => listMessage(why(e, 'Could not read the saved lists.'), true));
     loadFiles().catch(e => fileMessage(why(e, 'Could not read your files.'), true));
