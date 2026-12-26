@@ -1009,16 +1009,16 @@
       <!-- STEP 5 -->
       <section class="step" id="step5">
         <h2><span class="step-number">6</span> Talkgroups <span class="optional-tag">Optional</span></h2>
-        <p class="step-hint">Talkgroups and reflectors for each digital mode the WaveX firmware supports.</p>
+        <p class="step-hint" id="modesHint">Talkgroups and reflectors for each digital mode the WaveX firmware supports.</p>
 
         <div class="tabs mode-tabs" role="tablist" aria-label="Digital modes">
           <button role="tab" id="modeTab-dmr" aria-selected="true" aria-controls="modePane-dmr" onclick="switchModeTab('dmr')">DMR</button>
-          <button role="tab" id="modeTab-nxdn" aria-selected="false" aria-controls="modePane-nxdn" onclick="switchModeTab('nxdn')">NXDN</button>
-          <button role="tab" id="modeTab-p25" aria-selected="false" aria-controls="modePane-p25" onclick="switchModeTab('p25')">P25</button>
-          <button role="tab" id="modeTab-dpmr" aria-selected="false" aria-controls="modePane-dpmr" onclick="switchModeTab('dpmr')">dPMR</button>
-          <button role="tab" id="modeTab-ysf" aria-selected="false" aria-controls="modePane-ysf" onclick="switchModeTab('ysf')">YSF</button>
-          <button role="tab" id="modeTab-m17" aria-selected="false" aria-controls="modePane-m17" onclick="switchModeTab('m17')">M17</button>
-          <button role="tab" id="modeTab-dstar" aria-selected="false" aria-controls="modePane-dstar" onclick="switchModeTab('dstar')">D-STAR</button>
+          <button role="tab" id="modeTab-nxdn" data-wavex-only aria-selected="false" aria-controls="modePane-nxdn" onclick="switchModeTab('nxdn')">NXDN</button>
+          <button role="tab" id="modeTab-p25" data-wavex-only aria-selected="false" aria-controls="modePane-p25" onclick="switchModeTab('p25')">P25</button>
+          <button role="tab" id="modeTab-dpmr" data-wavex-only aria-selected="false" aria-controls="modePane-dpmr" onclick="switchModeTab('dpmr')">dPMR</button>
+          <button role="tab" id="modeTab-ysf" data-wavex-only aria-selected="false" aria-controls="modePane-ysf" onclick="switchModeTab('ysf')">YSF</button>
+          <button role="tab" id="modeTab-m17" data-wavex-only aria-selected="false" aria-controls="modePane-m17" onclick="switchModeTab('m17')">M17</button>
+          <button role="tab" id="modeTab-dstar" data-wavex-only aria-selected="false" aria-controls="modePane-dstar" onclick="switchModeTab('dstar')">D-STAR</button>
         </div>
 
         <div id="modePane-dmr" role="tabpanel" aria-labelledby="modeTab-dmr">
@@ -1138,7 +1138,7 @@
             <span class="summary-label">Talkgroups (DMR hotspot)</span>
             <span class="summary-value pending" id="sumHotspot">—</span>
           </div>
-          <div class="summary-row">
+          <div class="summary-row" id="sumModesRow">
             <span class="summary-label">Other modes (WaveX hotspot)</span>
             <span class="summary-value pending" id="sumModes">—</span>
           </div>
@@ -1306,6 +1306,14 @@
       qs('#stepsFactory').classList.toggle('hidden', wavex);
       qs('#wavexProjectBox').classList.toggle('hidden', !wavex);
       qs('#wavexAddContactsBox').classList.toggle('hidden', !wavex);
+      // Baofeng's own firmware does analog, APRS and DMR only: the other digital modes' tabs are WaveX's.
+      // Their picks are kept, and come back when WaveX is chosen again.
+      qsa('[data-wavex-only]').forEach(b => b.classList.toggle('hidden', !wavex));
+      qs('#sumModesRow').classList.toggle('hidden', !wavex);
+      qs('#modesHint').textContent = wavex ? 'Talkgroups and reflectors for each digital mode the WaveX firmware supports.'
+        : "DMR talkgroups for your hotspot. Baofeng's own firmware does analog, APRS and DMR; choose WaveX in step 2 for NXDN, P25, dPMR, YSF, M17 and D-STAR.";
+      const open = qs('.mode-tabs [aria-selected=true]');
+      if (!wavex && open && open.hasAttribute('data-wavex-only')) switchModeTab('dmr');
     }
     function milesText(r) {
       if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
