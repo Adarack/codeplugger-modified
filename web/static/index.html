@@ -1965,7 +1965,7 @@
       idle(button, label);
       showKeys(keyStatus);  // idle() turned the button on: a missing key or a pause turns it off again
     }
-    qsa('.source button').forEach(b => { b.onclick = () => sourceAction(b); });
+    qsa('.source button[data-act]').forEach(b => { b.onclick = () => sourceAction(b); });  // not Read hotspot settings: it has its own
 
     // -------------------------------------------------------------------------
     // Errors this page shows are also sent to the server's log ("ERROR ..."), so they can be reviewed later.
