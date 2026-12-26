@@ -169,7 +169,8 @@ The page runs top to bottom in one column:
 5. Press **Download DMR repeaters**, then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
    Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
 6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, dPMR, YSF, M17,
-   D-STAR). On the **DMR** tab, pick hotspot talkgroups from the BrandMeister catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox.
+   D-STAR). With Baofeng's factory firmware chosen in step 2 only the DMR tab shows, since that firmware does analog, APRS
+   and DMR; picks on the other tabs are kept for when WaveX is chosen again. On the **DMR** tab, pick hotspot talkgroups from the BrandMeister catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox.
    The **TGIF** and **SystemX** sub-tabs list those networks' talkgroups once downloaded; ticked ones go in "HS TGIF" and
    "HS SystemX" zones, each ending with its network's disconnect. A hotspot reaches these networks through its dial plan,
    which puts a digit in front of their numbers: WPSD's usual plan uses 5 for TGIF and 4 for SystemX, so TGIF 31665 is
