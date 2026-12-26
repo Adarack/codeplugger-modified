@@ -502,6 +502,8 @@
     .blockers strong { display: block; margin-bottom: .3rem; color: var(--danger); }
     .blockers ul { margin: 0; padding-left: 1.1rem; }
     .blockers li { margin: .12rem 0; }
+    .blockers.warnings { background: rgba(251,191,36,.10); border-color: rgba(251,191,36,.3); color: #f3dfae; }
+    .blockers.warnings strong { color: #fbbf24; }
 
     .generate-wrap { padding: 0 1.1rem 1.1rem; }
     #btnGenerate { width: 100%; font-size: 1rem; padding: .7rem 1rem; }
@@ -1139,6 +1141,10 @@
             <strong>Before you can generate</strong>
             <ul id="blockerList"></ul>
           </div>
+          <div class="blockers warnings hidden" id="genWarnings" role="status">
+            <strong>Check before you generate</strong>
+            <ul id="genWarningList"></ul>
+          </div>
         </div>
         <div class="generate-wrap">
           <label for="firmware">For</label>
@@ -1395,6 +1401,7 @@
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
+      if (savedStates.length) searchAgain();  // the lists in step 4 are back, with your saved ticks
       if (Number.isInteger(saved.dmr_id) && !qs('#dmrId').value) {
         qs('#dmrId').value = saved.dmr_id;
         lookupUser();  // the app keeps looked-up IDs, so this does not download anything again
@@ -2166,6 +2173,33 @@
     // -------------------------------------------------------------------------
     // Step 4: Analog repeaters
     // -------------------------------------------------------------------------
+    // A new visit (or a reload after signing in again) runs step 4's searches by itself, so the saved repeater
+    // ticks are back in the lists: else a codeplug would be made without any repeaters. Generate waits for it.
+    let searching = null;
+    function searchAgain() {
+      const mode = qs('#exportMode').value;
+      searching = (async () => {
+        if (mode !== 'analog' && qsa('.net-cb:checked').length) await searchRepeaters();
+        if (mode !== 'digital') await searchAnalog();
+      })().finally(() => { searching = null; updateSummary(); });
+      return searching;
+    }
+
+    /** What the codeplug will lack that you may not mean to leave out; shown, and asked about before generating. */
+    function collectWarnings() {
+      const w = [], mode = qs('#exportMode').value;
+      if (!getSelectedStates().length) return w;
+      if (mode !== 'analog' && !repeaterData.length)
+        w.push('No DMR repeaters are listed, so the codeplug will have none. Press "Search DMR repeaters" in step 4 to list them.');
+      else if (mode !== 'analog' && !qsa('.rep-cb:checked').length)
+        w.push('No DMR repeaters are ticked in step 4, so the codeplug will have none.');
+      if (mode !== 'digital' && !analogData.length)
+        w.push('No analog repeaters are listed, so the codeplug will have none. Press "Search analog repeaters" in step 4 to list them.');
+      else if (mode !== 'digital' && !qsa('.analog-cb:checked').length)
+        w.push('No analog repeaters are ticked in step 4, so the codeplug will have none.');
+      return w;
+    }
+
     async function searchAnalog() {
       clearError('analogError');
       const states = getSelectedStates();
@@ -2456,6 +2490,9 @@
       const blockers = collectBlockers();
       qs('#blockerList').innerHTML = blockers.map(t => `<li>${escapeHtml(t)}</li>`).join('');
       qs('#blockers').classList.toggle('hidden', blockers.length === 0);
+      const warnings = searching ? [] : collectWarnings();
+      qs('#genWarningList').innerHTML = warnings.map(t => `<li>${escapeHtml(t)}</li>`).join('');
+      qs('#genWarnings').classList.toggle('hidden', warnings.length === 0);
       qs('#btnGenerate').disabled = blockers.length > 0;
     }
 
@@ -2465,8 +2502,11 @@
     async function generateCodeplug() {
       clearError('genError');
 
+      if (searching) { busy(qs('#btnGenerate'), 'Listing repeaters…'); await searching; idle(qs('#btnGenerate'), 'Generate & download'); }
       const blockers = collectBlockers();
       if (blockers.length) { setError('genError', blockers[0]); return; }
+      const warnings = collectWarnings();
+      if (warnings.length && !confirm(warnings.join('\n\n') + '\n\nGenerate anyway?')) return;
 
       const dmrId = parseInt(qs('#dmrId').value, 10);
       const states = getSelectedStates();

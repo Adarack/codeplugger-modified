@@ -178,6 +178,7 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 7. Set TX power and hotspot frequency. The boxes are named from the radio's side: "Radio receives on" takes
    the hotspot's TX frequency and "Radio transmits on" its RX frequency (blank for a simplex hotspot). Everything you pick, from networks and repeaters to talkgroups, reflectors
    and options, is saved with your account and comes back on your next visit (the disclaimer and initials don't).
+   The repeater searches in step 4 run again by themselves, and the page warns before making a codeplug without repeaters.
 8. Agree to the disclaimer, type your initials, click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
 
 ---
