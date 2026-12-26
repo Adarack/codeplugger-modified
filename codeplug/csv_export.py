@@ -448,6 +448,8 @@ DATA_CREDITS = {
     "freestar": "SystemX talkgroups and FreeSTAR's NXDN, P25, YSF and M17 destinations: from the\n"
                 "FreeSTAR Network API (GPL-3.0-or-later). Names were shortened to fit the radio.\n"
                 "https://freestar.network/services/",
+    "wpsd": "Hotspot frequencies, dial prefixes and modes: read from your own WPSD hotspot's\n"
+            "API when you asked. https://wpsd.radio/",
     "census": "Town locations for distances: US Census Bureau Gazetteer files.\n"
               "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html",
 }
