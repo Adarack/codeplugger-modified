@@ -1264,7 +1264,8 @@ def _add_network_zones(codeplug, req: GenerateRequest) -> int:
                 listed = listed[len(short) + 1:]
             # "NEDR - Massachusetts Statewide" keeps both parts ("TGIF NEDR MA"); a leading "The" goes first
             listed = re.sub(r"^the\s+", "", listed.replace(" - ", " "), flags=re.I)
-            name = numbers.get(number) or unique(make_hotspot_full_name(tg, listed, req.name_length, short), number)
+            name = numbers.get(number) or unique(make_hotspot_full_name(tg, listed, req.name_length, short, us=True),
+                                                 number)
             channel(name, number)
             if name not in members:
                 members.append(name)
