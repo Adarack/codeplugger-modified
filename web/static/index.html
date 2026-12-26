@@ -983,6 +983,7 @@
             <p class="muted hidden" id="analogCredit">Data courtesy of <a href="https://www.repeaterbook.com/">RepeaterBook.com</a>.</p>
           </div>
           <div id="analogError" class="error hidden"></div>
+          <div id="analogExpiry" class="hidden" role="status" style="margin-top:.6rem"></div>
         </div>
       </section>
 
@@ -1759,6 +1760,7 @@
           await loadPauses();
           clearResults();
           await loadLists();
+          if (['radioid', 'repeaterbook', 'nedecn'].includes(service) && getSelectedStates().length) searchAgain();  // the lists again, with your ticks
           if (service === 'radioid_contacts' && messages.some(m => !m.error)) {
             if (continents.length) continents.forEach(c => { const box = qs(`#includeContinents input[value="${c}"]`); if (box && !box.disabled) box.checked = true; });
             else qs('#includeContacts').checked = true;
@@ -2193,11 +2195,39 @@
         w.push('No DMR repeaters are listed, so the codeplug will have none. Press "Search DMR repeaters" in step 4 to list them.');
       else if (mode !== 'analog' && !qsa('.rep-cb:checked').length)
         w.push('No DMR repeaters are ticked in step 4, so the codeplug will have none.');
-      if (mode !== 'digital' && !analogData.length)
+      if (mode !== 'digital' && analogExpired.length)
+        w.push(`RepeaterBook's analog repeaters for ${analogExpired.join(', ')} were deleted after 24 hours, so the codeplug will have none from there. Download them again in step 4 (Analog).`);
+      if (mode !== 'digital' && !analogData.length && !analogExpired.length)
         w.push('No analog repeaters are listed, so the codeplug will have none. Press "Search analog repeaters" in step 4 to list them.');
       else if (mode !== 'digital' && !qsa('.analog-cb:checked').length)
         w.push('No analog repeaters are ticked in step 4, so the codeplug will have none.');
       return w;
+    }
+
+    // RepeaterBook's analog repeaters are kept 24 hours (its agreement with this app), then deleted: say until when,
+    // and name the states that are gone, with the download button, so a codeplug isn't made without them unseen.
+    let analogExpired = [];
+    function showAnalogExpiry(until, expired) {
+      const box = qs('#analogExpiry'), at = t => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+      analogExpired = Object.keys(expired);
+      const soonest = Object.values(until).sort((a, b) => a - b)[0];
+      const parts = [];
+      if (analogExpired.length)
+        parts.push(`<p class="error">RepeaterBook's analog repeaters for ${escapeHtml(analogExpired.join(', '))} were deleted
+          ${escapeHtml(at(Math.max(...Object.values(expired))))}, 24 hours after they were downloaded, as RepeaterBook's rules ask.
+          <button class="secondary" onclick="downloadAnalogAgain(this)">Download analog repeaters again</button></p>`);
+      if (soonest)
+        parts.push(`<p class="muted">RepeaterBook's repeaters shown here are deleted ${escapeHtml(at(soonest))}${Object.keys(until).length > 1 ? ' (the first of them)' : ''}: generate before then, or download them again.</p>`);
+      box.innerHTML = parts.join('');
+      box.classList.toggle('hidden', !parts.length);
+      updateSummary();
+    }
+    async function downloadAnalogAgain(button) {
+      const fetchButton = qs('.source[data-service="repeaterbook"] [data-act="fetch"]');
+      if (fetchButton.disabled) { setError('analogError', fetchButton.title || 'Save your RepeaterBook token in "Your API keys" first.'); return; }
+      busy(button, 'Downloading…');
+      await sourceAction(fetchButton);   // the same download as in "Your API keys", which lists the repeaters again
+      qs('#sourceMessages').scrollIntoView({ block: 'nearest' });
     }
 
     async function searchAnalog() {
@@ -2215,6 +2245,7 @@
         analogData = data.repeaters || [];
         renderAnalog();
         show(qs('#analogResults'));
+        showAnalogExpiry(data.repeaterbook_until || {}, data.repeaterbook_expired || {});
       } catch (e) {
         setError('analogError', e || 'Search failed');
       } finally {

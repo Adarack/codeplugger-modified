@@ -32,7 +32,7 @@ def test_database_is_outside_the_program():
 
 
 def test_analog_search_starts_empty_then_finds_what_was_added(data):
-    assert client.post("/api/search-analog", json=ILLINOIS).json() == {"repeaters": []}
+    assert client.post("/api/search-analog", json=ILLINOIS).json()["repeaters"] == []
     conn = repeater_db.get_connection()
     repeater_db.insert_repeater(conn, source="test", callsign="W9AAA", city="Town", state="Illinois",
                                 rx_freq=146.76, tx_freq=146.16, ctcss_encode="107.2")
@@ -73,3 +73,25 @@ def test_talkgroups_are_listed_by_name(data):
     (data / "tg.csv").write_text("Country,Talkgroup,Name\nUS,3125,Massachusetts\nUS,3109,Connecticut\nUS,3133,new Hampshire\n")
     assert [t["name"] for t in client.get("/api/hotspot-talkgroups").json()["groups"]["US States"]] == [
         "Connecticut", "Massachusetts", "new Hampshire"]
+
+
+def test_analog_search_says_when_repeaterbook_data_is_deleted_and_which_states_are_gone(data):
+    """RepeaterBook's repeaters are kept 24 hours: the search says until when, and names states deleted since."""
+    conn = repeater_db.get_connection()
+    try:
+        with conn:
+            conn.execute("INSERT INTO fetched_analog (callsign, city, state, rx_freq, tx_freq, imported_at) "
+                         "VALUES ('W9AAA', 'Town', 'Illinois', 146.76, 146.16, datetime('now', '-2 hours'))")
+        repeater_db.log_download(conn, None, "repeaterbook", "Illinois", True, now=repeater_db.time.time() - 7200)
+        repeater_db.log_download(conn, None, "repeaterbook", "Indiana", True, now=repeater_db.time.time() - 25 * 3600)
+        repeater_db.log_download(conn, None, "repeaterbook", "Iowa", True)  # just now, and RepeaterBook had none
+    finally:
+        conn.close()
+    states = {"locations": [{"city": "", "state": s} for s in ("Illinois", "Indiana", "Iowa", "Ohio")]}
+    answer = client.post("/api/search-analog", json=states).json()
+    assert len(answer["repeaters"]) == 1
+    now = repeater_db.time.time()
+    assert set(answer["repeaterbook_until"]) == {"Illinois"}
+    assert abs(answer["repeaterbook_until"]["Illinois"] - (now + 22 * 3600)) < 120
+    assert set(answer["repeaterbook_expired"]) == {"Indiana"}  # not Iowa (none to delete) nor Ohio (never asked)
+    assert abs(answer["repeaterbook_expired"]["Indiana"] - (now - 3600)) < 120
