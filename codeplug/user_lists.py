@@ -233,6 +233,28 @@ def radioid_row(r: dict) -> dict | None:
                 r.get("state"), r.get("country"), r.get("ipsc_network"), groups)
 
 
+# RadioID's P25, NXDN and D-STAR lists: each mode's own setting, by the names its files are expected to use
+_RADIOID_SETTINGS = {"P25": {"nac": ("nac", "p25_nac", "NAC")}, "NXDN": {"ran": ("ran", "nxdn_ran", "RAN")},
+                     "DSTAR": {"module": ("module", "dstar_module", "modules")}}
+
+
+def radioid_other_row(r: dict, mode: str) -> dict | None:
+    """One repeater from RadioID's p25_repeaters.json, nxdn_repeaters.json or dstar_repeaters.json."""
+    rx, offset, call = _number(r.get("frequency")), _number(r.get("offset")), _text(r.get("callsign")).upper()
+    if rx is None or offset is None or not call:
+        return None
+    tx = round(rx + offset, 5)
+    if not in_ham_bands(rx, tx) or not _state(r.get("state")):
+        return None
+    settings = {k: _first(r, names)[:12] for k, names in _RADIOID_SETTINGS[mode].items()}
+    if mode == "DSTAR":  # a module letter, A-Z
+        m = settings["module"].strip().upper()
+        settings["module"] = m[0] if m[:1].isalpha() and m[:1].isascii() else ""
+    return {"callsign": call, "city": _text((r.get("city") or "").split(",")[0]), "state": _state(r.get("state")),
+            "country": _text(r.get("country")), "rx_freq": rx, "tx_freq": tx, "mode": mode,
+            "settings": {k: v for k, v in settings.items() if v}, **_where(r.get("lat"), r.get("lng") or r.get("lon"))}
+
+
 def _dmr(rx, offset, color, call, city, state, country, network, groups, lat=None, lon=None) -> dict | None:
     rx, offset, call = _number(rx), _number(offset), _text(call).upper()
     color = "" if color is None else str(color).strip()

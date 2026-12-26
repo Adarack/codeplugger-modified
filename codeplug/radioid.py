@@ -24,6 +24,8 @@ from .paths import DATA_DIR
 
 BASE_URL = "https://radioid.net/static"
 REPEATERS, USERS, NXDN_USERS = "rptrs.json", "user.csv", "nxdn.csv"  # NXDN IDs: same columns as user.csv
+# RadioID's other repeater lists (its Database Dump Files page), read like rptrs.json
+OTHER_REPEATERS = {"P25": "p25_repeaters.json", "NXDN": "nxdn_repeaters.json", "DSTAR": "dstar_repeaters.json"}
 CACHE_DIR = DATA_DIR / "radioid-files"
 KEEP_SECONDS = 24 * 3600
 _MAX_BYTES = 200 * 1024 * 1024
@@ -85,7 +87,7 @@ def _file(name: str) -> pathlib.Path:
                     if size > _MAX_BYTES:
                         raise ValueError("file is too large")
                     out.write(chunk)
-            if name == REPEATERS:
+            if name == REPEATERS or name in OTHER_REPEATERS.values():
                 _load_repeaters(partial)
             elif next(_read_users(partial), None) is None:
                 raise ValueError("empty user list")
@@ -99,13 +101,37 @@ def _file(name: str) -> pathlib.Path:
 # Repeaters
 # ---------------------------------------------------------------------------
 
-def repeater_rows(state: str, country: str = "United States") -> list[dict]:
-    """Usable repeaters in one state, ready for repeater_db."""
-    rows = [user_lists.radioid_row(r) for r in _load_repeaters(_file(REPEATERS))
-            if str(r.get("country", "")).lower() == country.lower()
+def _in(r: dict, state: str, country: str, status_needed: bool = True) -> bool:
+    status = str(r.get("status", "")).lower()
+    return (str(r.get("country", "")).lower() == country.lower()
             and str(r.get("state", "")).strip().lower() == state.lower()
-            and str(r.get("status", "")).lower() in ("active", "on-air")]
-    return [r for r in rows if r]
+            and (status in ("active", "on-air") if status_needed or status else True))
+
+
+def repeater_rows(state: str, country: str = "United States") -> list[dict]:
+    """Usable repeaters in one state, ready for repeater_db: DMR, then RadioID's P25, NXDN and D-STAR ones."""
+    rows = [user_lists.radioid_row(r) for r in _load_repeaters(_file(REPEATERS)) if _in(r, state, country)]
+    return [r for r in rows if r] + other_repeater_rows(state, country)
+
+
+def other_repeater_rows(state: str, country: str = "United States") -> list[dict]:
+    """RadioID's P25, NXDN and D-STAR repeaters in one state (rows with a "mode"). A list it doesn't offer is skipped."""
+    out = []
+    for mode, name in OTHER_REPEATERS.items():
+        missing = CACHE_DIR / (name + ".missing")   # RadioID doesn't offer it: not asked again for a day
+        if missing.exists() and time.time() - missing.stat().st_mtime < KEEP_SECONDS:
+            continue
+        try:
+            listed = _load_repeaters(_file(name))
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                missing.touch()
+                continue
+            raise
+        out += [row for r in listed if _in(r, state, country, status_needed=False)
+                if (row := user_lists.radioid_other_row(r, mode))]
+    return out
 
 
 def search_repeaters(*, state: str = "", city: str = "", country: str = "United States",
