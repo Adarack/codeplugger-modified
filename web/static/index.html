@@ -973,6 +973,8 @@
                   onclick="switchRepeaterTab('digital')">Digital (DMR)</button>
           <button role="tab" id="tabAnalogBtn" aria-selected="false" aria-controls="paneAnalog"
                   onclick="switchRepeaterTab('analog')">Analog FM</button>
+          <button role="tab" id="tabOtherBtn" aria-selected="false" aria-controls="paneOther" data-firmware="wavex"
+                  onclick="switchRepeaterTab('other')">Other digital</button>
         </div>
 
         <div id="paneDigital" role="tabpanel" aria-labelledby="tabDigitalBtn">
@@ -1037,6 +1039,39 @@
           </div>
           <div id="analogError" class="error hidden"></div>
           <div id="analogExpiry" class="hidden" role="status" style="margin-top:.6rem"></div>
+        </div>
+
+        <div id="paneOther" role="tabpanel" aria-labelledby="tabOtherBtn" class="hidden">
+          <p class="muted mb-1">P25, NXDN, System Fusion, D-STAR and M17 repeaters from RepeaterBook's download (the same one as
+            the analog repeaters, deleted with them after 24 hours), for WaveX. Each ticked one becomes a channel in a zone
+            for its state and mode (e.g. <em>MA P25</em>) with its NAC, RAN, DG-IDs, repeater call or CAN where RepeaterBook
+            lists them. They start unticked.</p>
+          <button onclick="searchOther()" id="btnOther">Search other digital repeaters</button>
+          <div id="otherResults" class="hidden">
+            <div class="table-toolbar">
+              <input type="text" id="otherFilter" placeholder="Filter by mode, callsign, town or frequency…"
+                     oninput="filterTable('otherTbody', this.value)" aria-label="Filter other digital repeaters">
+              <span class="count-pill" id="otherCount">0 selected</span>
+            </div>
+            <div class="scroll-box">
+              <table class="repeater-table">
+                <thead>
+                  <tr>
+                    <th><input type="checkbox" id="selectAllOther" onchange="toggleAllOther()" aria-label="Select all other digital repeaters"></th>
+                    <th>Mode</th>
+                    <th>Callsign</th>
+                    <th>RX Freq</th>
+                    <th class="hide-mobile">TX Freq</th>
+                    <th>Setting</th>
+                    <th class="hide-mobile">Town</th>
+                  </tr>
+                </thead>
+                <tbody id="otherTbody"></tbody>
+              </table>
+            </div>
+            <p class="muted">Data courtesy of <a href="https://www.repeaterbook.com/">RepeaterBook.com</a>.</p>
+          </div>
+          <div id="otherError" class="error hidden"></div>
         </div>
       </section>
 
@@ -1177,7 +1212,7 @@
             <span class="summary-value pending" id="sumHotspot">—</span>
           </div>
           <div class="summary-row" id="sumModesRow">
-            <span class="summary-label">Other modes (hotspot)</span>
+            <span class="summary-label">Other modes</span>
             <span class="summary-value pending" id="sumModes">—</span>
           </div>
 
@@ -1370,6 +1405,7 @@
         : "DMR talkgroups for your hotspot. Baofeng's own firmware does analog, APRS and DMR; choose WaveX in step 2 for NXDN, P25, dPMR, YSF, M17 and D-STAR.";
       const open = qs('.mode-tabs [aria-selected=true]');
       if (open && open.classList.contains('hidden')) switchModeTab('dmr');
+      if (!wavex && qs('#tabOtherBtn').getAttribute('aria-selected') === 'true') switchRepeaterTab('digital');
     }
     function milesText(r) {
       if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
@@ -1939,6 +1975,8 @@
     function noteRow(cb) {
       if (cb.classList.contains('rep-cb')) {
         const r = repeaterData[cb.dataset.idx]; if (r) setChoice(repeaterChoice, r.key, cb.checked, !!r.selected);
+      } else if (cb.classList.contains('other-cb')) {
+        const r = otherData[cb.dataset.idx]; if (r) setChoice(otherChoice, r.key, cb.checked, false);
       } else {
         const r = analogData[cb.dataset.idx]; if (r) setChoice(analogChoice, analogKey(r), cb.checked, r.selected !== false);
       }
@@ -1951,7 +1989,7 @@
     document.addEventListener('change', e => {
       const el = e.target;
       if (el.classList.contains('tg-cb')) noteTg(el);
-      else if (el.classList.contains('rep-cb') || el.classList.contains('analog-cb')) noteRow(el);
+      else if (el.classList.contains('rep-cb') || el.classList.contains('analog-cb') || el.classList.contains('other-cb')) noteRow(el);
       if (el.closest('main') && !el.closest('#agreeBox')) saveSelectionsSoon();
     });
     document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq, #hsTxFreq')) saveSelectionsSoon(); });
@@ -1968,6 +2006,7 @@
           .map(n => [n, networkPrefixText(n)])),
         repeaters: Object.fromEntries(repeaterChoice),
         analog: Object.fromEntries(analogChoice),
+        other_digital: Object.fromEntries(otherChoice),
         power: qs('#power').value,
         hotspot_freq: qs('#hsFreq').value.trim(),
         hotspot_tx_freq: qs('#hsTxFreq').value.trim(),
@@ -2001,6 +2040,7 @@
       Object.keys(networkChosen).forEach(networkCount);
       for (const [k, v] of Object.entries(s.repeaters || {})) repeaterChoice.set(k, !!v);
       for (const [k, v] of Object.entries(s.analog || {})) analogChoice.set(k, !!v);
+      for (const [k, v] of Object.entries(s.other_digital || {})) otherChoice.set(k, !!v);
       if (['High', 'Middle', 'Low'].includes(s.power)) qs('#power').value = s.power;
       if (s.hotspot_freq) qs('#hsFreq').value = s.hotspot_freq;
       if (typeof s.hotspot_tx_freq === 'string') qs('#hsTxFreq').value = s.hotspot_tx_freq;
@@ -2215,11 +2255,76 @@
     // Step 4: Tabs and filtering
     // -------------------------------------------------------------------------
     function switchRepeaterTab(which) {
-      const digital = which === 'digital';
-      qs('#tabDigitalBtn').setAttribute('aria-selected', String(digital));
-      qs('#tabAnalogBtn').setAttribute('aria-selected', String(!digital));
-      qs('#paneDigital').classList.toggle('hidden', !digital);
-      qs('#paneAnalog').classList.toggle('hidden', digital);
+      for (const [tab, pane, name] of [['#tabDigitalBtn', '#paneDigital', 'digital'], ['#tabAnalogBtn', '#paneAnalog', 'analog'],
+                                       ['#tabOtherBtn', '#paneOther', 'other']]) {
+        qs(tab).setAttribute('aria-selected', String(which === name));
+        qs(pane).classList.toggle('hidden', which !== name);
+      }
+    }
+
+    // RepeaterBook's P25, NXDN, YSF, D-STAR and M17 repeaters (WaveX): unticked unless ticked before
+    let otherData = [];
+    const otherChoice = new Map();
+    const OTHER_LABEL = { P25: 'P25', NXDN: 'NXDN', YSF: 'YSF', DSTAR: 'D-STAR', M17: 'M17' };
+    function otherSetting(r) {
+      const s = r.settings || {};
+      if (r.mode === 'P25') return s.nac ? `NAC ${s.nac}` : '';
+      if (r.mode === 'NXDN') return s.ran ? `RAN ${s.ran}` : '';
+      if (r.mode === 'YSF') return [s.dgid_up ? `DG-ID ${s.dgid_up}` : '', s.dgid_down && s.dgid_down !== s.dgid_up ? `RX ${s.dgid_down}` : ''].filter(Boolean).join(' / ');
+      if (r.mode === 'M17') return s.can ? `CAN ${s.can}` : '';
+      return '';
+    }
+    async function searchOther() {
+      clearError('otherError');
+      const states = getSelectedStates();
+      if (!states.length) { setError('otherError', 'Add at least one state first'); return; }
+      busy(qs('#btnOther'), 'Searching…');
+      try {
+        const data = await api('/api/search-digital', { method: 'POST',
+          body: JSON.stringify({ locations: states.map(s => ({ city: '', state: s })), ...distanceLimit() }) });
+        otherData = data.repeaters || [];
+        renderOther();
+        show(qs('#otherResults'));
+      } catch (e) {
+        setError('otherError', e || 'Search failed');
+      } finally {
+        idle(qs('#btnOther'), 'Search other digital repeaters');
+        updateSummary();
+      }
+    }
+    function renderOther() {
+      const tbody = qs('#otherTbody');
+      tbody.innerHTML = '';
+      if (!otherData.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">No P25, NXDN, System Fusion, D-STAR or M17 repeaters from RepeaterBook for those states. They come with the analog download (step 4, RepeaterBook), which is deleted after 24 hours.</td></tr>';
+        return;
+      }
+      otherData.forEach((r, idx) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><input type="checkbox" class="other-cb" data-idx="${idx}" ${chosenOr(otherChoice, r.key, false) ? 'checked' : ''}
+                     aria-label="Include ${escapeHtml(r.callsign)} ${OTHER_LABEL[r.mode] || r.mode}"></td>
+          <td>${escapeHtml(OTHER_LABEL[r.mode] || r.mode)}</td>
+          <td><strong>${escapeHtml(r.callsign)}</strong></td>
+          <td>${r.rx_freq.toFixed(4)}</td>
+          <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
+          <td>${escapeHtml(otherSetting(r)) || '<span class="muted">—</span>'}</td>
+          <td class="hide-mobile"><span class="muted">${escapeHtml(r.city)}, ${escapeHtml(r.state)}</span>${milesText(r)}</td>`;
+        tbody.appendChild(tr);
+      });
+      qs('#selectAllOther').checked = otherData.every(r => chosenOr(otherChoice, r.key, false));
+    }
+    function toggleAllOther() {
+      const checked = qs('#selectAllOther').checked;
+      qsa('#otherTbody tr:not(.filtered-out) .other-cb').forEach(cb => { cb.checked = checked; noteRow(cb); });
+      updateSummary();
+    }
+    function getSelectedOther() {
+      if (qs('#firmware').value !== 'wavex') return [];
+      return Array.from(qsa('.other-cb:checked')).map(cb => {
+        const r = otherData[parseInt(cb.dataset.idx)];
+        return { mode: r.mode, callsign: r.callsign, city: r.city, state: r.state, rx_freq: r.rx_freq, tx_freq: r.tx_freq, settings: r.settings };
+      });
     }
 
     /** Client-side row filter shared by both repeater tables. */
@@ -2307,6 +2412,7 @@
       searching = (async () => {
         if (mode !== 'analog' && qsa('.net-cb:checked').length) await searchRepeaters();
         if (mode !== 'digital') await searchAnalog();
+        if (mode !== 'analog' && qs('#firmware').value === 'wavex') await searchOther();
       })().finally(() => { searching = null; updateSummary(); });
       return searching;
     }
@@ -2610,6 +2716,9 @@
       // only the modes the chosen firmware has (the tabs it shows)
       const other = Object.entries(reflectorChosen).filter(([k, s]) => s.size && !qs('#modeTab-' + k).classList.contains('hidden'))
         .map(([k, s]) => `${s.size} ${k.toUpperCase()}`);
+      const otherReps = mode === 'analog' || qs('#firmware').value !== 'wavex' ? 0 : qsa('.other-cb:checked').length;
+      if (otherReps) other.push(`${otherReps} other digital repeater${otherReps > 1 ? 's' : ''}`);
+      qs('#otherCount').textContent = `${qsa('.other-cb:checked').length} selected`;
       set('sumModes', other.length ? other.join(', ') : '—', other.length > 0);
 
       // Channel estimate: one per talkgroup plus a disconnect channel per zone.
@@ -2778,6 +2887,7 @@
           network_tgs: chosenNetworkTgs(),
           network_prefix: networkPrefixes(),
           selected_analog: getSelectedAnalog(),
+          selected_digital: getSelectedOther(),
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           hotspot_tx_freq: parseFloat(qs('#hsTxFreq').value) || 0,
           power: qs('#power').value,
