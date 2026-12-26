@@ -886,3 +886,29 @@ def test_radioid_repeaters_bring_its_p25_nxdn_and_dstar_lists(site):
     assert (got["W1N"]["settings"]["ran"], got["W1N"]["listed_by"], got["W1N"]["details"]["use"]) == \
         ("7", ["RepeaterBook", "RadioID"], "OPEN")
     assert (got["W1D"]["settings"], got["W1D"]["tx_freq"]) == ({"module": "C"}, 144.53)
+
+
+def test_one_callsign_at_two_sites_on_one_frequency_is_kept_twice(site):
+    # RadioID lists KB1KVD on 146.49 in two towns; RepeaterBook lists the Rehoboth one, without its RAN
+    nxdn = lambda city, ran: {"callsign": "KB1KVD", "city": city, "state": "Vermont", "country": "United States",
+                              "frequency": "146.49000", "offset": "-1.5", "ran": ran, "status": "ACTIVE"}
+    site.answer = files(radioid(), other={"nxdn_repeaters.json": [nxdn("Rehoboth", 2), nxdn("Newton", 1)]})
+    fetch("radioid")
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.replace_state(conn, "repeaterbook_api", "Vermont", [
+            {"callsign": "KB1KVD", "city": "Rehoboth", "state": "Vermont", "country": "US", "rx_freq": 146.49,
+             "tx_freq": 144.99, "mode": "NXDN", "settings": {}},
+            {"callsign": "W1TWO", "city": "Aton", "state": "Vermont", "country": "US", "rx_freq": 146.94,
+             "tx_freq": 146.34, "ctcss_encode": "100.0"},
+            {"callsign": "W1TWO", "city": "Bton", "state": "Vermont", "country": "US", "rx_freq": 146.94,
+             "tx_freq": 146.34, "ctcss_encode": "100.0"}])
+    finally:
+        conn.close()
+    where = {"locations": [{"city": "", "state": "Vermont"}]}
+    got = [(r["city"], r["settings"].get("ran"), r["listed_by"]) for r in client.post("/api/search-digital", json=where).json()["repeaters"]]
+    assert sorted(got) == [("Newton", "1", ["RadioID"]), ("Rehoboth", "2", ["RepeaterBook", "RadioID"])]
+    keys = [r["key"] for r in client.post("/api/search-digital", json=where).json()["repeaters"]]
+    assert len(set(keys)) == 2
+    analog = [r["county_name"] for r in client.post("/api/search-analog", json=where).json()["repeaters"] if r["callsign"] == "W1TWO"]
+    assert sorted(analog) == ["Aton", "Bton"]
