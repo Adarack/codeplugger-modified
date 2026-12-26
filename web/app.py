@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, dmr_networks, fetchers, keys, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, fetchers, keys, wpsd, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
@@ -122,6 +122,7 @@ class Settings(BaseModel):
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
     firmware: Optional[Literal["factory", "wavex", "radiofoundry"]] = None  # which programming software the export is for
     keep_copy: Optional[bool] = None  # keep each generated codeplug in My files
+    wpsd_url: Optional[str] = Field(default=None, max_length=200)  # the user's WPSD hotspot (codeplug/wpsd.py)
     # Everything picked on the page (networks, repeaters, talkgroups, reflectors, options), restored on the next
     # visit. The page's own shape; the server only keeps it, within a size limit.
     selections: Optional[dict] = None
@@ -545,6 +546,27 @@ def network_talkgroups():
             for net, info in dmr_networks.NETWORKS.items()}
 
 
+class WpsdRead(BaseModel):
+    url: str = Field(default="", max_length=200)   # blank: the saved address
+
+
+@app.post("/api/wpsd/read")
+def read_wpsd(req: WpsdRead):
+    """Read the user's WPSD hotspot's settings with their own saved token; the address is saved when it works."""
+    conn = repeater_db.get_connection()
+    try:
+        uid = users.user_id()
+        url = req.url.strip() or users.get_settings(conn, uid).get("wpsd_url", "")
+        try:
+            found = wpsd.read(url, keys.get("wpsd"))
+        except wpsd.WpsdError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        users.save_settings(conn, uid, {"wpsd_url": wpsd.base_url(url)})
+    finally:
+        conn.close()
+    return found
+
+
 @app.get("/api/settings")
 def read_settings():
     conn = repeater_db.get_connection()
@@ -556,6 +578,7 @@ def read_settings():
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
             "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
             "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True),
+            "wpsd_url": saved.get("wpsd_url", ""),
             "selections": saved.get("selections") or {}}
 
 
@@ -901,6 +924,7 @@ class FetchInput(BaseModel):
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister", "dvref")
+_KEY_SERVICES = (*_SERVICES, "wpsd")   # wpsd: the user's hotspot, read in /api/wpsd/read (not a download)
 _DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn", "tgif", "freestar")
 _WHOLE_LISTS = ("brandmeister", "dvref", "tgif", "freestar")  # downloads that take no states
 _fetching = threading.Lock()
@@ -912,7 +936,7 @@ def _report(done: int, total: int, text: str, wait: float = 0.0) -> None:
 
 
 def _known_service(service: str) -> None:
-    if service not in _SERVICES:
+    if service not in _KEY_SERVICES:
         raise HTTPException(status_code=404, detail="No such service")
 
 
@@ -933,7 +957,7 @@ def who_am_i():
 @app.get("/api/keys")
 def key_status():
     """Where each key comes from, never the key itself."""
-    return {s: keys.find(s)[1] for s in _SERVICES}
+    return {s: keys.find(s)[1] for s in _KEY_SERVICES}
 
 
 @app.put("/api/keys/{service}")
