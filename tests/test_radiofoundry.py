@@ -134,3 +134,51 @@ def test_saved_firmware_can_be_radiofoundry(client):
 def test_the_nxdn_id_goes_in_mode_settings(client):
     resp, zf, doc = generate(client, nxdn_id=12345)
     assert doc["radioFoundry"]["modeSettings"]["NXDN"] == {"unitId": 12345}
+
+
+def _station(prefix: str, rx: float, tgs: list[int], zone: str | None = None):
+    chans = [Channel(name=f"{prefix} {n}", channel_type="Digital", rx_freq=rx, tx_freq=rx + 5, color_code=1,
+                     timeslot=1 + i % 2, tx_contact=f"TG {n}", rx_group="None") for i, n in enumerate(tgs)]
+    return chans, Zone(name=zone or f"{prefix} DMR", channels=[c.name for c in chans])
+
+
+def test_each_repeater_gets_a_list_of_its_talk_groups_shared_when_the_same():
+    """RadioFoundry plays only a channel's own talk group and its list, so a repeater's channels share one list."""
+    contacts = [Contact(name=f"TG {n}", dmr_id=n, call_type="Group Call") for n in range(1, 60)]
+    a, za = _station("Alpha", 442.5, [1, 2, 3])
+    b, zb = _station("Bravo", 443.5, [3, 2, 1])         # the same talk groups: the same list
+    c, zc = _station("Charlie", 444.5, [7])             # one talk group: no list needed
+    d, zd = _station("Delta", 445.5, list(range(10, 50)), zone="HS Wide Area")   # 40: cut to 32
+    text, notes, counts = radiofoundry.build_yaml(Codeplug(contacts, [], a + b + c + d, [za, zb, zc, zd]), "KB1RXE", 1)
+    doc = load(text)
+    numbers = {body["id"]: body["number"] for (k, body) in by_id(doc["contacts"], kind=True).values()}
+    lists = {g["id"]: g for g in doc["groupLists"]}
+    assert [g["name"] for g in doc["groupLists"]] == ["Alpha DMR", "HS Wide Area"]
+    channels = [body for item in doc["channels"] for body in item.values()]
+    named = {ch["name"]: ch for ch in channels}
+    first = lists[named["Alpha 1"]["groupList"]]
+    assert [numbers[c] for c in first["contacts"]] == [1, 2, 3]
+    assert {named[f"Bravo {n}"]["groupList"] for n in (1, 2, 3)} == {named["Alpha 1"]["groupList"]}
+    assert "groupList" not in named["Charlie 7"]
+    hs = lists[named["Delta 10"]["groupList"]]
+    assert len(hs["contacts"]) == radiofoundry.GROUP_LIST_CONTACTS and numbers[hs["contacts"][0]] == 10
+    said = " ".join(notes)
+    assert "RX group lists: 2" in said and "1 RX group lists kept only their first 32" in said
+    assert counts["lists"] == 2
+
+
+def test_lists_past_the_radios_76_are_left_out_and_said():
+    contacts = [Contact(name=f"TG {n}", dmr_id=n, call_type="Group Call") for n in range(1, 400)]
+    chans, zones = [], []
+    for r in range(80):                                   # 80 repeaters with their own talk groups, two a zone
+        c, _ = _station(f"R{r}", 440 + r / 100, [2 * r + 1, 2 * r + 2])
+        chans += c
+        if r % 2:
+            zones.append(Zone(name=f"Z{r // 2}", channels=[x.name for x in chans[-4:]]))
+    text, notes, _ = radiofoundry.build_yaml(Codeplug(contacts, [], chans, zones), "KB1RXE", 1)
+    assert len(load(text)["groupLists"]) == radiofoundry.GROUP_LISTS
+    assert any(n.startswith("4 RX group lists left out") for n in notes)
+    # zones past the radio's 68 make no lists
+    many = [Zone(name=f"Y{r}", channels=[f"R{r} {2 * r + 1}", f"R{r} {2 * r + 2}"]) for r in range(80)]
+    text, notes, _ = radiofoundry.build_yaml(Codeplug(contacts, [], chans, many), "KB1RXE", 1)
+    assert len(load(text)["groupLists"]) == radiofoundry.ZONES and not any("lists left out" in n for n in notes)

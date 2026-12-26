@@ -603,6 +603,13 @@ any; NXDN runs at 4800 bit/s, sends RAN 1 and hears every RAN, as WPSD's default
 RadioFoundry YSF channel can't choose a room, and its DM-32UV build has no M17. RadioFoundry's project lists P25 and NXDN
 on the DM-32UV as built in but not yet checked on the air.
 
+**RX group lists.** RadioFoundry plays a group call only for the channel's own talk group and the channel's RX group
+list (or while you hold Monitor). So each repeater gets a list with all its talk groups, used by all its channels, and
+each hotspot zone gets one too: on any channel of a repeater you hear every talk group it carries on that time slot.
+Repeaters with the same talk groups share a list. Past 76 lists, or 32 talk groups in one, the README says what was left
+out. The other exports need no lists: WaveX plays every talk group on a channel without one, and Baofeng's firmware
+ignores them with GroupCall Match off.
+
 ---
 
 ## Features

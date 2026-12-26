@@ -20,6 +20,11 @@ def test_northampton_is_noho():
     assert town_name("Northamptonville") == "Northamptonville"
 
 
+def test_springfield_is_spfld():
+    assert town_name("Springfield") == "Spfld" and town_name("SPRINGFIELD") == "Spfld"
+    assert town_name("West Springfield") == "West Spfld"
+
+
 def test_names_in_the_codeplug():
     assert make_zone_name("OTIS", "447", "BrandMeister") == "Otis447 BM"
     assert make_zone_name("Northampton", "145", "NEDECN") == "NoHo145 NE"
