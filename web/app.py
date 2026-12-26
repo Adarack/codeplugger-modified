@@ -89,7 +89,7 @@ app.add_middleware(_AccountMiddleware)
 
 
 _SITE_NAMES = {"radioid.net": "RadioID", "repeaterbook.com": "RepeaterBook", "brandmeister.network": "BrandMeister",
-               "dvref.com": "DVRef", "tgif.network": "TGIF", "freestar.network": "FreeSTAR",
+               "dvref.com": "DVRef", "tgif.network": "TGIF", "freestar.network": "FreeSTAR", "dstarinfo.com": "DSTARInfo",
                "docs.google.com": "NEDECN's sheet", "wpsd.direct": "The hotspot"}
 
 
@@ -378,8 +378,9 @@ class GenerateRequest(BaseModel):
     wavex_project: Optional[dict] = None
     wavex_project_file: Optional[int] = None  # or one kept in My files
     wavex_add_dmr_contacts: bool = False  # and add the codeplug's talk groups to the radio's DMR contacts
-    # WaveX: reflectors ticked in the NXDN, P25, YSF and M17 tabs, by their number; each becomes a hotspot channel
-    reflectors: Dict[Literal["nxdn", "p25", "ysf", "m17"], List[str]] = Field(default={})
+    # WaveX: reflectors ticked in the NXDN, P25, YSF, M17 and D-STAR tabs, by their number (D-STAR: "REF001C");
+    # each becomes a hotspot channel
+    reflectors: Dict[Literal["nxdn", "p25", "ysf", "m17", "dstar"], List[str]] = Field(default={})
     # Hotspot talkgroups on other DMR networks, by their own number, and the digit the hotspot's dial plan puts in
     # front of each network's numbers (WPSD: 5 for TGIF, 4 for SystemX). None: dialled as they are.
     network_tgs: Dict[Literal["tgif", "systemx"], List[int]] = Field(default={})
@@ -605,14 +606,20 @@ _REFLECTOR_FIELDS = ("designator", "name", "country", "sponsor", "description")
 
 
 def _all_reflectors(conn) -> dict:
-    """DVRef's reflector lists, with FreeSTAR's NXDN, P25, YSF and M17 destinations that DVRef doesn't list."""
+    """DVRef's reflector lists, with FreeSTAR's NXDN, P25, YSF and M17 destinations that DVRef doesn't list, and
+    DSTARInfo's D-STAR reflectors (DVRef's D-STAR lists are switched off)."""
     saved = repeater_db.dvref_reflectors(conn)
-    extra, _ = repeater_db.network_list(conn, "freestar_reflectors", {})
-    out = {kind: list(rows) for kind, rows in saved.items()}
+    out = {kind: list(rows) for kind, rows in saved.items() if kind != "dstar"}
+    for name in ("freestar_reflectors", "dstarinfo_reflectors"):
+        extra, _ = repeater_db.network_list(conn, name, {})
+        _add_reflectors(out, extra)
+    return out
+
+
+def _add_reflectors(out: dict, extra) -> None:
     for kind, rows in (extra or {}).items():
         have = {str(r.get("designator") or "").strip() for r in out.get(kind, []) if isinstance(r, dict)}
         out.setdefault(kind, []).extend(r for r in rows if str(r.get("designator") or "").strip() not in have)
-    return out
 
 
 def _chosen_reflectors(chosen: dict) -> dict:
@@ -638,9 +645,10 @@ def reflectors():
     try:
         found = _all_reflectors(conn)
         last = conn.execute("SELECT MAX(at) FROM downloads WHERE service = 'dvref'").fetchone()[0]
+        dstar = conn.execute("SELECT MAX(at) FROM downloads WHERE service = 'dstarinfo' AND ok = 1").fetchone()[0]
     finally:
         conn.close()
-    return {"lists": {kind: [{f: str(r.get(f) or "").strip() for f in _REFLECTOR_FIELDS} for r in rows
+    return {"saved": {"dstar": dstar}, "lists": {kind: [{f: str(r.get(f) or "").strip() for f in _REFLECTOR_FIELDS} for r in rows
                              if isinstance(r, dict)]
                       for kind, rows in found.items()},
             "saved_at": last}
@@ -1144,8 +1152,8 @@ class FetchInput(BaseModel):
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister", "dvref")
 _KEY_SERVICES = (*_SERVICES, "wpsd")   # wpsd: the user's hotspot, read in /api/wpsd/read (not a download)
-_DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn", "tgif", "freestar")
-_WHOLE_LISTS = ("brandmeister", "dvref", "tgif", "freestar")  # downloads that take no states
+_DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn", "tgif", "freestar", "dstarinfo")
+_WHOLE_LISTS = ("brandmeister", "dvref", "tgif", "freestar", "dstarinfo")  # downloads that take no states
 _fetching = threading.Lock()
 _progress: dict = {"running": False}  # how far the running download is, for the page's progress bar
 
@@ -1249,6 +1257,8 @@ def fetch_data(service: str, req: FetchInput):
             messages = fetchers.fetch_tgif(_report)
         elif service == "freestar":
             messages = fetchers.fetch_freestar(_report)
+        elif service == "dstarinfo":
+            messages = fetchers.fetch_dstarinfo(_report)
         elif chosen:
             messages = fetchers.fetch_continents(chosen, _report)
         else:

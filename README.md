@@ -175,8 +175,8 @@ The page runs top to bottom in one column:
    devices whose town and state it can read) are added, marked **BrandMeister only**, and left unticked. The codeplug's
    README says where each repeater's talkgroups came from.
    Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
-6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, dPMR, YSF, M17,
-   D-STAR). With Baofeng's factory firmware chosen in step 2 only the DMR tab shows, since that firmware does analog, APRS
+6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, YSF, M17,
+   D-STAR; dPMR is left out, as it is hardly used in North America). With Baofeng's factory firmware chosen in step 2 only the DMR tab shows, since that firmware does analog, APRS
    and DMR; picks on the other tabs are kept for when WaveX is chosen again. On the **DMR** tab, pick hotspot talkgroups from the BrandMeister catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox.
    The **TGIF** and **SystemX** sub-tabs list those networks' talkgroups once downloaded; ticked ones go in "HS TGIF" and
    "HS SystemX" zones, each ending with its network's disconnect. A hotspot reaches these networks through its dial plan,
@@ -186,8 +186,12 @@ The page runs top to bottom in one column:
    The NXDN, P25, YSF and M17 tabs list
    DVRef's reflectors, and FreeSTAR's, once downloaded: each one you tick becomes a hotspot channel in an "HS NXDN", "HS P25",
    "HS YSF" or "HS M17" zone, in the WaveX export only (Baofeng's CPS has no such modes). On P25 and NXDN the channel's
-   talk group is the reflector's number; a YSF room and an M17 reflector are WaveX 1.7 channel settings. There is no
-   dPMR or D-STAR list yet.
+   talk group is the reflector's number; a YSF room and an M17 reflector are WaveX 1.7 channel settings.
+   The **D-STAR** tab lists DSTARInfo's REF reflector modules and what each is used for, once downloaded. Each one you
+   tick becomes a channel in an "HS D-STAR" zone (WaveX 1.7 or newer) with the reflector, such as REF030C, kept in the
+   channel and linked through the hotspot's module B, the usual one in WPSD and Pi-Star: turn D-Star on there, with RPT1
+   module B. D-STAR repeaters come from RadioID (whose list is gathered from DStarUsers.org and D-STAR UK) and
+   RepeaterBook, under step 5's "Other digital".
 7. Set TX power and hotspot frequency. The boxes are named from the radio's side: "Radio receives on" takes
    the hotspot's TX frequency and "Radio transmits on" its RX frequency (blank for a simplex hotspot). Everything you pick, from networks and repeaters to talkgroups, reflectors
    and options, is saved with your account and comes back on your next visit (the terms of use aren't).
@@ -212,6 +216,7 @@ RepeaterBook's is deleted, and when it can be downloaded again.
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and each BrandMeister repeater's static talkgroups as its sysop set them. These come before RadioID's list, which is often old; RadioID's stays when BrandMeister has none or can't be reached. A repeater is matched by callsign and output frequency, and its answer is kept a day. Linked repeaters only BrandMeister lists are added to the DMR search |
 | [TGIF Network](https://tgif.network/talkgroups.php) | Nothing | TGIF's talkgroup list for the TGIF tab. Shared; downloaded at most once a day. |
 | [FreeSTAR](https://freestar.network/services/) | Nothing | SystemX's talkgroups for the SystemX tab, and FreeSTAR's NXDN, P25, YSF and M17 destinations for those tabs. Shared; downloaded at most once a day, asking FreeSTAR whether its directory changed (its fair use is 60 requests an hour). |
+| [DSTARInfo](http://www2.dstarinfo.com/reflectors.aspx) | Nothing | D-STAR REF reflector modules and what each is used for, for the D-STAR tab. Shared; downloaded at most once a day. Information provided for personal use only; Compilation Copyright DSTARInfo. |
 | [WPSD](https://wpsd.radio/) (your own hotspot) | Your hotspot's address and an API token made in its dashboard | Step 7's hotspot frequencies (the radio's are the hotspot's the other way round), the TGIF and SystemX dial prefixes from DMRGateway's rewrite rules, your NXDN ID, and which modes are on: a codeplug with channels for a mode that is off on the hotspot gets a warning. The server asks the hotspot (only GETs of its settings; nothing is changed), so it must reach it on your network. Loopback and link-local addresses are refused. |
 | [DVRef](https://dvref.com/api/v2/) | Your own token from a free DVRef account | Talkgroup names for other DMR networks (DMR-MARC and others), used when a network's own list has none, and reflector lists for YSF, P25, NXDN and M17, plus URFD multimode reflectors as a reference list (each module's letter, mode and description, shown under the talkgroups step and never made into channels, since DVRef doesn't say what to dial to reach a module). Shared and kept, since DVRef's data is CC BY 4.0; downloaded at most once a day. |
 
@@ -652,6 +657,7 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 
 - **[TGIF Network](https://tgif.network/)** — TGIF's public talkgroup list, downloaded when you press the button. No TGIF data is included here.
 
+- **[DSTARInfo](http://www2.dstarinfo.com/reflectors.aspx)** — D-STAR reflectors and what each module is used for, from DSTARInfo's reflector list (information provided for personal use only; Compilation Copyright DSTARInfo), downloaded when you press the button. No DSTARInfo data is included here.
 - **[FreeSTAR Network](https://freestar.network/services/)** — SystemX talkgroups and FreeSTAR's NXDN, P25, YSF and M17 destinations, from the FreeSTAR Network API (GPL-3.0-or-later), downloaded when you press the button. The app shortens names to fit the radio. No FreeSTAR data is included here.
 
 The README in every generated codeplug credits this project, the original CODEPLUGGER and every source above,

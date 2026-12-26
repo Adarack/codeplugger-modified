@@ -308,7 +308,7 @@ def test_saved_answers_are_read_again_without_asking_dvref(site):
 
 
 def test_reflector_lists_are_served_for_the_talkgroup_tabs():
-    assert client.get("/api/reflectors").json() == {"lists": {}, "saved_at": None}
+    assert client.get("/api/reflectors").json() == {"saved": {"dstar": None}, "lists": {}, "saved_at": None}
     conn = repeater_db.get_connection()
     try:
         repeater_db.merge_dvref(conn, {"networks": [], "raw": {}, "reflectors": {
