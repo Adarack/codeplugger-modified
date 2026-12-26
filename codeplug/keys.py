@@ -28,6 +28,7 @@ NAMES = {
     "repeaterbook":            "REPEATERBOOK_API_TOKEN",
     "brandmeister":            "BM_API_KEY",
     "dvref":                   "DVREF_API_TOKEN",
+    "wpsd":                    "WPSD_API_TOKEN",     # the user's own hotspot (codeplug/wpsd.py)
 }
 
 

@@ -88,6 +88,15 @@ CREATE TABLE IF NOT EXISTS users (
     source        TEXT    NOT NULL DEFAULT 'local',   -- 'local' or 'authentik'
     created_at    TEXT    DEFAULT (datetime('now'))
 );
+-- A short summary of each codeplug generated (zones, channels by mode, contacts), to compare the next one with.
+CREATE TABLE IF NOT EXISTS codeplug_history (
+    id       INTEGER PRIMARY KEY,
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    firmware TEXT    NOT NULL,
+    at       REAL    NOT NULL,
+    summary  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS codeplug_history_user ON codeplug_history (user_id, firmware, at);
 CREATE TABLE IF NOT EXISTS user_settings (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name    TEXT    NOT NULL,
