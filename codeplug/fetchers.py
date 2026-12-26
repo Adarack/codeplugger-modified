@@ -13,7 +13,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from . import brandmeister, dmr_networks, dvref, keys, radioid, repeater_db, user_lists, users
+from . import brandmeister, dmr_networks, dstarinfo, dvref, keys, radioid, repeater_db, user_lists, users
 
 MAX_STATES = 10
 REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, except those refused as too many
@@ -176,6 +176,7 @@ _AGE_SERVICES = {  # service: (what a row is, kept for a day only, can be downlo
     "radioid": ("state", False, False), "radioid_contacts": ("continent", False, False),
     "repeaterbook": ("state", True, False), "nedecn": ("", False, True), "brandmeister": ("", False, True),
     "dvref": ("", False, True), "tgif": ("", False, True), "freestar": ("", False, True),
+    "dstarinfo": ("", False, True),
 }
 
 
@@ -567,7 +568,7 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
 
 
 # --- Other DMR networks' talkgroup lists: public, no key, one shared copy, at most once a day ---
-NETWORK_SITES = {"tgif": "TGIF", "freestar": "FreeSTAR"}
+NETWORK_SITES = {"tgif": "TGIF", "freestar": "FreeSTAR", "dstarinfo": "DSTARInfo"}
 
 
 def _network_gate(site: str, what: str) -> list[dict] | None:
@@ -662,3 +663,23 @@ def fetch_freestar(progress=_no_progress) -> list[dict]:
     return [{"text": f"{len(found['talkgroups'])} SystemX talkgroups saved from FreeSTAR"
                      + (f", and {others} NXDN, P25, YSF and M17 destinations for the reflector tabs" if others else "")
                      + ".", "error": False}]
+
+
+def fetch_dstarinfo(progress=_no_progress) -> list[dict]:
+    """DSTARInfo's D-STAR reflector list (its public page; personal use, credited)."""
+    if stop := _network_gate("dstarinfo", "DSTARInfo's D-STAR reflector list"):
+        return stop
+    progress(0, 1, "DSTARInfo reflectors")
+    try:
+        found = dstarinfo.download()
+    except (httpx.HTTPError, dmr_networks.NetworkListError) as e:
+        return _network_failed("dstarinfo", e)
+    progress(1, 1, "Done")
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.save_network_list(conn, "dstarinfo_reflectors", {"dstar": found})
+        repeater_db.log_download(conn, users.user_id(), "dstarinfo", "", True)
+    finally:
+        conn.close()
+    return [{"text": f"{len(found)} D-STAR reflector modules saved from DSTARInfo, for the D-STAR tab under Talkgroups.",
+             "error": False}]

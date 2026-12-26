@@ -17,6 +17,7 @@ Talkgroups belong in talk_groups.csv, not digital_contacts.csv.
 import csv
 import io
 import json
+import re
 import unicodedata
 import zipfile
 from collections import Counter
@@ -449,6 +450,9 @@ DATA_CREDITS = {
     "freestar": "SystemX talkgroups and FreeSTAR's NXDN, P25, YSF and M17 destinations: from the\n"
                 "FreeSTAR Network API (GPL-3.0-or-later). Names were shortened to fit the radio.\n"
                 "https://freestar.network/services/",
+    "dstarinfo": "D-STAR reflectors and what each module is used for: from DSTARInfo's reflector\n"
+                 "list, for personal use (Compilation Copyright DSTARInfo).\n"
+                 "http://www2.dstarinfo.com/reflectors.aspx",
     "wpsd": "Hotspot frequencies, dial prefixes and modes: read from your own WPSD hotspot's\n"
             "API when you asked. https://wpsd.radio/",
     "census": "Town locations for distances: US Census Bureau Gazetteer files.\n"
@@ -608,10 +612,15 @@ def _wavex_record(ch: Channel, contacts: dict[str, Contact]) -> dict:
 
 
 # Hotspot channels in WaveX's other digital modes, one per reflector the user ticked (DVRef's lists). WaveX's own
-# encodings (wx-core.js, chmode.c): modes 2 NXDN, 3 P25, 6 YSF, 7 M17; on P25 and NXDN a reflector is reached by its
-# talk group number; a YSF room and an M17 reflector are WaveX 1.7 channel settings, kept in rxTone, txTone and
-# x.s35, with x.f28 bit 7 marking them set.
-WAVEX_MODES = {"nxdn": (2, "NXDN"), "p25": (3, "P25"), "ysf": (6, "YSF"), "m17": (7, "M17")}
+# encodings (wx-core.js, chmode.c): modes 2 NXDN, 3 P25, 6 YSF, 7 M17, 8 D-STAR; on P25 and NXDN a reflector is
+# reached by its talk group number; a YSF room, an M17 reflector and a D-STAR reflector are WaveX 1.7 channel
+# settings, kept in rxTone, txTone and x.s35, with x.f28 bit 7 marking them set.
+WAVEX_MODES = {"nxdn": (2, "NXDN"), "p25": (3, "P25"), "ysf": (6, "YSF"), "m17": (7, "M17"), "dstar": (8, "D-STAR")}
+# D-STAR (wx-core.js dsRoute / dsRefl): x.s35[0] bits 0-4 the route (1-26: through a repeater's module A-Z), and the
+# reflector as num | kind << 10 | module << 12 (kind 1 REF, 2 XRF, 3 DCS; module 1-26), its low 16 bits in
+# x.s35[1:3], bit 16 in x.f28 bit 5. A hotspot is reached through module B, Pi-Star's and WPSD's default.
+WAVEX_DSTAR_KINDS = {"REF": 1, "XRF": 2, "DCS": 3}
+WAVEX_HOTSPOT_DSTAR_MODULE = "B"
 _B40 = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/."
 
 
@@ -649,6 +658,14 @@ def wavex_mode_record(kind: str, refl: dict, hz: int, tx_hz: int = 0) -> dict | 
             return None
         rec.update(name=name or f"YSF {number}",
                    x={"f26": 0, "f28": 0x80, "s35": [number & 255, number >> 8 & 255, number >> 16 & 255, 0, 0]})
+    elif kind == "dstar":  # "REF001C": reflector REF001, module C, linked through the hotspot's module B
+        m = re.match(r"^(REF|XRF|DCS)(\d{3})([A-Z])$", str(refl.get("designator") or "").strip().upper())
+        if not m or not 1 <= int(m.group(2)) <= 999:
+            return None
+        v = int(m.group(2)) | WAVEX_DSTAR_KINDS[m.group(1)] << 10 | (ord(m.group(3)) - 64) << 12
+        route = ord(WAVEX_HOTSPOT_DSTAR_MODULE) - 64
+        rec.update(name=f"{m.group(0)} {name}",
+                   x={"f26": 0, "f28": 0x80 | (v >> 16 & 1) << 5, "s35": [route, v & 255, v >> 8 & 255, 0, 0]})
     else:  # m17: "M17-002" on its first module
         reflector = str(refl.get("designator") or "").strip().upper()
         reflector = reflector if reflector.startswith(("M17-", "URF")) else f"M17-{reflector}"
@@ -829,6 +846,9 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
             notes.append(f"HS {label}: {len(members)} hotspot channels on {where}"
                          + (" (WaveX 1.7 or newer: the room is a channel setting)" if kind == "ysf" else "")
                          + (" (WaveX 1.7 or newer: the reflector is a channel setting)" if kind == "m17" else "")
+                         + (f" (WaveX 1.7 or newer: each links its reflector through the hotspot's module "
+                            f"{WAVEX_HOTSPOT_DSTAR_MODULE}; set D-Star RPT1 module {WAVEX_HOTSPOT_DSTAR_MODULE} in "
+                            f"WPSD or Pi-Star, and turn D-Star on)" if kind == "dstar" else "")
                          + (f"; {skipped} left out" if skipped else "") + ".")
     # RepeaterBook's other digital repeaters ticked in step 5: a zone for each state and mode, 64 a zone
     by_zone: dict[tuple[str, str], list[dict]] = {}

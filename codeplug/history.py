@@ -11,9 +11,10 @@ import time
 from .models import Codeplug
 
 KEEP = 20          # summaries kept per account and firmware
-MODES = ("dmr", "fm", "nxdn", "p25", "ysf", "m17")
+MODES = ("dmr", "fm", "nxdn", "p25", "ysf", "m17", "dstar")
 LABELS = {"zones": "zones", "dmr": "DMR channels", "fm": "FM channels", "nxdn": "NXDN channels",
-          "p25": "P25 channels", "ysf": "YSF channels", "m17": "M17 channels", "contacts": "contacts"}
+          "p25": "P25 channels", "ysf": "YSF channels", "m17": "M17 channels",
+          "dstar": "D-STAR channels", "contacts": "contacts"}
 
 
 def summarize(codeplug: Codeplug, reflectors: dict | None = None) -> dict:
@@ -23,7 +24,7 @@ def summarize(codeplug: Codeplug, reflectors: dict | None = None) -> dict:
            "fm": sum(ch.channel_type == "Analog" for ch in codeplug.channels),
            "contacts": len(codeplug.address_book or []),
            "zone_names": [z.name for z in codeplug.zones]}
-    for kind in ("nxdn", "p25", "ysf", "m17"):
+    for kind in ("nxdn", "p25", "ysf", "m17", "dstar"):
         out[kind] = len((reflectors or {}).get(kind) or [])
     return out
 
