@@ -187,16 +187,31 @@ def download(token: str, progress, done: set | frozenset = frozenset(), first: s
     room = max(0, MAX_REQUESTS - api.used)
     now, later = missing[:room], missing[room:]
     total += len(now)
-    fetched = []
+    fetched, no_page, stopped = [], [], None
     for i, n in enumerate(now, len(REFLECTORS) + 2):
         progress(i, total, f"Talkgroups: {n['name']}")
         path = f"/dmr/networks/{n['slug']}/talkgroups/"
-        raw[path] = answer = api.get(path)
+        try:
+            raw[path] = answer = api.get(path)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:  # DVRef lists the network but has no talkgroup page for it
+                n["talkgroups"] = []
+                no_page.append(n["name"])
+                fetched.append(n["slug"])
+                continue
+            stopped = (n["name"], f"answered with HTTP {e.response.status_code}")
+        except (httpx.HTTPError, ValueError):
+            stopped = (n["name"], "could not be reached or sent data this app could not read")
+        if stopped:  # keep what was downloaded; the rest are tried next time
+            later = now[now.index(n):] + later
+            break
         n["talkgroups"] = _talkgroups(answer)
         fetched.append(n["slug"])
     progress(total, total, "Done")
     out = {"networks": networks, "fetched": fetched, "left": len(later), "reflectors": reflectors, "urfd": urfd,
-           "raw": raw, "requests": api.used}
+           "raw": raw, "requests": api.used, "no_page": no_page}
+    if stopped:
+        out["stopped"] = {"network": stopped[0], "problem": stopped[1]}
     if urfd is None:
         out["urfd_problem"] = urfd_problem
     return out
@@ -248,6 +263,13 @@ def summary(result: dict, saved_networks: int, saved_groups: int) -> str:
             f"{_count(saved_groups, 'talkgroup')} of {_count(saved_networks, 'network')}, and reflectors ({refl}).")
     if result.get("urfd_problem"):
         text += f" The URFD reference list wasn't updated: DVRef {result['urfd_problem']}."
-    if result["left"]:
+    if no_page := result.get("no_page"):
+        names = ", ".join(no_page[:6]) + ("…" if len(no_page) > 6 else "")
+        text += (f" DVRef has no talkgroup page for {_count(len(no_page), 'network')} it lists ({names}), "
+                 f"so {'it was' if len(no_page) == 1 else 'they were'} skipped.")
+    if stopped := result.get("stopped"):
+        text += (f" Talkgroups stopped at {stopped['network']}: DVRef {stopped['problem']}. "
+                 f"{_count(result['left'], 'network')} left")
+    elif result["left"]:
         text += f" {_count(result['left'], 'network')} left, to stay within DVRef's hourly limit"
     return text
