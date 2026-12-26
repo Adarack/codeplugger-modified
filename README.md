@@ -161,7 +161,7 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 The page runs top to bottom in one column:
 
 1. Enter your **DMR ID** — your callsign and name are filled in automatically
-2. Choose your radio's **firmware**. For WaveX, pick a WaveX project from My files or choose the file; a chosen file is
+2. Choose your radio's **firmware**: Baofeng's, WaveX or RadioFoundry. For WaveX, pick a WaveX project from My files or choose the file; a chosen file is
    kept in **My files** (which follows, with your kept codeplugs and projects) and picked from there next time
 3. Pick one or more **states** to search
 4. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate). **Data downloads** (your own API keys)
@@ -492,6 +492,25 @@ to radio*. Within WaveX's limits: channel names are cut to 14 characters even wh
 longer name length is saved, and talk group names to 12. The project stays in the page
 only: it is not saved on the server. The choice of CPS is remembered for each account;
 Baofeng's CPS stays the default.
+
+### RadioFoundry firmware
+
+If your radio runs [RadioFoundry](https://radiofoundry.org/) (open-source, MIT licensed firmware for the DM-32UV
+and other radios), choose **RadioFoundry Codeplug Editor** in step 2. The ZIP holds `codeplug.yaml`, a qdmr codeplug
+file as RadioFoundry describes it ([its spec](https://radiofoundry.org/docs/spec/qdmr-yaml.html)), and a README. No
+project is needed.
+
+In the [Codeplug Editor](https://radiofoundry.org/codeplug/) (Chrome, Edge or Opera), choose *Read from Radio*, then
+*Open File* and open `codeplug.yaml`, check the *Problems* tab, then *Write to Radio*. The file's channels, zones,
+contacts and RX group lists replace the radio's; its settings and DMR ID database stay, and the editor fills that
+database from RadioID.net itself, so saved contacts aren't put in the file. Your DMR ID and callsign come from step 1.
+
+Within RadioFoundry's limits: 1,024 channels, 68 zones of 80 channels, 1,024 contacts, 76 RX group lists of 32 talk
+groups, and names of 16 characters; the README lists anything left out. Talkgroups shows the DMR, NXDN and P25 tabs:
+P25 and NXDN reflectors become hotspot channels that reach the reflector by its talk group (P25 sends NAC 293 and hears
+any; NXDN runs at 4800 bit/s, sends RAN 1 and hears every RAN, as WPSD's defaults). YSF isn't offered, because a
+RadioFoundry YSF channel can't choose a room, and its DM-32UV build has no M17. RadioFoundry's project lists P25 and NXDN
+on the DM-32UV as built in but not yet checked on the air.
 
 ---
 

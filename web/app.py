@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, dmr_networks, fetchers, keys, nedecn, places, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, fetchers, keys, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
@@ -119,7 +119,7 @@ class Settings(BaseModel):
     max_miles: Optional[int] = Field(default=None, ge=0, le=3000)
     hide_unknown: Optional[bool] = None
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
-    firmware: Optional[Literal["factory", "wavex"]] = None  # which programming software the export is for
+    firmware: Optional[Literal["factory", "wavex", "radiofoundry"]] = None  # which programming software the export is for
     keep_copy: Optional[bool] = None  # keep each generated codeplug in My files
     # Everything picked on the page (networks, repeaters, talkgroups, reflectors, options), restored on the next
     # visit. The page's own shape; the server only keeps it, within a size limit.
@@ -248,8 +248,9 @@ class GenerateRequest(BaseModel):
     include_contacts: bool = False  # add saved contacts for these states
     contact_continents: List[str] = Field(default=[], max_length=6)  # and saved contacts on these continents
     export: Literal["both", "digital", "analog"] = "both"
-    # factory: the files Baofeng's CPS imports. wavex: the files the WaveX CPS imports (custom firmware)
-    firmware: Literal["factory", "wavex"] = "factory"
+    # factory: the files Baofeng's CPS imports. wavex: the files the WaveX CPS imports (custom firmware).
+    # radiofoundry: a qdmr codeplug file for RadioFoundry's Codeplug Editor (open firmware)
+    firmware: Literal["factory", "wavex", "radiofoundry"] = "factory"
     # WaveX: the project the user saved from their radio in the WaveX CPS (Backups > Save project).
     # The export puts the codeplug in it, so their call sign, DMR ID and settings stay as they are.
     wavex_project: Optional[dict] = None
@@ -1665,7 +1666,7 @@ def generate(req: GenerateRequest):
     if warnings:
         print("[generate] warnings:", warnings)
 
-    if req.include_contacts or req.contact_continents:
+    if (req.include_contacts or req.contact_continents) and req.firmware != "radiofoundry":
         conn = repeater_db.get_connection()
         try:
             people = repeater_db.saved_contacts(conn, unique_states if req.include_contacts else [],
@@ -1687,6 +1688,10 @@ def generate(req: GenerateRequest):
                                   add_dmr_contacts=req.wavex_add_dmr_contacts,
                                   reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
                                   hotspot_tx_mhz=req.hotspot_tx_freq)
+    elif req.firmware == "radiofoundry":
+        write = functools.partial(radiofoundry.write_zip, callsign=req.callsign, dmr_id=req.dmr_id,
+                                  reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
+                                  hotspot_tx_mhz=req.hotspot_tx_freq, with_credits=csv_export._with_credits)
     else:
         write = csv_export.write_zip
     zip_bytes = write(
@@ -1694,13 +1699,13 @@ def generate(req: GenerateRequest):
 
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"
-    safe_callsign += ("_WaveX" if req.firmware == "wavex" else "") + now.strftime("_%Y-%m-%d_%H%M")
+    safe_callsign += {"wavex": "_WaveX", "radiofoundry": "_RadioFoundry"}.get(req.firmware, "") + now.strftime("_%Y-%m-%d_%H%M")
     filename = f"codeplug_{safe_callsign}.zip"
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
 
     if req.keep_copy:  # in My files too; the download goes ahead even when there is no room
         digital = sum(ch.channel_type == "Digital" for ch in codeplug.channels)
-        note = (f"{'WaveX' if req.firmware == 'wavex' else 'Factory CPS'}: {len(codeplug.zones)} zones, "
+        note = (f"{ {'wavex': 'WaveX', 'radiofoundry': 'RadioFoundry'}.get(req.firmware, 'Factory CPS')}: {len(codeplug.zones)} zones, "
                 f"{len(codeplug.channels)} channels ({digital} DMR)"
                 + (f", {len(codeplug.address_book):,} contacts" if codeplug.address_book else ""))
         conn = repeater_db.get_connection()

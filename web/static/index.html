@@ -711,7 +711,12 @@
           <select id="firmware" onchange="saveFirmware()" aria-describedby="firmwareNote">
             <option value="factory">Baofeng CPS (factory firmware)</option>
             <option value="wavex">WaveX CPS (WaveX firmware)</option>
+            <option value="radiofoundry">RadioFoundry Codeplug Editor (RadioFoundry firmware)</option>
           </select>
+          <span id="radiofoundryNote" class="muted hidden"><a href="https://radiofoundry.org/">RadioFoundry</a> is open
+            firmware for the DM-32UV and other radios. The codeplug is a qdmr file its
+            <a href="https://radiofoundry.org/codeplug/">Codeplug Editor</a> opens; no project is needed.
+            Names keep 16 characters.</span>
           <span id="firmwareNote" class="muted hidden">WaveX keeps 14 characters of a channel name and 12 of a talk group name.</span>
           <div id="wavexProjectBox" class="hidden">
             <label for="wavexKept">Your WaveX project</label>
@@ -1013,12 +1018,12 @@
 
         <div class="tabs mode-tabs" role="tablist" aria-label="Digital modes">
           <button role="tab" id="modeTab-dmr" aria-selected="true" aria-controls="modePane-dmr" onclick="switchModeTab('dmr')">DMR</button>
-          <button role="tab" id="modeTab-nxdn" data-wavex-only aria-selected="false" aria-controls="modePane-nxdn" onclick="switchModeTab('nxdn')">NXDN</button>
-          <button role="tab" id="modeTab-p25" data-wavex-only aria-selected="false" aria-controls="modePane-p25" onclick="switchModeTab('p25')">P25</button>
-          <button role="tab" id="modeTab-dpmr" data-wavex-only aria-selected="false" aria-controls="modePane-dpmr" onclick="switchModeTab('dpmr')">dPMR</button>
-          <button role="tab" id="modeTab-ysf" data-wavex-only aria-selected="false" aria-controls="modePane-ysf" onclick="switchModeTab('ysf')">YSF</button>
-          <button role="tab" id="modeTab-m17" data-wavex-only aria-selected="false" aria-controls="modePane-m17" onclick="switchModeTab('m17')">M17</button>
-          <button role="tab" id="modeTab-dstar" data-wavex-only aria-selected="false" aria-controls="modePane-dstar" onclick="switchModeTab('dstar')">D-STAR</button>
+          <button role="tab" id="modeTab-nxdn" data-firmware="wavex radiofoundry" aria-selected="false" aria-controls="modePane-nxdn" onclick="switchModeTab('nxdn')">NXDN</button>
+          <button role="tab" id="modeTab-p25" data-firmware="wavex radiofoundry" aria-selected="false" aria-controls="modePane-p25" onclick="switchModeTab('p25')">P25</button>
+          <button role="tab" id="modeTab-dpmr" data-firmware="wavex" aria-selected="false" aria-controls="modePane-dpmr" onclick="switchModeTab('dpmr')">dPMR</button>
+          <button role="tab" id="modeTab-ysf" data-firmware="wavex" aria-selected="false" aria-controls="modePane-ysf" onclick="switchModeTab('ysf')">YSF</button>
+          <button role="tab" id="modeTab-m17" data-firmware="wavex" aria-selected="false" aria-controls="modePane-m17" onclick="switchModeTab('m17')">M17</button>
+          <button role="tab" id="modeTab-dstar" data-firmware="wavex" aria-selected="false" aria-controls="modePane-dstar" onclick="switchModeTab('dstar')">D-STAR</button>
         </div>
 
         <div id="modePane-dmr" role="tabpanel" aria-labelledby="modeTab-dmr">
@@ -1090,6 +1095,8 @@
           </div>
         </div>
         <label><input type="checkbox" id="includeContacts" disabled> Include my saved contacts for the states in step 3</label>
+        <p class="muted hidden" id="contactsRfNote" style="margin:.2rem 0 0;font-size:.8rem">RadioFoundry's codeplug file has no
+          contacts by DMR ID: its Codeplug Editor fills the DMR ID database from RadioID.net (DMR ID Database tab).</p>
         <fieldset class="continent-pick hidden" id="includeContinents">
           <legend>Include saved contacts on these continents</legend>
         </fieldset>
@@ -1139,7 +1146,7 @@
             <span class="summary-value pending" id="sumHotspot">—</span>
           </div>
           <div class="summary-row" id="sumModesRow">
-            <span class="summary-label">Other modes (WaveX hotspot)</span>
+            <span class="summary-label">Other modes (hotspot)</span>
             <span class="summary-value pending" id="sumModes">—</span>
           </div>
 
@@ -1185,6 +1192,14 @@
             open <code>wavex_project.json</code>, then <em>Write to radio</em>.</p>
           <p class="warn">The zones and channels in the project you uploaded are replaced; everything else stays.
             The README inside the ZIP has the steps.</p>
+        </div>
+        <div id="stepsRadioFoundry" class="hidden">
+          <p style="margin:0 0 .5rem">Unzip. With RadioFoundry running, open the
+            <a href="https://radiofoundry.org/codeplug/">Codeplug Editor</a> in Chrome, Edge or Opera, choose
+            <em>Read from Radio</em>, then <em>Open File</em> and open <code>codeplug.yaml</code>, then
+            <em>Write to Radio</em>.</p>
+          <p class="warn">The channels, zones, contacts and RX group lists are replaced; the radio's settings and DMR ID
+            database stay. The README inside the ZIP has the steps.</p>
         </div>
         <div id="stepsFactory">
         <p style="margin:0 0 .5rem">Unzip, then import into the DM-32UV CPS in this order:</p>
@@ -1300,20 +1315,24 @@
       saveSettings({ firmware: qs('#firmware').value });
     }
     function showFirmware() {
-      const wavex = qs('#firmware').value === 'wavex';
+      const fw = qs('#firmware').value, wavex = fw === 'wavex', rf = fw === 'radiofoundry';
       qs('#firmwareNote').classList.toggle('hidden', !wavex);
+      qs('#radiofoundryNote').classList.toggle('hidden', !rf);
+      qs('#contactsRfNote').classList.toggle('hidden', !rf);
       qs('#stepsWavex').classList.toggle('hidden', !wavex);
-      qs('#stepsFactory').classList.toggle('hidden', wavex);
+      qs('#stepsRadioFoundry').classList.toggle('hidden', !rf);
+      qs('#stepsFactory').classList.toggle('hidden', fw !== 'factory');
       qs('#wavexProjectBox').classList.toggle('hidden', !wavex);
       qs('#wavexAddContactsBox').classList.toggle('hidden', !wavex);
-      // Baofeng's own firmware does analog, APRS and DMR only: the other digital modes' tabs are WaveX's.
-      // Their picks are kept, and come back when WaveX is chosen again.
-      qsa('[data-wavex-only]').forEach(b => b.classList.toggle('hidden', !wavex));
-      qs('#sumModesRow').classList.toggle('hidden', !wavex);
+      // Each firmware's digital modes: Baofeng's does analog, APRS and DMR; RadioFoundry adds P25 and NXDN (its YSF
+      // channels can't pick a room, and it has no M17); WaveX has them all. Picks on a hidden tab are kept.
+      qsa('[data-firmware]').forEach(b => b.classList.toggle('hidden', !b.dataset.firmware.split(' ').includes(fw)));
+      qs('#sumModesRow').classList.toggle('hidden', fw === 'factory');
       qs('#modesHint').textContent = wavex ? 'Talkgroups and reflectors for each digital mode the WaveX firmware supports.'
+        : rf ? 'Talkgroups and reflectors for the hotspot modes RadioFoundry supports: DMR, NXDN and P25. Choose WaveX in step 2 for YSF, M17, dPMR and D-STAR.'
         : "DMR talkgroups for your hotspot. Baofeng's own firmware does analog, APRS and DMR; choose WaveX in step 2 for NXDN, P25, dPMR, YSF, M17 and D-STAR.";
       const open = qs('.mode-tabs [aria-selected=true]');
-      if (!wavex && open && open.hasAttribute('data-wavex-only')) switchModeTab('dmr');
+      if (open && open.classList.contains('hidden')) switchModeTab('dmr');
     }
     function milesText(r) {
       if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
@@ -1418,7 +1437,7 @@
       qs('#maxMiles').value = saved.max_miles || '';
       qs('#hideUnknown').checked = saved.hide_unknown !== false;
       qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
-      qs('#firmware').value = saved.firmware === 'wavex' ? 'wavex' : 'factory';
+      qs('#firmware').value = ['wavex', 'radiofoundry'].includes(saved.firmware) ? saved.firmware : 'factory';
       qs('#keepCopy').checked = saved.keep_copy !== false;
       restoreSelections(saved.selections || {});
       showFirmware();
@@ -2499,9 +2518,10 @@
       set('sumRepeaters', repChecked.length ? `${repChecked.length} of ${repeaterData.length}` : '—', repChecked.length > 0);
       set('sumAnalog',    anaChecked.length ? `${anaChecked.length} of ${analogData.length}` : '—', anaChecked.length > 0);
       set('sumHotspot',   tgChecked || '—', tgChecked > 0);
-      const other = Object.entries(reflectorChosen).filter(([, s]) => s.size).map(([k, s]) => `${s.size} ${k.toUpperCase()}`);
-      set('sumModes', other.length ? other.join(', ') + (qs('#firmware').value === 'wavex' ? '' : ' (WaveX only)') : '—',
-          other.length > 0 && qs('#firmware').value === 'wavex');
+      // only the modes the chosen firmware has (the tabs it shows)
+      const other = Object.entries(reflectorChosen).filter(([k, s]) => s.size && !qs('#modeTab-' + k).classList.contains('hidden'))
+        .map(([k, s]) => `${s.size} ${k.toUpperCase()}`);
+      set('sumModes', other.length ? other.join(', ') : '—', other.length > 0);
 
       // Channel estimate: one per talkgroup plus a disconnect channel per zone.
       // Approximate, but it warns you before download if you are near the
