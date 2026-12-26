@@ -36,9 +36,10 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, fetchers, keys, nedecn, places, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, fetchers, keys, nedecn, places, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import _STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name, town_name
+from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
+                              make_hotspot_full_name, town_name)
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
 
@@ -256,6 +257,24 @@ class GenerateRequest(BaseModel):
     wavex_add_dmr_contacts: bool = False  # and add the codeplug's talk groups to the radio's DMR contacts
     # WaveX: reflectors ticked in the NXDN, P25, YSF and M17 tabs, by their number; each becomes a hotspot channel
     reflectors: Dict[Literal["nxdn", "p25", "ysf", "m17"], List[str]] = Field(default={})
+    # Hotspot talkgroups on other DMR networks, by their own number, and the digit the hotspot's dial plan puts in
+    # front of each network's numbers (WPSD: 5 for TGIF, 4 for SystemX). None: dialled as they are.
+    network_tgs: Dict[Literal["tgif", "systemx"], List[int]] = Field(default={})
+    network_prefix: Dict[Literal["tgif", "systemx"], Optional[int]] = Field(default={})
+
+    @field_validator("network_tgs")
+    @classmethod
+    def _few_network_tgs(cls, v):
+        if sum(len(x) for x in v.values()) > 1000:
+            raise ValueError("at most 1000 talkgroups on other networks")
+        return {k: [n for n in dict.fromkeys(x) if 0 < n < 10 ** 8] for k, x in v.items()}
+
+    @field_validator("network_prefix")
+    @classmethod
+    def _one_digit(cls, v):
+        if any(p is not None and not 0 <= p <= 9 for p in v.values()):
+            raise ValueError("a network prefix is one digit")
+        return v
 
     @field_validator("reflectors")
     @classmethod
@@ -461,13 +480,24 @@ def hotspot_talkgroups():
 _REFLECTOR_FIELDS = ("designator", "name", "country", "sponsor", "description")
 
 
+def _all_reflectors(conn) -> dict:
+    """DVRef's reflector lists, with FreeSTAR's NXDN, P25, YSF and M17 destinations that DVRef doesn't list."""
+    saved = repeater_db.dvref_reflectors(conn)
+    extra, _ = repeater_db.network_list(conn, "freestar_reflectors", {})
+    out = {kind: list(rows) for kind, rows in saved.items()}
+    for kind, rows in (extra or {}).items():
+        have = {str(r.get("designator") or "").strip() for r in out.get(kind, []) if isinstance(r, dict)}
+        out.setdefault(kind, []).extend(r for r in rows if str(r.get("designator") or "").strip() not in have)
+    return out
+
+
 def _chosen_reflectors(chosen: dict) -> dict:
-    """The saved DVRef reflectors the user ticked, in the order of the list, by kind."""
+    """The saved reflectors the user ticked, in the order of the list, by kind."""
     if not any(chosen.values()):
         return {}
     conn = repeater_db.get_connection()
     try:
-        saved = repeater_db.dvref_reflectors(conn)
+        saved = _all_reflectors(conn)
     finally:
         conn.close()
     out = {}
@@ -479,10 +509,10 @@ def _chosen_reflectors(chosen: dict) -> dict:
 
 @app.get("/api/reflectors")
 def reflectors():
-    """DVRef's reflector lists for the modes WaveX supports besides DMR (YSF, P25, NXDN, M17), and when saved."""
+    """DVRef's (and FreeSTAR's) reflector lists for the modes WaveX supports besides DMR, and when DVRef's was saved."""
     conn = repeater_db.get_connection()
     try:
-        found = repeater_db.dvref_reflectors(conn)
+        found = _all_reflectors(conn)
         last = conn.execute("SELECT MAX(at) FROM downloads WHERE service = 'dvref'").fetchone()[0]
     finally:
         conn.close()
@@ -490,6 +520,19 @@ def reflectors():
                              if isinstance(r, dict)]
                       for kind, rows in found.items()},
             "saved_at": last}
+
+
+@app.get("/api/network-talkgroups")
+def network_talkgroups():
+    """TGIF's and SystemX's saved talkgroup lists, with the prefix WPSD dials each network by and when saved."""
+    conn = repeater_db.get_connection()
+    try:
+        lists = {net: repeater_db.network_list(conn, net, []) for net in dmr_networks.NETWORKS}
+    finally:
+        conn.close()
+    return {net: {**info, "download": dmr_networks.DOWNLOAD_OF[net], "max_dialled": dmr_networks.MAX_DIALLED,
+                  "saved_at": lists[net][1], "talkgroups": [{"tg": n, "name": name} for n, name in lists[net][0]]}
+            for net, info in dmr_networks.NETWORKS.items()}
 
 
 @app.get("/api/settings")
@@ -782,7 +825,8 @@ class FetchInput(BaseModel):
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister", "dvref")
-_DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn")
+_DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn", "tgif", "freestar")
+_WHOLE_LISTS = ("brandmeister", "dvref", "tgif", "freestar")  # downloads that take no states
 _fetching = threading.Lock()
 _progress: dict = {"running": False}  # how far the running download is, for the page's progress bar
 
@@ -842,7 +886,7 @@ def delete_key(service: str):
 def fetch_pauses():
     """Sites that asked for a pause, and until when (seconds since 1970), so the page can turn their buttons off."""
     now = time.time()
-    return {s: until for s in ("repeaterbook", "dvref") if (until := fetchers.paused_until(s)) > now}
+    return {s: until for s in ("repeaterbook", "dvref", *fetchers.NETWORK_SITES) if (until := fetchers.paused_until(s)) > now}
 
 
 @app.put("/api/fetch/{service}")
@@ -858,7 +902,7 @@ def fetch_data(service: str, req: FetchInput):
         raise HTTPException(status_code=400, detail="Only contacts can be downloaded by continent.")
     if chosen:
         states = []
-    elif service not in ("brandmeister", "dvref") and not states:
+    elif service not in _WHOLE_LISTS and not states:
         raise HTTPException(status_code=400, detail="Add at least one state in step 2 first.")
     if not set(states) <= set(fetchers._FIPS):
         raise HTTPException(status_code=400, detail="Unknown state")
@@ -873,6 +917,10 @@ def fetch_data(service: str, req: FetchInput):
             messages = fetchers.fetch_dvref(_report)
         elif service == "nedecn":
             messages = _fetch_nedecn()
+        elif service == "tgif":
+            messages = fetchers.fetch_tgif(_report)
+        elif service == "freestar":
+            messages = fetchers.fetch_freestar(_report)
         elif chosen:
             messages = fetchers.fetch_continents(chosen, _report)
         else:
@@ -1163,6 +1211,83 @@ def _zone_title(choices: list[str], suffix: str, width: int) -> str:
 # My files: each account's generated codeplugs and uploaded radio files
 # ---------------------------------------------------------------------------
 
+def _add_network_zones(codeplug, req: GenerateRequest) -> int:
+    """
+    An "HS TGIF" / "HS SystemX" zone for the talkgroups ticked on each other network: hotspot channels like the
+    BrandMeister ones, dialled with the network's prefix digit, each zone ending with that network's disconnect.
+    Returns how many were left out because the dial plan can't reach them.
+    """
+    if not any(req.network_tgs.values()):
+        return 0
+    conn = repeater_db.get_connection()
+    try:
+        names = {net: dict(map(tuple, repeater_db.network_list(conn, net, [])[0])) for net in req.network_tgs}
+    finally:
+        conn.close()
+    contacts = {c.name for c in codeplug.contacts}
+    channels = {c.name for c in codeplug.channels}
+    numbers = {c.dmr_id: c.name for c in codeplug.contacts}
+    left_out = 0
+
+    def channel(name: str, number: int) -> None:
+        if name not in contacts:
+            codeplug.contacts.append(Contact(name=name, dmr_id=number, call_type="Group Call"))
+            contacts.add(name)
+            numbers[number] = name
+        if name not in channels:
+            codeplug.channels.append(Channel(
+                name=name, channel_type="Digital", rx_freq=req.hotspot_freq,
+                tx_freq=req.hotspot_tx_freq or req.hotspot_freq, color_code=1, timeslot=2, tx_contact=name,
+                rx_group="None", power="Low", tx_admit="Allow TX", dmr_id=req.callsign))
+            channels.add(name)
+
+    def unique(name: str, number: int) -> str:
+        """A name not used by another number: else the number goes on the end."""
+        if name not in contacts or numbers.get(number) == name:
+            return name
+        tail = f" {number % 1_000_000}"
+        return name[:req.name_length - len(tail)].rstrip() + tail
+
+    for net, info in dmr_networks.NETWORKS.items():
+        ticked = req.network_tgs.get(net) or []
+        if not ticked:
+            continue
+        prefix = req.network_prefix.get(net, info["prefix"])
+        members, short = [], info["short"]
+        for tg in ticked:
+            number = dmr_networks.dialled(net, tg, prefix)
+            if number is None:
+                left_out += 1
+                continue
+            listed = names.get(net, {}).get(tg, "")
+            if listed.upper().startswith(short + " "):  # "TGIF The Mothership" is not "TGIF TGIF The ..."
+                listed = listed[len(short) + 1:]
+            # "NEDR - Massachusetts Statewide" keeps both parts ("TGIF NEDR MA"); a leading "The" goes first
+            listed = re.sub(r"^the\s+", "", listed.replace(" - ", " "), flags=re.I)
+            name = numbers.get(number) or unique(make_hotspot_full_name(tg, listed, req.name_length, short), number)
+            channel(name, number)
+            if name not in members:
+                members.append(name)
+        if not members:
+            continue
+        disc_number = dmr_networks.dialled(net, dmr_networks.DISCONNECT, prefix)
+        disc = numbers.get(disc_number) or unique(f"{short} Disc", disc_number)
+        channel(disc, disc_number)
+        members = [m for m in members if m != disc]
+        base = f"HS {info['label']}"
+        for page_idx, offset in enumerate(range(0, len(members), 63)):
+            codeplug.zones.append(Zone(
+                name=_zone_title([base], "" if page_idx == 0 else str(page_idx + 1), req.name_length),
+                channels=members[offset:offset + 63] + [disc]))
+        how = f"dialled with {prefix} in front" if prefix is not None else "dialled as they are"
+        codeplug.notes.append(f"{base}: {len(members)} {info['label']} talkgroups for the hotspot, {how} "
+                              f"(talkgroup 3100 is {dmr_networks.dialled(net, 3100, prefix)}).")
+    if left_out:
+        codeplug.notes.append(f"{left_out} talkgroups on other networks were left out: their numbers have 7 digits, "
+                              f"which a hotspot's dial plan can't reach behind a prefix digit.")
+    return left_out
+
+
 def _files(work):
     conn = repeater_db.get_connection()
     try:
@@ -1255,7 +1380,7 @@ def generate(req: GenerateRequest):
     if req.export == "digital":
         req.selected_analog = []
     elif req.export == "analog":
-        req.selected_repeaters, req.hotspot_tg_ids, req.manual_hotspot_tgs = [], [], []
+        req.selected_repeaters, req.hotspot_tg_ids, req.manual_hotspot_tgs, req.network_tgs = [], [], [], {}
         req.include_contacts = False
         req.contact_continents = []
     if not set(req.contact_continents) <= set(continents.CONTINENTS):
@@ -1280,7 +1405,8 @@ def generate(req: GenerateRequest):
         if _repeater_key(r) in selected_set
     ]
 
-    if not repeaters and not req.selected_analog and not req.hotspot_tg_ids and not req.manual_hotspot_tgs:
+    if (not repeaters and not req.selected_analog and not req.hotspot_tg_ids and not req.manual_hotspot_tgs
+            and not any(req.network_tgs.values())):
         raise HTTPException(status_code=400, detail={"both": "No repeaters or talkgroups selected",
             "digital": "No DMR repeaters or talkgroups selected", "analog": "No analog repeaters selected"}[req.export])
 
@@ -1464,6 +1590,8 @@ def generate(req: GenerateRequest):
                     name=_zone_title(["HS Manual TGs", "HS Manual"], suffix, req.name_length),
                     channels=page,
                 ))
+
+    left_out = _add_network_zones(codeplug, req)
 
     # Inject selected analog repeaters into per-state/band zones
     # Zone naming: "{ST} 2m Analog", "{ST} 70cm Analog"; overflow: "{ST} 2m Analog2"

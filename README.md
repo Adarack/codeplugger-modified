@@ -164,8 +164,14 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 4. Press **Download DMR repeaters**, then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
 5. Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
 6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, dPMR, YSF, M17,
-   D-STAR). On the **DMR** tab, pick hotspot talkgroups from the catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox. The NXDN, P25, YSF and M17 tabs list
-   DVRef's reflectors once downloaded: each one you tick becomes a hotspot channel in an "HS NXDN", "HS P25",
+   D-STAR). On the **DMR** tab, pick hotspot talkgroups from the BrandMeister catalog (1,700+ TGs grouped by Wide Area, US States, Countries, Language, Activity, etc.) — each category has a "Select All" checkbox.
+   The **TGIF** and **SystemX** sub-tabs list those networks' talkgroups once downloaded; ticked ones go in "HS TGIF" and
+   "HS SystemX" zones, each ending with its network's disconnect. A hotspot reaches these networks through its dial plan,
+   which puts a digit in front of their numbers: WPSD's usual plan uses 5 for TGIF and 4 for SystemX, so TGIF 31665 is
+   dialled as 5031665. Change the prefix to match your hotspot, or leave it blank if that network is its main one. Behind a
+   prefix only numbers up to 999999 can be dialled, so TGIF's 7-digit talkgroups can't be ticked then.
+   The NXDN, P25, YSF and M17 tabs list
+   DVRef's reflectors, and FreeSTAR's, once downloaded: each one you tick becomes a hotspot channel in an "HS NXDN", "HS P25",
    "HS YSF" or "HS M17" zone, in the WaveX export only (Baofeng's CPS has no such modes). On P25 and NXDN the channel's
    talk group is the reflector's number; a YSF room and an M17 reflector are WaveX 1.7 channel settings. There is no
    dPMR or D-STAR list yet.
@@ -186,6 +192,8 @@ you picked. Downloads run only when you press a button.
 | [RadioID](https://radioid.net/data-access-guide) | A free personal key, needed to download | DMR repeaters with networks and talkgroups, your own DMR ID, and an optional contact list. Uses RadioID's daily files, not its API. |
 | [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Analog repeaters, deleted after 24 hours |
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
+| [TGIF Network](https://tgif.network/talkgroups.php) | Nothing | TGIF's talkgroup list for the TGIF tab. Shared; downloaded at most once a day. |
+| [FreeSTAR](https://freestar.network/services/) | Nothing | SystemX's talkgroups for the SystemX tab, and FreeSTAR's NXDN, P25, YSF and M17 destinations for those tabs. Shared; downloaded at most once a day, asking FreeSTAR whether its directory changed (its fair use is 60 requests an hour). |
 | [DVRef](https://dvref.com/api/v2/) | Your own token from a free DVRef account | Talkgroup names for other DMR networks (DMR-MARC and others), used when a network's own list has none, and reflector lists for YSF, P25, NXDN and M17. Shared and kept, since DVRef's data is CC BY 4.0; downloaded at most once a day. |
 
 **Distance limit.** Under the states, enter "Within ___ miles of" a town such as `Boxford, MA` or a grid square such
@@ -567,6 +575,10 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 - **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 
 - **[DVRef](https://dvref.com/)** — Reflector and talkgroup data provided by DVRef — https://dvref.com/, under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The app shortens talkgroup names to fit the radio. Used as the fallback for talkgroup names after each network's own list. No DVRef data is included here, and DVRef does not endorse this project.
+
+- **[TGIF Network](https://tgif.network/)** — TGIF's public talkgroup list, downloaded when you press the button. No TGIF data is included here.
+
+- **[FreeSTAR Network](https://freestar.network/services/)** — SystemX talkgroups and FreeSTAR's NXDN, P25, YSF and M17 destinations, from the FreeSTAR Network API (GPL-3.0-or-later), downloaded when you press the button. The app shortens names to fit the radio. No FreeSTAR data is included here.
 
 The README in every generated codeplug credits this project, the original CODEPLUGGER and every source above,
 whether that codeplug used it or not. A new data source must be added to `DATA_CREDITS` in `codeplug/csv_export.py`;

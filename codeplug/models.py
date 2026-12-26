@@ -101,6 +101,7 @@ class Codeplug:
     zones: list[Zone]
     address_book: list[dict] = field(default_factory=list)  # people, for digital_contacts.csv
     address_book_left_out: int = 0  # people chosen but left out: more than the radio holds
+    notes: list[str] = field(default_factory=list)  # for the README's NOTES, such as talkgroups left out
 
     # The radio's own DMR ID, exported as dmr_id.csv.  Channel.dmr_id is a
     # *name* reference into that table, so the two must stay in sync.

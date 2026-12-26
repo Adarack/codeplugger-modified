@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from . import brandmeister, dvref, keys, radioid, repeater_db, user_lists, users
+from . import brandmeister, dmr_networks, dvref, keys, radioid, repeater_db, user_lists, users
 
 MAX_STATES = 10
 REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, except those refused as too many
@@ -124,8 +124,8 @@ def paused_until(site: str) -> float:
     conn = repeater_db.get_connection()
     try:
         until = repeater_db.site_paused_until(conn, site)
-        if site == "dvref" and (tried := repeater_db.last_attempt(conn, "dvref")):
-            good = repeater_db.last_download(conn, "dvref")
+        if site in ("dvref", *NETWORK_SITES) and (tried := repeater_db.last_attempt(conn, site)):
+            good = repeater_db.last_download(conn, site)
             if not good or good[0] < tried:  # the last try failed
                 until = max(until, tried + dvref.ATTEMPT_GAP)
         return until
@@ -409,3 +409,101 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
     finally:
         conn.close()
     return [{"text": text, "error": False}]
+
+
+# --- Other DMR networks' talkgroup lists: public, no key, one shared copy, at most once a day ---
+NETWORK_SITES = {"tgif": "TGIF", "freestar": "FreeSTAR"}
+
+
+def _network_gate(site: str, what: str) -> list[dict] | None:
+    """A message when the list may not be downloaded now: done less than a day ago, a pause, or a failed try."""
+    name, now = NETWORK_SITES[site], time.time()
+    conn = repeater_db.get_connection()
+    try:
+        last = repeater_db.last_download(conn, site)
+    finally:
+        conn.close()
+    if last and (age := now - last[0]) < repeater_db.DAY:
+        hours = max(1, round((repeater_db.DAY - age) / 3600))
+        return [{"text": f"{what} {'was' if what.endswith('list') else 'were'} downloaded less than a day ago"
+                         + (f" by {last[1]}" if last[1] else "") + f". It can be downloaded again in about {hours} h.",
+                 "error": False}]
+    if (until := paused_until(site)) > now:  # a pause the site asked for, or an hour after a failed try
+        return [{"text": f"{name} can be tried again after {_clock(until)} (in {_wait(until - now)}).", "error": True}]
+    return None
+
+
+def _network_failed(site: str, error: Exception) -> list[dict]:
+    """Log a failed download; a 429 keeps the pause the site asked for."""
+    name, now = NETWORK_SITES[site], time.time()
+    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429:
+        until = now + _retry_after(error.response.headers.get("Retry-After", ""), now)
+        conn = repeater_db.get_connection()
+        try:
+            repeater_db.pause_site(conn, site, until)
+        finally:
+            conn.close()
+        text = (f"{name} says there were too many requests. It can be downloaded again after {_clock(until)} "
+                f"(in {_wait(until - now)}). Nothing was changed.")
+    elif isinstance(error, dmr_networks.NetworkListError):
+        text = str(error)
+    else:
+        text = explain(name, error) + " Nothing was changed."
+    _log(users.user_id(), site, "", False, text)
+    return [{"text": text, "error": True}]
+
+
+def fetch_tgif(progress=_no_progress) -> list[dict]:
+    """TGIF's talkgroup list (its public CSV download)."""
+    if stop := _network_gate("tgif", "TGIF's talkgroup list"):
+        return stop
+    progress(0, 1, "TGIF talkgroups")
+    try:
+        groups = dmr_networks.download_tgif()
+    except (httpx.HTTPError, dmr_networks.NetworkListError) as e:
+        return _network_failed("tgif", e)
+    progress(1, 1, "Done")
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.save_network_list(conn, "tgif", groups)
+        repeater_db.log_download(conn, users.user_id(), "tgif", "", True)
+    finally:
+        conn.close()
+    far = sum(n > dmr_networks.MAX_DIALLED for n, _ in groups)
+    return [{"text": f"{len(groups)} TGIF talkgroups saved"
+                     + (f" ({far} with 7-digit numbers, which a hotspot's dial plan can't reach behind a prefix)" if far else "")
+                     + ".", "error": False}]
+
+
+def fetch_freestar(progress=_no_progress) -> list[dict]:
+    """FreeSTAR's directory: SystemX's talkgroups, and FreeSTAR's NXDN, P25, YSF and M17 destinations."""
+    if stop := _network_gate("freestar", "FreeSTAR's SystemX talkgroups"):
+        return stop
+    conn = repeater_db.get_connection()
+    try:
+        etag, _ = repeater_db.network_list(conn, "freestar_etag", "")
+        have, _ = repeater_db.network_list(conn, "systemx")
+    finally:
+        conn.close()
+    progress(0, 1, "FreeSTAR directory")
+    try:
+        found, etag = dmr_networks.download_freestar(etag if have else "")
+    except (httpx.HTTPError, dmr_networks.NetworkListError) as e:
+        return _network_failed("freestar", e)
+    progress(1, 1, "Done")
+    conn = repeater_db.get_connection()
+    try:
+        if found is None:  # 304: FreeSTAR's directory hasn't changed since the last download
+            repeater_db.log_download(conn, users.user_id(), "freestar", "", True)
+            return [{"text": f"FreeSTAR's directory hasn't changed: the {len(have)} SystemX talkgroups saved are current.",
+                     "error": False}]
+        repeater_db.save_network_list(conn, "systemx", found["talkgroups"])
+        repeater_db.save_network_list(conn, "freestar_reflectors", found["reflectors"])
+        repeater_db.save_network_list(conn, "freestar_etag", etag)
+        repeater_db.log_download(conn, users.user_id(), "freestar", "", True)
+    finally:
+        conn.close()
+    others = sum(len(v) for v in found["reflectors"].values())
+    return [{"text": f"{len(found['talkgroups'])} SystemX talkgroups saved from FreeSTAR"
+                     + (f", and {others} NXDN, P25, YSF and M17 destinations for the reflector tabs" if others else "")
+                     + ".", "error": False}]
