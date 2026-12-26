@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, dmr_networks, fetchers, history, keys, wpsd, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, wpsd, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
@@ -591,6 +591,18 @@ def reflectors():
                              if isinstance(r, dict)]
                       for kind, rows in found.items()},
             "saved_at": last}
+
+
+@app.get("/api/urfd-reflectors")
+def urfd_reflectors():
+    """DVRef's URFD multimode reflectors, for reference: their modules and modes. Never made into channels."""
+    conn = repeater_db.get_connection()
+    try:
+        rows = repeater_db.dvref_urfd(conn)
+        last = conn.execute("SELECT MAX(at) FROM downloads WHERE service = 'dvref'").fetchone()[0]
+    finally:
+        conn.close()
+    return {"reflectors": dvref.urfd_reference(rows), "saved_at": last}
 
 
 @app.get("/api/network-talkgroups")

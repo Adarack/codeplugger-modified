@@ -25,6 +25,7 @@ def site(tmp_path, monkeypatch):
 
     class Site:
         seen: list = []
+        urfd = None
 
         @staticmethod
         def answer(request):
@@ -33,6 +34,8 @@ def site(tmp_path, monkeypatch):
                 return httpx.Response(200, json=NETWORKS)
             if path == "/api/v2/dmr/networks/club/talkgroups/":
                 return httpx.Response(200, json={"talkgroups": [{"tg": 777, "name": "Club Chat"}]})
+            if path == "/api/v2/urfd/reflectors/" and Site.urfd is not None:
+                return httpx.Response(200, json={"status": "success", "data": {"reflectors": Site.urfd}})
             if path == "/api/v2/ysf/reflectors/":
                 return httpx.Response(200, json={"results": [{"designator": "12345", "name": "YSF Room"}]})
             if path.endswith("/reflectors/"):
@@ -68,12 +71,12 @@ def test_download_needs_your_own_token_and_sends_it_only_to_dvref(site):
     message = download()[0]
     assert not message["error"], message
     assert message["text"] == ("DVRef: talkgroups of 1 network downloaded now. Saved: 3 talkgroups of 2 networks, and "
-                               "reflectors (1 YSF, 0 P25, 0 NXDN, 0 M17). Everything is saved; DVRef can be downloaded "
+                               "reflectors (1 YSF, 0 P25, 0 NXDN, 0 M17, 0 URFD for reference). Everything is saved; DVRef can be downloaded "
                                "again in a day.")
     assert {r.url.host for r in site.seen} == {"dvref.com"} and all(r.url.scheme == "https" for r in site.seen)
     assert all(r.headers["Authorization"] == "Token secret-token" for r in site.seen)
     assert all(r.headers["User-Agent"] == dvref.USER_AGENT for r in site.seen)
-    assert len(site.seen) == 6  # the list, one network without talkgroups, four reflector lists
+    assert len(site.seen) == 7  # the list, one network without talkgroups, four reflector lists, URFD
     conn = repeater_db.get_connection()
     try:
         names = repeater_db.dvref_names(conn)
@@ -198,7 +201,7 @@ def test_requests_are_spaced_and_a_failed_try_waits_an_hour(site, monkeypatch):
     monkeypatch.setattr(dvref, "_sleep", waits.append)
     client.put("/api/keys/dvref", json={"key": "t"})
     assert not download()[0]["error"]
-    assert len(site.seen) == 6 and len(waits) == 5 and min(waits) > dvref.SPACING - 1  # about 10 s apart
+    assert len(site.seen) == 7 and len(waits) == 6 and min(waits) > dvref.SPACING - 1  # about 10 s apart
     conn = repeater_db.get_connection()
     try:  # a failed try after the day is over
         conn.execute("UPDATE downloads SET at = at - 90000")
@@ -229,7 +232,7 @@ def test_a_large_list_is_downloaded_over_several_attempts_your_networks_first(si
             return httpx.Response(200, json=[{"tg": 1000 + len(asked), "name": f"{slug} chat"}])
         return httpx.Response(200, json=[])
     site.answer = staticmethod(answer)
-    monkeypatch.setattr(dvref, "MAX_REQUESTS", 10)  # 1 list + 4 reflector lists + 5 networks an attempt
+    monkeypatch.setattr(dvref, "MAX_REQUESTS", 11)  # 1 list + 4 reflector lists + URFD + 5 networks an attempt
     conn = repeater_db.get_connection()
     try:
         conn.execute("INSERT INTO uploaded_dmr (callsign, city, state, country, network, rx_freq, tx_freq, color_code,"
@@ -318,3 +321,27 @@ def test_reflector_lists_are_served_for_the_talkgroup_tabs():
     assert lists["ysf"] == [{"designator": "00006", "name": "HELLAS Zone A", "country": "GR", "sponsor": "SA7SVR",
                              "description": "(YCS202)"}]                         # only what the page shows
     assert lists["p25"][0]["designator"] == "13" and lists["p25"][0]["sponsor"] == ""
+
+
+URFD = [{"designator": "URF270", "name": "URF270", "url": "https://urf270.example/", "country": "US", "sponsor": "W1X",
+         "description": "New England", "enabled_modes": ["DMR", "YSF", "M17"], "network_type": "hosting",
+         "modules": [{"module": "b", "mode": "DMR", "description": "Chat", "transcode": False},
+                     {"module": "A", "mode": "All", "description": "Main", "transcode": True}]},
+        {"designator": "URF999", "url": "javascript:alert(1)", "modules": "nonsense"},
+        {"name": "no designator"}]
+
+
+def test_urfd_reflectors_are_a_reference_list_never_channels(site):
+    type(site).urfd = URFD
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    assert "2 URFD for reference" in download()[0]["text"]
+    asked = [r.url for r in site.seen if r.url.path == "/api/v2/urfd/reflectors/"]
+    assert len(asked) == 1 and asked[0].params["include_description"] == "true"
+    got = client.get("/api/urfd-reflectors").json()["reflectors"]
+    assert got[0] == {"designator": "URF270", "name": "URF270", "country": "US", "sponsor": "W1X",
+                      "description": "New England", "url": "https://urf270.example/", "modes": ["DMR", "YSF", "M17"],
+                      "modules": [{"module": "A", "mode": "All", "description": "Main", "transcode": True},
+                                  {"module": "B", "mode": "DMR", "description": "Chat", "transcode": False}]}
+    assert got[1]["designator"] == "URF999" and got[1]["url"] == "" and got[1]["modules"] == []   # no script links
+    assert len(got) == 2
+    assert "urfd" not in client.get("/api/reflectors").json()["lists"]       # not a channel list

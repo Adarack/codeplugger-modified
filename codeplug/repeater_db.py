@@ -708,6 +708,7 @@ def merge_dvref(conn: sqlite3.Connection, result: dict, now: float | None = None
         conn.executemany("INSERT OR REPLACE INTO dvref_data (name, value) VALUES (?, ?)", [
             ("networks", json.dumps([{k: v for k, v in n.items() if k != "talkgroups"} for n in result["networks"]])),
             ("reflectors", json.dumps(result["reflectors"])),
+            ("urfd", json.dumps(result.get("urfd") or [])),
             ("raw", json.dumps(result["raw"])),
             ("round", json.dumps({"started": started, "done": sorted(done)}))])
     found = conn.execute("SELECT COUNT(DISTINCT network), COUNT(*) FROM dvref_talkgroups").fetchone()
@@ -744,6 +745,12 @@ def dvref_names(conn: sqlite3.Connection) -> dict[str, dict[int, str]]:
     for key, tg, name in conn.execute("SELECT network_key, tg, name FROM dvref_talkgroups ORDER BY rowid"):
         out.setdefault(key, {}).setdefault(tg, name)
     return out
+
+
+def dvref_urfd(conn: sqlite3.Connection) -> list:
+    """DVRef's URFD reflectors as it sent them (a reference list)."""
+    row = conn.execute("SELECT value FROM dvref_data WHERE name = 'urfd'").fetchone()
+    return json.loads(row[0]) if row else []
 
 
 def dvref_reflectors(conn: sqlite3.Connection) -> dict[str, list]:
