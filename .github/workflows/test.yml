@@ -28,3 +28,40 @@ jobs:
       # These tests need no network: they build a codeplug from fixed repeater
       # data and assert the CSV wire format the DM-32UV CPS expects.
       - run: python -m pytest tests/ -v
+
+  radiofoundry:
+    # RadioFoundry's own Codeplug Editor code opens, validates and encodes our codeplug.yaml. Pinned to a commit so a
+    # change on their side shows up as a PR here that moves the pin, not as a surprise failure.
+    name: RadioFoundry's importer
+    runs-on: ubuntu-latest
+    env:
+      RADIOFOUNDRY_COMMIT: 1c33c1182613f9f529850b8e2a8547c3abbed563
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: radiofoundry/radiofoundry
+          ref: ${{ env.RADIOFOUNDRY_COMMIT }}
+          path: radiofoundry
+          persist-credentials: false
+          sparse-checkout: |
+            site/static/js/codeplug
+            site/static/js/editor
+            site/static/js/flasher
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements-dev.txt
+
+      - run: python -m pytest tests/test_radiofoundry_importer.py -v -rs
+        env:
+          RADIOFOUNDRY_SITE: ${{ github.workspace }}/radiofoundry/site
+          RADIOFOUNDRY_REQUIRED: "1"   # fail, don't skip, if the checkout or Node is missing
