@@ -736,7 +736,13 @@ def search_analog(req: SearchAnalogRequest):
             distance_miles=e["distance"], same_channel=same["others"].get(i, []),
         ))
 
-    return {"repeaters": results}
+    # RepeaterBook's repeaters are deleted 24 hours after they were downloaded: say when, and which states are gone
+    conn = repeater_db.get_connection()
+    try:
+        kept = repeater_db.analog_kept(conn, [loc.state for loc in req.locations if loc.state])
+    finally:
+        conn.close()
+    return {"repeaters": results, "repeaterbook_until": kept["until"], "repeaterbook_expired": kept["expired"]}
 
 
 # Uploads use PUT and DELETE: a browser will not let another website send those here.

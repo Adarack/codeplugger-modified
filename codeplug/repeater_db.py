@@ -655,6 +655,26 @@ def dvref_reflectors(conn: sqlite3.Connection) -> dict[str, list]:
     return json.loads(row[0]) if row else {}
 
 
+def analog_kept(conn: sqlite3.Connection, states: list[str], now: float | None = None) -> dict:
+    """
+    For each state, when its RepeaterBook analog repeaters are deleted (24 hours after they were downloaded), or
+    when they were: {"until": {state: time}, "expired": {state: time}}, seconds since 1970. A state never
+    downloaded is in neither.
+    """
+    now = time.time() if now is None else now
+    until, expired = {}, {}
+    for state in dict.fromkeys(states):
+        row = conn.execute("SELECT MIN(strftime('%s', imported_at)) FROM fetched_analog WHERE LOWER(state) = LOWER(?)",
+                           (state,)).fetchone()
+        if row and row[0]:
+            until[state] = float(row[0]) + DAY
+            continue
+        last = last_download(conn, "repeaterbook", state)
+        if last and last[0] + DAY <= now:  # downloaded, and deleted since; not one that simply had none
+            expired[state] = last[0] + DAY
+    return {"until": until, "expired": expired}
+
+
 def save_network_list(conn: sqlite3.Connection, name: str, value, now: float | None = None) -> None:
     with conn:
         conn.execute("INSERT OR REPLACE INTO network_lists (name, value, saved_at) VALUES (?, ?, ?)",
