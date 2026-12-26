@@ -114,6 +114,7 @@ SELECTIONS_MAX = 256 * 1024  # bytes of saved page selections per account
 class Settings(BaseModel):
     """What the page remembers. A missing field is left as it is."""
     dmr_id: Optional[int] = Field(default=None, ge=1, lt=2 ** 24)
+    nxdn_id: Optional[int] = Field(default=None, ge=0, le=65519)  # 0: none
     states: Optional[List[str]] = Field(default=None, max_length=len(_STATE_ABBREV))
     origin: Optional[str] = Field(default=None, max_length=80)
     max_miles: Optional[int] = Field(default=None, ge=0, le=3000)
@@ -141,15 +142,22 @@ class Settings(BaseModel):
 
 
 class LookupUserRequest(BaseModel):
-    dmr_id: int
+    """Any one is enough: a DMR ID is looked up first, then an NXDN ID, then the call sign."""
+    dmr_id: Optional[int] = Field(default=None, ge=1, lt=2 ** 24)
+    nxdn_id: Optional[int] = Field(default=None, ge=1, le=65519)
+    callsign: Optional[str] = Field(default=None, max_length=12, pattern=r"^\s*[A-Za-z0-9/]{3,12}\s*$")
 
 
 class LookupUserResponse(BaseModel):
-    dmr_id: int
+    dmr_id: int            # 0: none found
     callsign: str
     name: str
     city: str
     state: str
+    nxdn_id: int = 0       # 0: none found (or not looked up)
+    dmr_ids: List[int] = []   # every DMR ID RadioID lists for the call sign, when it was searched
+    nxdn_ids: List[int] = []
+    notes: List[str] = []
 
 
 class Location(BaseModel):
@@ -230,6 +238,7 @@ class AnalogRepeaterInput(BaseModel):
 
 class GenerateRequest(BaseModel):
     dmr_id: int
+    nxdn_id: int = Field(0, ge=0, le=65519)   # 0: none; for WaveX (when the project has none) and RadioFoundry
     callsign: str
     city: str
     state: str
@@ -543,7 +552,7 @@ def read_settings():
         saved = users.get_settings(conn, users.user_id())
     finally:
         conn.close()
-    return {"dmr_id": saved.get("dmr_id"), "states": saved.get("states", []),
+    return {"dmr_id": saved.get("dmr_id"), "nxdn_id": saved.get("nxdn_id") or None, "states": saved.get("states", []),
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
             "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
             "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True),
@@ -560,25 +569,85 @@ def write_settings(req: Settings):
     return read_settings()
 
 
+def _own(user: dict) -> dict:
+    return {"radio_id": user["id"], "callsign": user["callsign"], "name": f"{user['fname']} {user['surname']}".strip(),
+            "city": user["city"], "state": user["state"]}
+
+
 @app.post("/api/lookup-user")
 def lookup_user(req: LookupUserRequest):
-    """Find a DMR ID. Only the first lookup of an ID needs RadioID's user list."""
+    """
+    Find a person in RadioID's lists by DMR ID, NXDN ID or call sign, and fill in the others. A DMR ID already looked
+    up needs no download; a call sign is searched in RadioID's DMR list (about 17 MB) and NXDN list (about 1 MB),
+    each downloaded once a day at most. A DMR ID and NXDN ID given together are taken as they are.
+    """
+    callsign = (req.callsign or "").strip().upper()
+    if not (req.dmr_id or req.nxdn_id or callsign):
+        raise HTTPException(status_code=400, detail="Enter a call sign, DMR ID or NXDN ID.")
+    notes: list[str] = []
+
+    def radioid_call(fn, *args):
+        try:
+            return fn(*args)
+        except (OSError, ValueError) as e:
+            raise HTTPException(status_code=502, detail=fetchers.explain("RadioID", e))
+
     conn = repeater_db.get_connection()
     try:
-        person = repeater_db.find_own_id(conn, req.dmr_id)
-        if person is None:
-            try:
-                user = radioid.lookup_user(req.dmr_id)
-            except (OSError, ValueError) as e:
-                raise HTTPException(status_code=502, detail=fetchers.explain("RadioID", e))
+        person, dmr_ids, nxdn_ids, nxdn_id = None, [], [], req.nxdn_id or 0
+        if req.dmr_id:
+            person = repeater_db.find_own_id(conn, req.dmr_id)
+            if person is None:
+                user = radioid_call(radioid.lookup_user, req.dmr_id)
+                if user is None:
+                    raise HTTPException(status_code=404, detail=f"DMR ID {req.dmr_id} isn't in RadioID's list.")
+                person = _own(user)
+                repeater_db.save_own_id(conn, person)
+            dmr_ids = [req.dmr_id]
+        elif req.nxdn_id:
+            user = radioid_call(radioid.lookup_nxdn, req.nxdn_id)
             if user is None:
-                raise HTTPException(status_code=404, detail="DMR ID not found")
-            person = {"radio_id": req.dmr_id, "callsign": user["callsign"],
-                      "name": f"{user['fname']} {user['surname']}".strip(), "city": user["city"], "state": user["state"]}
-            repeater_db.save_own_id(conn, person)
+                raise HTTPException(status_code=404, detail=f"NXDN ID {req.nxdn_id} isn't in RadioID's NXDN list.")
+            callsign, nxdn_ids = user["callsign"].strip().upper(), [req.nxdn_id]
+            found = radioid_call(radioid.ids_for_callsign, callsign)
+            dmr_ids = [p["id"] for p in found]
+            person = _own(found[0]) if found else {**_own(user), "radio_id": 0}
+            if found:
+                repeater_db.save_own_id(conn, person)
+        else:
+            found = radioid_call(radioid.ids_for_callsign, callsign)
+            dmr_ids = [p["id"] for p in found]
+            if found:
+                person = _own(found[0])
+                repeater_db.save_own_id(conn, person)
+
+        # The NXDN ID, unless one was given: by the call sign in RadioID's NXDN list
+        callsign = (person or {}).get("callsign", "").strip().upper() or callsign
+        if not nxdn_id and callsign:
+            known = repeater_db.find_own_nxdn(conn, callsign) if person is not None else None
+            if known is not None:      # searched before: no download
+                nxdn_ids = known
+            else:
+                try:
+                    nxdn = radioid.ids_for_callsign(callsign, nxdn=True)
+                except (OSError, ValueError) as e:
+                    nxdn = None
+                    notes.append("The NXDN ID couldn't be looked up: " + fetchers.explain("RadioID", e))
+                if nxdn is not None:
+                    nxdn_ids = [p["id"] for p in nxdn]
+                    if person is None and nxdn:
+                        person = {**_own(nxdn[0]), "radio_id": 0}
+                    if person is not None:
+                        repeater_db.save_own_nxdn(conn, callsign, nxdn_ids)
+            nxdn_id = nxdn_ids[0] if nxdn_ids else 0
+        if person is None:
+            raise HTTPException(status_code=404, detail=f"{callsign} isn't in RadioID's DMR or NXDN lists.")
+        if req.callsign and req.dmr_id and callsign != req.callsign.strip().upper():
+            notes.append(f"DMR ID {req.dmr_id} is {callsign}'s, not {req.callsign.strip().upper()}'s.")
     finally:
         conn.close()
-    return LookupUserResponse(dmr_id=req.dmr_id, **{k: person[k] or "" for k in ("callsign", "name", "city", "state")})
+    return LookupUserResponse(dmr_id=person["radio_id"] or 0, nxdn_id=nxdn_id, dmr_ids=dmr_ids, nxdn_ids=nxdn_ids,
+                              notes=notes, **{k: person[k] or "" for k in ("callsign", "name", "city", "state")})
 
 
 def _city_abbrev(city: str, max_len: int = 12) -> str:
@@ -1687,11 +1756,12 @@ def generate(req: GenerateRequest):
         write = functools.partial(csv_export.write_wavex_zip, project=req.wavex_project,
                                   add_dmr_contacts=req.wavex_add_dmr_contacts,
                                   reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
-                                  hotspot_tx_mhz=req.hotspot_tx_freq)
+                                  hotspot_tx_mhz=req.hotspot_tx_freq, nxdn_id=req.nxdn_id)
     elif req.firmware == "radiofoundry":
         write = functools.partial(radiofoundry.write_zip, callsign=req.callsign, dmr_id=req.dmr_id,
                                   reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
-                                  hotspot_tx_mhz=req.hotspot_tx_freq, with_credits=csv_export._with_credits)
+                                  hotspot_tx_mhz=req.hotspot_tx_freq, with_credits=csv_export._with_credits,
+                                  nxdn_id=req.nxdn_id)
     else:
         write = csv_export.write_zip
     zip_bytes = write(

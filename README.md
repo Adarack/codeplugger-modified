@@ -160,7 +160,9 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 
 The page runs top to bottom in one column:
 
-1. Enter your **DMR ID** — your callsign and name are filled in automatically
+1. Under **Your Call Sign**, enter your call sign, DMR ID or NXDN ID and press **Look Up**: the others, your name and
+   town are filled in from RadioID.net's DMR and NXDN lists. When a call sign has several DMR IDs, pick this radio's.
+   The NXDN ID goes into RadioFoundry codeplugs, and into a WaveX project that has none
 2. Choose your radio's **firmware**: Baofeng's, WaveX or RadioFoundry. For WaveX, pick a WaveX project from My files or choose the file; a chosen file is
    kept in **My files** (which follows, with your kept codeplugs and projects) and picked from there next time
 3. Pick one or more **states** to search

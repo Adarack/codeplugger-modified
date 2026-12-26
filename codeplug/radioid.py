@@ -23,7 +23,7 @@ from .models import Repeater, Talkgroup
 from .paths import DATA_DIR
 
 BASE_URL = "https://radioid.net/static"
-REPEATERS, USERS = "rptrs.json", "user.csv"
+REPEATERS, USERS, NXDN_USERS = "rptrs.json", "user.csv", "nxdn.csv"  # NXDN IDs: same columns as user.csv
 CACHE_DIR = DATA_DIR / "radioid-files"
 KEEP_SECONDS = 24 * 3600
 _MAX_BYTES = 200 * 1024 * 1024
@@ -132,6 +132,32 @@ def lookup_user(dmr_id: int) -> dict | None:
             return {"id": dmr_id, "callsign": row["CALLSIGN"], "fname": row["FIRST_NAME"], "surname": row["LAST_NAME"],
                     "city": row["CITY"], "state": row["STATE"], "country": row["COUNTRY"]}
     return None
+
+
+def _person(row: dict, radio_id: int) -> dict:
+    return {"id": radio_id, "callsign": row["CALLSIGN"], "fname": row["FIRST_NAME"], "surname": row["LAST_NAME"],
+            "city": row["CITY"], "state": row["STATE"], "country": row["COUNTRY"]}
+
+
+def lookup_nxdn(nxdn_id: int) -> dict | None:
+    """The person with this NXDN ID (RadioID's NXDN list), or None."""
+    wanted = str(nxdn_id)
+    for row in _read_users(_file(NXDN_USERS)):
+        if row["RADIO_ID"] == wanted:
+            return _person(row, nxdn_id)
+    return None
+
+
+def ids_for_callsign(callsign: str, nxdn: bool = False) -> list[dict]:
+    """Everyone RadioID lists under this call sign, from the DMR list (or the NXDN list), lowest ID first."""
+    wanted, out = callsign.strip().upper(), []
+    for row in _read_users(_file(NXDN_USERS if nxdn else USERS)):
+        if row["CALLSIGN"].strip().upper() == wanted:
+            try:
+                out.append(_person(row, int(row["RADIO_ID"])))
+            except ValueError:
+                continue
+    return sorted(out, key=lambda p: p["id"])
 
 
 def contact_rows_by_continent(continents: list[str]) -> tuple[dict[str, list[dict]], dict[str, int]]:

@@ -63,9 +63,13 @@ PEOPLE = ("RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n"
           "x,W1BAD,Bad,,Town,Vermont,United States\n")
 
 
-def files(*rows, people=PEOPLE):
-    """RadioID's two daily files."""
+NXDN_PEOPLE = "RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\r\n12345,W1ZZZ,José,Long,Town,Vermont,United States\r\n"
+
+
+def files(*rows, people=PEOPLE, nxdn=NXDN_PEOPLE):
+    """RadioID's daily files: the DMR and NXDN user lists and the repeaters."""
     return lambda request: (httpx.Response(200, text=people) if request.url.path == "/static/user.csv"
+                            else httpx.Response(200, text=nxdn) if request.url.path == "/static/nxdn.csv"
                             else httpx.Response(200, json={"rptrs": list(rows)}))
 
 
@@ -437,8 +441,9 @@ def test_own_id_is_looked_up_once(site):
     for _ in range(2):
         r = client.post("/api/lookup-user", json={"dmr_id": 1234567}).json()
         assert (r["callsign"], r["name"], r["state"]) == ("W1ZZZ", "José Long, Name Of Someone", "Vermont")
+        assert r["nxdn_id"] == 12345
         forget_files()
-    assert len(site.seen) == 1
+    assert [r.url.path for r in site.seen] == ["/static/user.csv", "/static/nxdn.csv"]  # each once
     assert client.post("/api/lookup-user", json={"dmr_id": 999}).status_code == 404
 
 
@@ -756,3 +761,28 @@ def test_old_contacts_get_their_state_as_area(tmp_path):
     assert conn.execute("SELECT area FROM contacts").fetchone()[0] == "Vermont"
     assert [s["state"] for l in repeater_db.list_uploads(conn) for s in l["per_state"]] == ["Vermont"]
     conn.close()
+
+
+def test_lookup_by_callsign_or_nxdn_id_fills_in_the_rest(site):
+    site.answer = files()
+    r = client.post("/api/lookup-user", json={"callsign": " w1zzz "}).json()
+    assert (r["dmr_id"], r["nxdn_id"], r["callsign"], r["dmr_ids"], r["nxdn_ids"]) == (1234567, 12345, "W1ZZZ", [1234567], [12345])
+    forget_files()
+    r = client.post("/api/lookup-user", json={"nxdn_id": 12345}).json()
+    assert (r["dmr_id"], r["nxdn_id"], r["callsign"]) == (1234567, 12345, "W1ZZZ")
+    # given together, a DMR ID and NXDN ID are taken as they are: nothing is downloaded
+    forget_files()
+    seen = len(site.seen)
+    r = client.post("/api/lookup-user", json={"dmr_id": 1234567, "nxdn_id": 222}).json()
+    assert (r["dmr_id"], r["nxdn_id"]) == (1234567, 222) and len(site.seen) == seen
+    assert client.post("/api/lookup-user", json={"callsign": "K0NONE"}).status_code == 404
+    assert client.post("/api/lookup-user", json={"nxdn_id": 54321}).status_code == 404
+    assert client.post("/api/lookup-user", json={}).status_code == 400
+    assert client.post("/api/lookup-user", json={"callsign": "W1 ZZZ"}).status_code == 422
+
+
+def test_a_callsign_with_several_dmr_ids_lists_them(site):
+    people = PEOPLE + "1234999,W1ZZZ,Second,Radio,Town,Vermont,United States\r\n"
+    site.answer = files(people=people)
+    r = client.post("/api/lookup-user", json={"callsign": "W1ZZZ"}).json()
+    assert r["dmr_ids"] == [1234567, 1234999] and r["dmr_id"] == 1234567
