@@ -91,3 +91,13 @@ def test_read_with_the_users_token_and_save_the_address(hotspot):
     assert client.get("/api/settings").json()["wpsd_url"] == "https://10.0.0.9"
     assert client.post("/api/wpsd/read", json={}).status_code == 200                # the saved address
     assert client.get("/api/keys").json()["wpsd"] == "saved"
+
+
+def test_read_hotspot_settings_is_not_wired_as_a_download():
+    """The Data downloads boxes give their buttons the save/remove/download action; Read hotspot settings has its own."""
+    import re
+    from pathlib import Path
+    page = (Path(__file__).parent.parent / "web" / "static" / "index.html").read_text()
+    assert "qsa('.source button[data-act]').forEach(b => { b.onclick = () => sourceAction(b); });" in page
+    button = re.search(r'<button[^>]*id="btnWpsd"[^>]*>', page).group(0)
+    assert "data-act" not in button and 'onclick="readWpsd(this)"' in button
