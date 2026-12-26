@@ -280,6 +280,18 @@ M17 CAN. NXDN and P25 channels use talk group 1. D-STAR channels route through t
 module (C on 2 m, B on 70 cm, A on 23 cm); the README names each one so you can check it. Where RepeaterBook lists no
 setting, the radio's own is used, and the README says which.
 
+**Repeater details.** RepeaterBook's download also brings each repeater's details, kept only because CodePlugger
+shows or uses them, and deleted with the repeaters after 24 hours:
+
+- **Receive tone.** Tick *Also set the receive tone* on the Analog FM tab and channels get tone squelch where
+  RepeaterBook lists the tone the repeater sends. Off by default, so channels stay encode-only.
+- **Open, closed or private.** Closed and private repeaters are badged and start unticked.
+- **Landmark, emergency nets and nodes.** ARES, RACES, SKYWARN, CANWARN, emergency power, and EchoLink, AllStar,
+  IRLP and WIRES node numbers, shown under each repeater.
+- **Notes and last update**, and a link to the repeater's RepeaterBook page.
+
+The README in every export has a *REPEATER DETAILS* section with all of this for the repeaters you ticked.
+
 **RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
 cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under
 [API Apps and Tokens](https://www.repeaterbook.com/user/api_apps.php), and don't share it. If this app is not listed there yet,
