@@ -258,6 +258,14 @@ most 100 files and 500 MB; deleting an account deletes its files. They are kept 
 so back up that folder with it. The app checks a `.data` file (the DM-32UV's size and firmware tag) and shows its channel
 count, but can't change it: the format is only partly known.
 
+**RepeaterBook comes first for DMR repeaters.** The RepeaterBook download asks for every mode in its one request per
+state, so it brings DMR (and P25, NXDN, System Fusion, D-STAR and M17) repeaters along with the analog ones; all of them
+are deleted after 24 hours. For a DMR repeater RepeaterBook lists, its frequencies, color code and town are used, and
+RadioID (or NEDECN's own list) adds the network and talkgroups, matched by callsign and output frequency. Repeaters only
+RadioID lists stay; ones only RepeaterBook lists are added without a network or talkgroups and marked *RepeaterBook
+only*. Once RepeaterBook's data is deleted, the list is RadioID's alone. The other digital modes are kept for a coming
+WaveX export.
+
 **RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
 cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under
 [API Apps and Tokens](https://www.repeaterbook.com/user/api_apps.php), and don't share it. If this app is not listed there yet,

@@ -193,7 +193,9 @@ def _repeaterbook(state: str) -> list[dict]:
     _last_request = _monotonic()
     # Redirects stay off so the token can only ever reach repeaterbook.com.
     with httpx.Client(timeout=30.0, follow_redirects=False) as client:
-        resp = client.get(REPEATERBOOK_URL, params={"state_id": _FIPS[state], "mode": "analog"}, headers={
+        # Every mode in the one request a state gets a day: the analog repeaters, and the DMR (and for WaveX the
+        # other digital) repeaters, where RepeaterBook comes first (CLAUDE.md, data source precedence)
+        resp = client.get(REPEATERBOOK_URL, params={"state_id": _FIPS[state]}, headers={
             "X-RB-App-Token": keys.get("repeaterbook"), "User-Agent": REPEATERBOOK_USER_AGENT})
     if resp.status_code == 429 or (resp.status_code != 200 and "rate_limited" in resp.text[:2000]):
         seconds = _pause_repeaterbook(resp.headers.get("Retry-After", ""))
@@ -205,9 +207,16 @@ def _repeaterbook(state: str) -> list[dict]:
             raise FetchError(f"RepeaterBook refused the request: {reason}.")
     resp.raise_for_status()
     results = resp.json()["results"]
+    fields = {k for r in results[:200] if isinstance(r, dict) for k in r}
+    if fields:  # the field names only, to check the spellings used for the digital modes
+        conn = repeater_db.get_connection()
+        try:
+            repeater_db.save_site_fields(conn, "repeaterbook", fields)
+        finally:
+            conn.close()
     rows = [user_lists.repeaterbook_api_row(r, state) for r in results
             if r.get("FM Analog") == "Yes" and "off" not in str(r.get("Operational Status", "")).lower()]
-    return [r for r in rows if r]
+    return [r for r in rows if r] + [d for r in results for d in user_lists.repeaterbook_digital_rows(r, state)]
 
 
 # service -> (site, function, where it is stored, what it is)

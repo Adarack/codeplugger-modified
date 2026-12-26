@@ -133,6 +133,30 @@ CREATE TABLE IF NOT EXISTS fetched_analog (
     imported_at   TEXT    DEFAULT (datetime('now'))
 );
 
+-- RepeaterBook's digital repeaters (DMR, P25, NXDN, YSF, D-STAR, M17), from the same request as the analog ones and
+-- deleted with them after 24 hours. settings: the mode's own values (color code, NAC, DG-ID ...) as JSON.
+CREATE TABLE IF NOT EXISTS fetched_digital (
+    id            INTEGER PRIMARY KEY,
+    callsign      TEXT,
+    city          TEXT,
+    state         TEXT,
+    country       TEXT,
+    rx_freq       REAL    NOT NULL,
+    tx_freq       REAL    NOT NULL,
+    mode          TEXT    NOT NULL,
+    settings      TEXT    NOT NULL DEFAULT '{}',
+    lat           REAL,
+    lon           REAL,
+    imported_at   TEXT    DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_fetched_digital_state ON fetched_digital(state, mode);
+-- The field names (never the data) of a site's last answer, to see what it sends.
+CREATE TABLE IF NOT EXISTS site_fields (
+    site     TEXT PRIMARY KEY,
+    fields   TEXT NOT NULL,
+    seen_at  REAL NOT NULL
+);
+
 -- RepeaterBook request limits. Stored so that a restart does not reset them.
 -- DVRef's DMR networks and their talkgroups, and its reflector lists, replaced on each download.
 -- DVRef's data is CC BY 4.0, so it is shared and kept until the next download. raw: DVRef's answers as sent.
@@ -230,6 +254,7 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
         _add_column(conn, table, "lon", "REAL")
     # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
     conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', '-24 hours')")
+    conn.execute("DELETE FROM fetched_digital WHERE imported_at <= datetime('now', '-24 hours')")
     conn.commit()
     # DVRef's talkgroups sit in {"data": {"network": {"talkgroups": ...}}}, which the first reader missed: read the
     # answers already saved again, once, so they need not be asked for again.
@@ -365,11 +390,21 @@ def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[di
                 """INSERT OR REPLACE INTO contacts (radio_id, callsign, name, city, state, country, area)
                    VALUES (:radio_id, :callsign, :name, :city, :state, :country, :area)""",
                 [{**r, "area": state} for r in rows])
-        else:
+        else:  # RepeaterBook: its analog repeaters, and its digital ones from the same answer
+            analog = [r for r in rows if r.get("mode", "FM") == "FM"]
+            digital = [r for r in rows if r.get("mode", "FM") != "FM"]
+            conn.execute("DELETE FROM fetched_digital WHERE LOWER(state) = LOWER(?)", (state,))
             conn.executemany(
                 """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, lat, lon)
                    VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode, :lat, :lon)""",
-                [{"lat": None, "lon": None, **r} for r in rows])
+                [{"lat": None, "lon": None, **r} for r in analog])
+            conn.executemany(
+                """INSERT INTO fetched_digital (callsign, city, state, country, rx_freq, tx_freq, mode, settings, lat, lon)
+                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :mode, :settings, :lat, :lon)""",
+                [{"lat": None, "lon": None, **r, "settings": json.dumps(r.get("settings") or {})} for r in digital])
+            return (conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER(state) = LOWER(?)", (state,)).fetchone()[0]
+                    + conn.execute("SELECT COUNT(*) FROM fetched_digital WHERE LOWER(state) = LOWER(?)",
+                                   (state,)).fetchone()[0])
         return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER({_area(kind)}) = LOWER(?) AND {site}",
                             (state,)).fetchone()[0]
 
@@ -713,6 +748,19 @@ def nedecn_age(conn: sqlite3.Connection) -> float | None:
 def nedecn_in(conn: sqlite3.Connection, state: str) -> list[dict]:
     rows = conn.execute("SELECT * FROM nedecn_repeaters WHERE LOWER(state) = LOWER(?)", (state,)).fetchall()
     return [{**dict(r), "talkgroups": json.loads(r["talkgroups"])} for r in rows]
+
+
+def fetched_digital_in(conn: sqlite3.Connection, state: str, mode: str | None = None) -> list[dict]:
+    """RepeaterBook's digital repeaters for a state (deleted 24 hours after they were downloaded)."""
+    rows = conn.execute("SELECT * FROM fetched_digital WHERE LOWER(state) = LOWER(?)"
+                        + (" AND mode = ?" if mode else "") + " ORDER BY city, rx_freq",
+                        (state, mode) if mode else (state,)).fetchall()
+    return [{**dict(r), "settings": json.loads(r["settings"] or "{}")} for r in rows]
+
+
+def save_site_fields(conn: sqlite3.Connection, site: str, fields) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO site_fields VALUES (?, ?, ?)", (site, json.dumps(sorted(fields)), time.time()))
 
 
 def search_uploaded_dmr(conn: sqlite3.Connection, state: str) -> list[Repeater]:
