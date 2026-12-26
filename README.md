@@ -161,8 +161,8 @@ You only have to do Steps 1–3 *once*. To use the app again on another day:
 The page runs top to bottom in one column:
 
 1. Enter your **DMR ID** — your callsign and name are filled in automatically
-2. Choose your radio's **firmware**. For WaveX, pick or upload your WaveX project; **My files** follows, with your
-   kept codeplugs and projects
+2. Choose your radio's **firmware**. For WaveX, pick a WaveX project from My files or choose the file; a chosen file is
+   kept in **My files** (which follows, with your kept codeplugs and projects) and picked from there next time
 3. Pick one or more **states** to search
 4. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate). **Data downloads** (your own API keys)
    and **Your repeater lists** follow

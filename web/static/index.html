@@ -722,7 +722,7 @@
                    aria-describedby="wavexProjectNote">
             <span id="wavexProjectNote" class="muted">In the <a href="https://wavexradio.com/dm32/cps">WaveX CPS</a>,
               read your radio, then choose <em>Backups › Save project</em>. The codeplug goes into it, so your call
-              sign, DMR ID and settings stay as they are.</span>
+              sign, DMR ID and settings stay as they are. A project you choose here is kept in My files.</span>
             <div id="wavexProjectError" class="error hidden" role="alert"></div>
           </div>
         </div>
@@ -1245,6 +1245,23 @@
     let wavexProject = null;
     const WAVEX_PROJECT_MAX = 16 * 1024 * 1024;
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    /** A project chosen here is kept in My files too, and picked from there, so it is offered on the next visit. */
+    async function keepProject(file, about) {
+      const note = qs('#wavexProjectNote');
+      try {
+        const r = await api('/api/files?name=' + encodeURIComponent(file.name),
+          { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+        showFiles(r);
+        qs('#wavexKept').value = String(r.saved.id);
+        pickKeptProject();
+        saveSelectionsSoon();
+        const otherRadio = about.includes(" It is ") ? about.slice(about.indexOf(" It is ")) : '';  // someone else's call sign
+        note.textContent = `${r.already_kept ? 'Already in My files' : 'Kept in My files'} as ${r.saved.name}. ` + note.textContent + otherRadio;
+      } catch (e) {
+        note.textContent = about + ` Not kept in My files: ${typeof e === 'string' ? e : 'the upload failed'}. It is still used for this codeplug.`;
+      }
+    }
+
     async function loadWavexProject(input) {
       wavexProject = null;
       clearError('wavexProjectError');
@@ -1268,6 +1285,7 @@
           + `${count((j.records || []).length, 'channel')} will be replaced by the codeplug's.`;
         if (userCallsign && String(id.call).toUpperCase() !== userCallsign.toUpperCase())
           note.textContent += ` It is ${id.call}'s radio, not ${userCallsign}'s: that call sign and DMR ID stay.`;
+        await keepProject(file, note.textContent);
       } catch (e) {
         input.value = '';
         setError('wavexProjectError', e);

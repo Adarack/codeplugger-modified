@@ -1331,8 +1331,9 @@ async def upload_my_file(request: Request, name: str = Query(default="", max_len
 
     def work(conn, uid):
         kind, note = user_files.describe_upload(name, bytes(raw))
-        saved = user_files.save(conn, uid, kind, name or "upload", bytes(raw), note)
-        return {"saved": saved, **_files_answer(conn, uid)}
+        same = user_files.find_same(conn, uid, kind, bytes(raw))
+        saved = same or user_files.save(conn, uid, kind, name or "upload", bytes(raw), note)
+        return {"saved": saved, "already_kept": same is not None, **_files_answer(conn, uid)}
     return await run_in_threadpool(_files, work)
 
 

@@ -83,10 +83,10 @@ def test_someone_elses_files_stay_hidden():
 def test_room_for_each_account(monkeypatch):
     monkeypatch.setattr(user_files, "MAX_FILES", 1)
     assert put("a.data", factory_data()).status_code == 200
-    assert "Delete some first" in put("b.data", factory_data()).json()["detail"]
+    assert "Delete some first" in put("b.data", factory_data(204)).json()["detail"]   # another file: the same one is reused
     monkeypatch.setattr(user_files, "MAX_FILES", 100)
     monkeypatch.setattr(user_files, "MAX_TOTAL", user_files.FACTORY_SIZE + 10)
-    assert "more than" in put("b.data", factory_data()).json()["detail"]
+    assert "more than" in put("b.data", factory_data(204)).json()["detail"]
 
 
 def test_deleting_an_account_deletes_its_files():
@@ -141,3 +141,15 @@ def test_names_are_cleaned():
     assert user_files.clean_name("x" * 300, "factory").endswith(".data")
     assert len(user_files.clean_name("x" * 300, "factory")) == user_files.NAME_LEN
     assert users.ANONYMOUS == 0
+
+
+def test_the_same_file_again_is_not_kept_twice():
+    """Choosing the same WaveX project again (or uploading it again) gives back the kept one, not a copy."""
+    data = json.dumps(PROJECT).encode()
+    first = put("radio.json", data).json()
+    assert first["already_kept"] is False
+    again = put("radio (1).json", data).json()
+    assert again["already_kept"] is True and again["saved"]["id"] == first["saved"]["id"]
+    assert len(again["files"]) == 1
+    changed = put("radio.json", json.dumps({**PROJECT, "saved": "later"}).encode()).json()
+    assert changed["already_kept"] is False and len(changed["files"]) == 2

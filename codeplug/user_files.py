@@ -120,6 +120,19 @@ def save(conn: sqlite3.Connection, uid: int, kind: str, name: str, data: bytes, 
     return get(conn, uid, cur.lastrowid)
 
 
+def find_same(conn: sqlite3.Connection, uid: int, kind: str, data: bytes) -> dict | None:
+    """This account's kept file with exactly these bytes, if any: choosing the same file again doesn't keep a copy."""
+    for row in conn.execute("SELECT * FROM user_files WHERE user_id = ? AND kind = ? AND size = ? ORDER BY id DESC",
+                            (uid, kind, len(data))):
+        path = _path(uid, row["stored"])
+        try:
+            if path.read_bytes() == data:
+                return _public(row)
+        except OSError:
+            continue
+    return None
+
+
 def _public(row: sqlite3.Row) -> dict:
     return {"id": row["id"], "name": row["name"], "kind": row["kind"], "kind_label": KINDS[row["kind"]],
             "size": row["size"], "created_at": row["created_at"], "note": row["note"]}
