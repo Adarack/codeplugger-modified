@@ -1,14 +1,15 @@
 # CodePlugger Modified: every setting the app knows. Lines starting with # are optional; uncomment the ones you need.
-# Start it with:  docker compose up -d --build     (or, with the published image, docker compose up -d)
+# Start it with:  docker compose up -d     Update with:  docker compose pull && docker compose up -d
 # See README.md: "Optional: sign-in and several users" and "Optional: behind Authentik".
 
 services:
   codeplugger-modified:
-    # Build from this folder...
-    build: .
-    image: codeplugger-modified:latest
-    # ...or use the published image instead (comment out "build: ." and the image line above):
-    # image: ghcr.io/adarack/codeplugger-modified:latest
+    # The published image, built from main by this repository's CI...
+    image: ghcr.io/adarack/codeplugger-modified:latest
+    # ...or build it from this folder instead (comment out the image line above, uncomment these two, and start it
+    # with  docker compose up -d --build):
+    # build: .
+    # image: codeplugger-modified:latest
     container_name: codeplugger-modified
     restart: unless-stopped
 
