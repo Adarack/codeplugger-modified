@@ -324,3 +324,9 @@ def test_selections_are_kept_between_visits():
     assert client.get("/api/settings").json()["selections"] == picks
     huge = {"repeaters": {f"K{i}": False for i in range(30000)}}
     assert client.put("/api/settings", json={"selections": huge}).status_code == 422
+
+
+def test_generate_no_longer_needs_initials():
+    """The page stopped asking for initials; the terms checkbox is the agreement."""
+    from web.app import GenerateRequest
+    assert GenerateRequest.model_fields["initials"].default == ""

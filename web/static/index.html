@@ -141,15 +141,8 @@
     /* ---------------------------------------------------------------- Layout */
 
     .layout {
-      max-width: 1180px; margin: 0 auto;
+      max-width: 900px; margin: 0 auto;
       padding: 1.25rem 1rem 3rem;
-      display: grid;
-      grid-template-columns: minmax(0,1fr) 320px;
-      gap: 1.25rem;
-      align-items: start;
-    }
-    @media (max-width: 900px) {
-      .layout { grid-template-columns: minmax(0,1fr); }
     }
 
     /* ----------------------------------------------------------------- Cards */
@@ -450,8 +443,6 @@
 
     /* --------------------------------------------------------------- Sidebar */
 
-    .sidebar { position: sticky; top: 3.6rem; }
-    @media (max-width: 900px) { .sidebar { position: static; } }
 
     .summary-card {
       background: var(--card);
@@ -671,13 +662,14 @@
 
   <nav class="rail-wrap" aria-label="Progress">
     <div class="rail" id="rail">
-      <a href="#step1" data-step="1"><span class="dot"><span class="n">1</span></span>DMR ID</a>
-      <a href="#step2" data-step="2"><span class="dot"><span class="n">2</span></span>States</a>
-      <a href="#step3" data-step="3"><span class="dot"><span class="n">3</span></span>Networks</a>
-      <a href="#step4" data-step="4"><span class="dot"><span class="n">4</span></span>Repeaters</a>
-      <a href="#step5" data-step="5"><span class="dot"><span class="n">5</span></span>Hotspot</a>
-      <a href="#step6" data-step="6"><span class="dot"><span class="n">6</span></span>Options</a>
-      <a href="#step7" data-step="7"><span class="dot"><span class="n">7</span></span>Terms</a>
+      <a href="#step1" data-step="step1"><span class="dot"><span class="n">1</span></span>DMR ID</a>
+      <a href="#stepFw" data-step="stepFw"><span class="dot"><span class="n">2</span></span>Firmware</a>
+      <a href="#step2" data-step="step2"><span class="dot"><span class="n">3</span></span>States</a>
+      <a href="#step3" data-step="step3"><span class="dot"><span class="n">4</span></span>Networks</a>
+      <a href="#step4" data-step="step4"><span class="dot"><span class="n">5</span></span>Repeaters</a>
+      <a href="#step5" data-step="step5"><span class="dot"><span class="n">6</span></span>Talkgroups</a>
+      <a href="#step6" data-step="step6"><span class="dot"><span class="n">7</span></span>Options</a>
+      <a href="#step7" data-step="step7"><span class="dot"><span class="n">8</span></span>Generate</a>
     </div>
   </nav>
 
@@ -711,10 +703,55 @@
         <div id="lookupError" class="error hidden"></div>
       </section>
 
+      <!-- STEP 2: firmware and WaveX project -->
+      <section class="step" id="stepFw">
+        <h2><span class="step-number">2</span> Radio firmware</h2>
+        <div class="generate-wrap" style="padding:0">
+          <label for="firmware">Your radio runs</label>
+          <select id="firmware" onchange="saveFirmware()" aria-describedby="firmwareNote">
+            <option value="factory">Baofeng CPS (factory firmware)</option>
+            <option value="wavex">WaveX CPS (WaveX firmware)</option>
+          </select>
+          <span id="firmwareNote" class="muted hidden">WaveX keeps 14 characters of a channel name and 12 of a talk group name.</span>
+          <div id="wavexProjectBox" class="hidden">
+            <label for="wavexKept">Your WaveX project</label>
+            <select id="wavexKept" class="hidden" onchange="pickKeptProject()">
+              <option value="">Upload one below</option>
+            </select>
+            <input type="file" id="wavexProject" accept=".json,application/json" onchange="loadWavexProject(this)"
+                   aria-describedby="wavexProjectNote">
+            <span id="wavexProjectNote" class="muted">In the <a href="https://wavexradio.com/dm32/cps">WaveX CPS</a>,
+              read your radio, then choose <em>Backups › Save project</em>. The codeplug goes into it, so your call
+              sign, DMR ID and settings stay as they are.</span>
+            <div id="wavexProjectError" class="error hidden" role="alert"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MY FILES -->
+      <section class="step" id="files">
+        <details id="filesDetails" class="collapsible">
+        <summary><h2>My files <span id="filesBadge" class="muted lists-badge"></span>
+          <span class="optional-tag">Optional</span></h2></summary>
+        <p class="step-hint" style="margin-left:0">Codeplugs you generate with <em>Keep a copy in My files</em> ticked, and
+          radio files you upload: a Baofeng CPS save (<code>.data</code>) or a WaveX project (<code>.json</code>, from
+          <em>Backups › Save project</em>). Only you can see them. A WaveX project kept here can be chosen when you generate.</p>
+        <label for="myFileUpload">Upload a radio file</label>
+        <input type="file" id="myFileUpload" accept=".data,.json,application/json" multiple onchange="uploadMyFiles(this)">
+        <div id="fileMessages" class="mt-1" role="status"></div>
+        <p class="muted" id="filesUsage"></p>
+        <table class="users-table files-table hidden" id="filesTable">
+          <thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Kept</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="filesTbody"></tbody>
+        </table>
+        </details>
+      </section>
+
+
       <!-- STEP 2 -->
       <section class="step" id="step2">
-        <h2><span class="step-number">2</span> States to search</h2>
-        <p class="step-hint">Every repeater in each state is returned; you pick the ones you want in step 4.</p>
+        <h2><span class="step-number">3</span> States to search</h2>
+        <p class="step-hint">Every repeater in each state is returned; you pick the ones you want in step 5.</p>
         <div class="row mb-1" style="align-items:flex-end;gap:.5rem">
           <div style="flex:1">
             <label for="stateSelect">Add a state</label>
@@ -767,7 +804,7 @@
 
       <!-- STEP 3 -->
       <section class="step" id="step3">
-        <h2><span class="step-number">3</span> Networks</h2>
+        <h2><span class="step-number">4</span> Networks</h2>
         <p class="step-hint">Which DMR networks to show. Repeater owners type these names themselves, so some are missing or unusual.</p>
         <div class="checkbox-grid">
           <label><input type="checkbox" class="net-cb" value="BrandMeister" checked> BrandMeister</label>
@@ -780,8 +817,8 @@
 
       <!-- ONLINE SOURCES -->
       <section class="step" id="sources">
-        <h2>Your API keys <span class="optional-tag">Optional</span></h2>
-        <p class="step-hint" style="margin-left:0">Use your own accounts to download the states from step 2 into this app's database.
+        <h2>Data downloads <span class="optional-tag">Optional</span></h2>
+        <p class="step-hint" style="margin-left:0">Use your own accounts to download the states from step 3 into this app's database.
           Keys belong to your account, are stored encrypted on the server running this app, and are never shown again.
           Repeaters anyone has downloaded are shared, so you need a key only to ask for a new download.</p>
 
@@ -797,7 +834,7 @@
           <p class="muted">From your <a href="https://radioid.net/data-access-guide">RadioID account</a>. A free personal key is enough,
             and downloads need one. Contacts are people by DMR ID, so the radio can show who is talking.</p>
           <fieldset class="continent-pick" id="downloadContinents">
-            <legend>Download contacts for whole continents <span class="muted">(none ticked: the states in step 2)</span></legend>
+            <legend>Download contacts for whole continents <span class="muted">(none ticked: the states in step 3)</span></legend>
           </fieldset>
         </div>
 
@@ -891,28 +928,10 @@
         </details>
       </section>
 
-      <!-- MY FILES -->
-      <section class="step" id="files">
-        <details id="filesDetails" class="collapsible">
-        <summary><h2>My files <span id="filesBadge" class="muted lists-badge"></span>
-          <span class="optional-tag">Optional</span></h2></summary>
-        <p class="step-hint" style="margin-left:0">Codeplugs you generate with <em>Keep a copy in My files</em> ticked, and
-          radio files you upload: a Baofeng CPS save (<code>.data</code>) or a WaveX project (<code>.json</code>, from
-          <em>Backups › Save project</em>). Only you can see them. A WaveX project kept here can be chosen when you generate.</p>
-        <label for="myFileUpload">Upload a radio file</label>
-        <input type="file" id="myFileUpload" accept=".data,.json,application/json" multiple onchange="uploadMyFiles(this)">
-        <div id="fileMessages" class="mt-1" role="status"></div>
-        <p class="muted" id="filesUsage"></p>
-        <table class="users-table files-table hidden" id="filesTable">
-          <thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Kept</th><th><span class="sr-only">Actions</span></th></tr></thead>
-          <tbody id="filesTbody"></tbody>
-        </table>
-        </details>
-      </section>
 
       <!-- STEP 4 -->
       <section class="step" id="step4">
-        <h2><span class="step-number">4</span> Repeaters</h2>
+        <h2><span class="step-number">5</span> Repeaters</h2>
         <p class="step-hint">Search, then untick anything out of range. Each digital repeater becomes its own zone.</p>
 
         <div class="tabs" role="tablist">
@@ -989,7 +1008,7 @@
 
       <!-- STEP 5 -->
       <section class="step" id="step5">
-        <h2><span class="step-number">5</span> Talkgroups <span class="optional-tag">Optional</span></h2>
+        <h2><span class="step-number">6</span> Talkgroups <span class="optional-tag">Optional</span></h2>
         <p class="step-hint">Talkgroups and reflectors for each digital mode the WaveX firmware supports.</p>
 
         <div class="tabs mode-tabs" role="tablist" aria-label="Digital modes">
@@ -1050,7 +1069,7 @@
 
       <!-- STEP 6 -->
       <section class="step" id="step6">
-        <h2><span class="step-number">6</span> Options</h2>
+        <h2><span class="step-number">7</span> Options</h2>
         <div class="row">
           <div>
             <label for="power">TX power <span style="font-weight:400;color:var(--text-faint)">(repeaters only)</span></label>
@@ -1070,7 +1089,7 @@
               leave the second box blank for a simplex hotspot. Hotspot channels are always Low power.</p>
           </div>
         </div>
-        <label><input type="checkbox" id="includeContacts" disabled> Include my saved contacts for the states in step 2</label>
+        <label><input type="checkbox" id="includeContacts" disabled> Include my saved contacts for the states in step 3</label>
         <fieldset class="continent-pick hidden" id="includeContinents">
           <legend>Include saved contacts on these continents</legend>
         </fieldset>
@@ -1078,36 +1097,27 @@
           Over that, your states come first, then your country, then your continent.</p>
       </section>
 
-      <!-- STEP 7 -->
+
+      <!-- STEP 8 -->
       <section class="step" id="step7">
-        <h2><span class="step-number">7</span> Terms of use</h2>
-        <div class="disclaimer-box">
-          <h3>Please read before generating</h3>
-          <p>By generating and downloading a codeplug from CodePlugger Modified, you acknowledge and agree to the following:</p>
-          <p><strong>Use at your own risk.</strong> This software generates codeplug files based on publicly available repeater data. The generated files are provided "as is" without warranty of any kind.</p>
-          <p><strong>Review required.</strong> You are solely responsible for carefully reviewing the generated codeplug before importing it into your radio. Verify frequencies, offsets, color codes, talkgroups, and all other parameters.</p>
-          <p><strong>No liability.</strong> You release James Dawdy (KQ9I), the website host, and any related entity from any and all liability, claims, damages, or losses arising from or related to the use of this software, the generated codeplug files, or any damage to your radio or other equipment.</p>
-          <p><strong>Compliance.</strong> You are responsible for ensuring your radio programming complies with all applicable laws, regulations, and license conditions in your jurisdiction.</p>
-        </div>
-        <div class="disclaimer-agree">
-          <input type="checkbox" id="agreeBox">
-          <label for="agreeBox">I have read and agree to the terms above.</label>
-        </div>
-        <div class="row mt-1">
-          <div style="flex:0 0 200px">
-            <label for="initials">Your initials</label>
-            <input type="text" id="initials" placeholder="e.g. JD" maxlength="4" autocomplete="off">
+        <h2><span class="step-number">8</span> Generate</h2>
+        <div class="generate-wrap" style="padding:0">
+          <div id="wavexAddContactsBox" class="hidden">
+            <label><input type="checkbox" id="wavexAddContacts"> Also add the talk groups to the radio's
+              DMR contacts</label>
           </div>
+          <label class="mt-1"><input type="checkbox" id="keepCopy" checked
+            onchange="saveSettings({ keep_copy: this.checked })"> Keep a copy in My files</label>
+          <label for="exportMode">Export</label>
+          <select id="exportMode" onchange="updateSummary()">
+            <option value="both">Digital and analog</option>
+            <option value="digital">Digital only</option>
+            <option value="analog">Analog only</option>
+          </select>
         </div>
-      </section>
-
-    </main>
-
-    <!-- SIDEBAR -->
-    <aside class="sidebar">
-      <div class="summary-card">
-        <h2>Your codeplug</h2>
-        <div class="summary-body">
+        <div class="summary-card mt-1">
+          <h2>Your codeplug</h2>
+          <div class="summary-body">
           <div class="summary-row">
             <span class="summary-label">Callsign</span>
             <span class="summary-value pending" id="sumCallsign">—</span>
@@ -1137,7 +1147,22 @@
             <span>Estimated size</span>
             <span><strong id="sumChannels">0</strong> ch · <strong id="sumZones">0</strong> zones</span>
           </div>
-
+          </div>
+        </div>
+        <h3 class="mt-1" style="margin-bottom:.4rem">Terms of use</h3>
+        <div class="disclaimer-box">
+          <h3>Please read before generating</h3>
+          <p>By generating and downloading a codeplug from CodePlugger Modified, you acknowledge and agree to the following:</p>
+          <p><strong>Use at your own risk.</strong> This software generates codeplug files based on publicly available repeater data. The generated files are provided "as is" without warranty of any kind.</p>
+          <p><strong>Review required.</strong> You are solely responsible for carefully reviewing the generated codeplug before importing it into your radio. Verify frequencies, offsets, color codes, talkgroups, and all other parameters.</p>
+          <p><strong>No liability.</strong> You release James Dawdy (KQ9I), the website host, and any related entity from any and all liability, claims, damages, or losses arising from or related to the use of this software, the generated codeplug files, or any damage to your radio or other equipment.</p>
+          <p><strong>Compliance.</strong> You are responsible for ensuring your radio programming complies with all applicable laws, regulations, and license conditions in your jurisdiction.</p>
+        </div>
+        <div class="disclaimer-agree">
+          <input type="checkbox" id="agreeBox">
+          <label for="agreeBox">I have read and agree to the terms above.</label>
+        </div>
+        <div class="generate-wrap" style="padding:0">
           <div class="blockers hidden" id="blockers">
             <strong>Before you can generate</strong>
             <ul id="blockerList"></ul>
@@ -1146,44 +1171,12 @@
             <strong>Check before you generate</strong>
             <ul id="genWarningList"></ul>
           </div>
-        </div>
-        <div class="generate-wrap">
-          <label for="firmware">For</label>
-          <select id="firmware" onchange="saveFirmware()" aria-describedby="firmwareNote">
-            <option value="factory">Baofeng CPS (factory firmware)</option>
-            <option value="wavex">WaveX CPS (WaveX firmware)</option>
-          </select>
-          <span id="firmwareNote" class="muted hidden">WaveX keeps 14 characters of a channel name and 12 of a talk group name.</span>
-          <div id="wavexProjectBox" class="hidden">
-            <label for="wavexKept">Your WaveX project</label>
-            <select id="wavexKept" class="hidden" onchange="pickKeptProject()">
-              <option value="">Upload one below</option>
-            </select>
-            <input type="file" id="wavexProject" accept=".json,application/json" onchange="loadWavexProject(this)"
-                   aria-describedby="wavexProjectNote">
-            <span id="wavexProjectNote" class="muted">In the <a href="https://wavexradio.com/dm32/cps">WaveX CPS</a>,
-              read your radio, then choose <em>Backups › Save project</em>. The codeplug goes into it, so your call
-              sign, DMR ID and settings stay as they are.</span>
-            <div id="wavexProjectError" class="error hidden" role="alert"></div>
-            <label class="mt-1"><input type="checkbox" id="wavexAddContacts"> Also add the talk groups to the radio's
-              DMR contacts</label>
-          </div>
-          <label for="exportMode">Export</label>
-          <select id="exportMode" onchange="updateSummary()">
-            <option value="both">Digital and analog</option>
-            <option value="digital">Digital only</option>
-            <option value="analog">Analog only</option>
-          </select>
-          <label class="mt-1"><input type="checkbox" id="keepCopy" checked
-            onchange="saveSettings({ keep_copy: this.checked })"> Keep a copy in My files</label>
           <button class="success" onclick="generateCodeplug()" id="btnGenerate" disabled>
             Generate &amp; download
           </button>
           <div id="genError" class="error hidden"></div>
           <div id="staleNotice" class="notice hidden" role="status"></div>
         </div>
-      </div>
-
       <div class="next-steps">
         <h3>After downloading</h3>
         <div id="stepsWavex" class="hidden">
@@ -1205,7 +1198,10 @@
           shows as <em>Null Ch.</em> — the full explanation is in the README inside the ZIP.</p>
         </div>
       </div>
-    </aside>
+      </section>
+
+    </main>
+
 
   </div>
 
@@ -1291,6 +1287,7 @@
       qs('#stepsWavex').classList.toggle('hidden', !wavex);
       qs('#stepsFactory').classList.toggle('hidden', wavex);
       qs('#wavexProjectBox').classList.toggle('hidden', !wavex);
+      qs('#wavexAddContactsBox').classList.toggle('hidden', !wavex);
     }
     function milesText(r) {
       if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
@@ -1402,7 +1399,7 @@
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
-      if (savedStates.length) searchAgain();  // the lists in step 4 are back, with your saved ticks
+      if (savedStates.length) searchAgain();  // the lists in step 5 are back, with your saved ticks
       if (Number.isInteger(saved.dmr_id) && !qs('#dmrId').value) {
         qs('#dmrId').value = saved.dmr_id;
         lookupUser();  // the app keeps looked-up IDs, so this does not download anything again
@@ -1800,8 +1797,8 @@
 
     // -------------------------------------------------------------------------
     // Selections are kept on the server for each account and restored on the next visit: networks, repeater and
-    // analog ticks you changed, DMR talkgroups, manual talkgroups, reflectors and the options. The disclaimer and
-    // initials are not: they are agreed to each time.
+    // analog ticks you changed, DMR talkgroups, manual talkgroups, reflectors and the options. The terms are not:
+    // they are agreed to each time.
     // -------------------------------------------------------------------------
     const hotspotChosen = new Set();          // DMR hotspot talkgroup numbers
     const repeaterChoice = new Map();         // repeater key -> ticked, where you changed the default
@@ -1830,7 +1827,7 @@
       const el = e.target;
       if (el.classList.contains('tg-cb')) noteTg(el);
       else if (el.classList.contains('rep-cb') || el.classList.contains('analog-cb')) noteRow(el);
-      if (el.closest('main') && !el.closest('#agreeBox, #initials')) saveSelectionsSoon();
+      if (el.closest('main') && !el.closest('#agreeBox')) saveSelectionsSoon();
     });
     document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq, #hsTxFreq')) saveSelectionsSoon(); });
 
@@ -1974,7 +1971,7 @@
       const button = net === 'tgif' ? 'Download TGIF talkgroups' : 'Download SystemX talkgroups';
       if (!rows.length) {
         pane.innerHTML = `<p class="muted">No ${escapeHtml(info.label)} talkgroups are saved yet. Download them with
-          <em>${button}</em> under ${escapeHtml(info.site)} in "Your API keys".</p>`;
+          <em>${button}</em> under ${escapeHtml(info.site)} in "Data downloads".</p>`;
         return;
       }
       const saved = info.saved_at ? new Date(info.saved_at * 1000).toLocaleString() : '';
@@ -2059,7 +2056,7 @@
       const saved = reflectorLists.saved_at ? new Date(reflectorLists.saved_at * 1000).toLocaleString() : '';
       if (!rows.length) {
         pane.innerHTML = `<p class="muted">No ${escapeHtml(pane.dataset.label)} are saved yet. Download them with
-          <em>Download talkgroups and reflectors</em> under DVRef, or <em>Download SystemX talkgroups</em> under FreeSTAR, in "Your API keys".</p>`;
+          <em>Download talkgroups and reflectors</em> under DVRef, or <em>Download SystemX talkgroups</em> under FreeSTAR, in "Data downloads".</p>`;
         return;
       }
       const id = 'refl-' + pane.dataset.kind;
@@ -2175,7 +2172,7 @@
     // -------------------------------------------------------------------------
     // Step 4: Analog repeaters
     // -------------------------------------------------------------------------
-    // A new visit (or a reload after signing in again) runs step 4's searches by itself, so the saved repeater
+    // A new visit (or a reload after signing in again) runs step 5's searches by itself, so the saved repeater
     // ticks are back in the lists: else a codeplug would be made without any repeaters. Generate waits for it.
     let searching = null;
     function searchAgain() {
@@ -2192,15 +2189,15 @@
       const w = [], mode = qs('#exportMode').value;
       if (!getSelectedStates().length) return w;
       if (mode !== 'analog' && !repeaterData.length)
-        w.push('No DMR repeaters are listed, so the codeplug will have none. Press "Search DMR repeaters" in step 4 to list them.');
+        w.push('No DMR repeaters are listed, so the codeplug will have none. Press "Search DMR repeaters" in step 5 to list them.');
       else if (mode !== 'analog' && !qsa('.rep-cb:checked').length)
-        w.push('No DMR repeaters are ticked in step 4, so the codeplug will have none.');
+        w.push('No DMR repeaters are ticked in step 5, so the codeplug will have none.');
       if (mode !== 'digital' && analogExpired.length)
-        w.push(`RepeaterBook's analog repeaters for ${analogExpired.join(', ')} were deleted after 24 hours, so the codeplug will have none from there. Download them again in step 4 (Analog).`);
+        w.push(`RepeaterBook's analog repeaters for ${analogExpired.join(', ')} were deleted after 24 hours, so the codeplug will have none from there. Download them again in step 5 (Analog).`);
       if (mode !== 'digital' && !analogData.length && !analogExpired.length)
-        w.push('No analog repeaters are listed, so the codeplug will have none. Press "Search analog repeaters" in step 4 to list them.');
+        w.push('No analog repeaters are listed, so the codeplug will have none. Press "Search analog repeaters" in step 5 to list them.');
       else if (mode !== 'digital' && !qsa('.analog-cb:checked').length)
-        w.push('No analog repeaters are ticked in step 4, so the codeplug will have none.');
+        w.push('No analog repeaters are ticked in step 5, so the codeplug will have none.');
       return w;
     }
 
@@ -2224,9 +2221,9 @@
     }
     async function downloadAnalogAgain(button) {
       const fetchButton = qs('.source[data-service="repeaterbook"] [data-act="fetch"]');
-      if (fetchButton.disabled) { setError('analogError', fetchButton.title || 'Save your RepeaterBook token in "Your API keys" first.'); return; }
+      if (fetchButton.disabled) { setError('analogError', fetchButton.title || 'Save your RepeaterBook token in "Data downloads" first.'); return; }
       busy(button, 'Downloading…');
-      await sourceAction(fetchButton);   // the same download as in "Your API keys", which lists the repeaters again
+      await sourceAction(fetchButton);   // the same download as in "Data downloads", which lists the repeaters again
       qs('#sourceMessages').scrollIntoView({ block: 'nearest' });
     }
 
@@ -2303,7 +2300,7 @@
         tgData = data.groups || {};
         tgCategoryOrder = data.category_order || Object.keys(tgData);
         if (!Object.keys(tgData).length) {
-          qs('#tgContainer').innerHTML = '<p class="empty-note">No talkgroup list yet. Add talkgroups by hand below, or press “Download talkgroups” under “Your API keys”.</p>';
+          qs('#tgContainer').innerHTML = '<p class="empty-note">No talkgroup list yet. Add talkgroups by hand below, or press “Download talkgroups” under “Data downloads”.</p>';
           return;
         }
         renderTalkgroups();
@@ -2450,7 +2447,6 @@
       else if (mode === 'analog' && !analog) b.push('Select at least one analog repeater');
       else if (mode === 'both' && !digital && !analog) b.push('Select at least one repeater');
       if (!qs('#agreeBox').checked) b.push('Agree to the terms');
-      if (qs('#initials').value.trim().length < 2) b.push('Enter your initials');
       if (qs('#firmware').value === 'wavex' && !wavexProject && !keptProjectId()) b.push('Choose your WaveX project file');
       return b;
     }
@@ -2502,19 +2498,20 @@
       const anaCount = qs('#analogCount');
       if (anaCount) anaCount.textContent = `${qsa('.analog-cb:checked').length} of ${analogData.length} selected`;
 
-      const done = {
-        1: !!userCallsign,
-        2: states.length > 0,
-        3: qsa('.net-cb:checked').length > 0,
-        4: repChecked.length > 0 || anaChecked.length > 0,
-        5: tgChecked > 0,
-        6: true,
-        7: qs('#agreeBox').checked && qs('#initials').value.trim().length >= 2,
+      const done = {   // by section id; the numbers shown are the page order
+        step1: !!userCallsign,
+        stepFw: qs('#firmware').value !== 'wavex' || !!wavexProject || keptProjectId() !== null,
+        step2: states.length > 0,
+        step3: qsa('.net-cb:checked').length > 0,
+        step4: repChecked.length > 0 || anaChecked.length > 0,
+        step5: tgChecked > 0,
+        step6: true,
+        step7: qs('#agreeBox').checked,
       };
       Object.entries(done).forEach(([n, ok]) => {
         const link = qs(`#rail a[data-step="${n}"]`);
         if (link) link.classList.toggle('done', ok);
-        const card = qs(`#step${n}`);
+        const card = qs(`#${n}`);
         if (card) card.classList.toggle('is-done', ok);
       });
 
@@ -2577,7 +2574,6 @@
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           hotspot_tx_freq: parseFloat(qs('#hsTxFreq').value) || 0,
           power: qs('#power').value,
-          initials: qs('#initials').value.trim().toUpperCase(),
           name_length: nameLength(),
         });
 
@@ -2588,7 +2584,10 @@
         });
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({}));
-          throw err.detail || resp.statusText;
+          // a refused field comes as a list: name the field, not [object Object]
+          throw typeof err.detail === 'string' ? err.detail
+            : Array.isArray(err.detail) ? err.detail.map(d => `${(d.loc || []).slice(1).join(' ')}: ${d.msg}`).join('; ')
+            : resp.statusText;
         }
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
@@ -2628,8 +2627,7 @@
     // path having to remember to call it.
     document.addEventListener('change', updateSummary);
     document.addEventListener('input', e => {
-      if (e.target.id === 'initials'
-          || e.target.classList.contains('manual-tg-name')
+      if (e.target.classList.contains('manual-tg-name')
           || e.target.classList.contains('manual-tg-id')) updateSummary();
     });
 
