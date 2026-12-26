@@ -31,6 +31,9 @@ SPACING = 10.0  # seconds between requests: DVRef refuses bursts (429), as WPSD'
 ATTEMPT_GAP = 3600  # seconds between download attempts, failed ones included
 REFLECTORS = {"ysf": "/ysf/reflectors/", "p25": "/p25/reflectors/", "nxdn": "/nxdn/reflectors/",
               "m17": "/mrefd/reflectors/"}
+# URFD multimode reflectors: a reference list only (modules, their modes, descriptions). DVRef doesn't say what to dial
+# to reach a module, so they never become channels.
+URFD = "/urfd/reflectors/?include_description=true"
 _LIST_KEYS = ("results", "networks", "reflectors", "talkgroups", "data", "items")
 
 
@@ -150,7 +153,7 @@ def download(token: str, progress, done: set | frozenset = frozenset(), first: s
         raise DvrefError("Save your DVRef token first")
     api = _Client(token, progress)
     raw: dict = {}
-    total = 1 + len(REFLECTORS)
+    total = 2 + len(REFLECTORS)
     progress(0, total, "DMR networks")
     raw["/dmr/networks/"] = listed = api.get("/dmr/networks/")
     networks = []
@@ -169,6 +172,9 @@ def download(token: str, progress, done: set | frozenset = frozenset(), first: s
         progress(i, total, f"{kind.upper()} reflectors")
         raw[path] = answer = api.get(path)
         reflectors[kind] = [r for r in _items(answer) if isinstance(r, dict)]
+    progress(len(REFLECTORS) + 1, total, "URFD reflectors")
+    raw[URFD] = answer = api.get(URFD)
+    urfd = [r for r in _items(answer) if isinstance(r, dict)]
     # Talkgroups the list did not include come from each network's own page: the user's networks first
     missing = [n for n in networks if n["talkgroups"] is None and n["slug"] and n["slug"] not in done
                and network_key(n["name"]) not in DIRECT]
@@ -177,15 +183,40 @@ def download(token: str, progress, done: set | frozenset = frozenset(), first: s
     now, later = missing[:room], missing[room:]
     total += len(now)
     fetched = []
-    for i, n in enumerate(now, len(REFLECTORS) + 1):
+    for i, n in enumerate(now, len(REFLECTORS) + 2):
         progress(i, total, f"Talkgroups: {n['name']}")
         path = f"/dmr/networks/{n['slug']}/talkgroups/"
         raw[path] = answer = api.get(path)
         n["talkgroups"] = _talkgroups(answer)
         fetched.append(n["slug"])
     progress(total, total, "Done")
-    return {"networks": networks, "fetched": fetched, "left": len(later), "reflectors": reflectors, "raw": raw,
-            "requests": api.used}
+    return {"networks": networks, "fetched": fetched, "left": len(later), "reflectors": reflectors, "urfd": urfd,
+            "raw": raw, "requests": api.used}
+
+
+def _text(value, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def urfd_reference(rows: list) -> list[dict]:
+    """DVRef's URFD reflectors as the page shows them: who, where, the dashboard and each module's mode."""
+    out = []
+    for r in rows or []:
+        if not isinstance(r, dict) or not _text(r.get("designator"), 20):
+            continue
+        url = _text(r.get("url"), 200)
+        modules = []
+        for m in r.get("modules") or []:
+            if isinstance(m, dict) and _text(m.get("module"), 1).isalpha():
+                modules.append({"module": _text(m.get("module"), 1).upper(), "mode": _text(m.get("mode"), 30),
+                                "description": _text(m.get("description"), 120), "transcode": m.get("transcode") is True})
+        out.append({"designator": _text(r.get("designator"), 20), "name": _text(r.get("name"), 80),
+                    "country": _text(r.get("country"), 40), "sponsor": _text(r.get("sponsor"), 80),
+                    "description": _text(r.get("description"), 300),
+                    "url": url if url.lower().startswith(("https://", "http://")) else "",
+                    "modes": [_text(x, 30) for x in (r.get("enabled_modes") or []) if isinstance(x, str)][:12],
+                    "modules": sorted(modules, key=lambda m: m["module"])})
+    return sorted(out, key=lambda r: r["designator"])
 
 
 def read_saved(networks: list[dict], raw: dict) -> list[dict]:
@@ -203,6 +234,8 @@ def _count(n: int, word: str) -> str:
 
 def summary(result: dict, saved_networks: int, saved_groups: int) -> str:
     refl = ", ".join(f"{len(v)} {k.upper()}" for k, v in result["reflectors"].items())
+    if "urfd" in result:
+        refl += f", {len(urfd_reference(result['urfd']))} URFD for reference"
     text = (f"DVRef: talkgroups of {_count(len(result['fetched']), 'network')} downloaded now. Saved: "
             f"{_count(saved_groups, 'talkgroup')} of {_count(saved_networks, 'network')}, and reflectors ({refl}).")
     if result["left"]:

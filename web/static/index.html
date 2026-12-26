@@ -1145,9 +1145,27 @@
         <div id="modePane-m17" role="tabpanel" aria-labelledby="modeTab-m17" class="hidden mode-pane" data-kind="m17" data-label="M17 reflectors"
              data-what="M17 reflectors"></div>
         <div id="modePane-dstar" role="tabpanel" aria-labelledby="modeTab-dstar" class="hidden">
-          <p class="muted">There is no list of D-STAR reflectors yet: DVRef doesn't publish one, and no other source
-            has been added.</p>
+          <p class="muted">There is no list of D-STAR reflectors yet: DVRef has switched its REF, DCS and XRF listings off,
+            and no other source has been added. Many URFD reflectors below carry D-STAR modules.</p>
         </div>
+
+        <details id="urfdDetails" style="margin-top:1rem" ontoggle="if (this.open) loadUrfd()">
+          <summary style="cursor:pointer;font-size:.88rem;font-weight:600;color:var(--text-dim)">URFD reflectors · reference only</summary>
+          <p class="muted">Multimode reflectors from DVRef's download: each module's letter, mode and description. They
+            aren't made into channels, because DVRef doesn't say what to dial to reach a module; use the dashboard link.
+            Reflector data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0).</p>
+          <div class="table-toolbar">
+            <input type="text" id="urfdFilter" placeholder="Filter by name, country, mode or module…"
+                   oninput="filterTable('urfdTbody', this.value)" aria-label="Filter URFD reflectors">
+            <span class="count-pill" id="urfdCount"></span>
+          </div>
+          <div class="scroll-box">
+            <table class="repeater-table">
+              <thead><tr><th>Reflector</th><th class="hide-mobile">Country</th><th>Modules</th></tr></thead>
+              <tbody id="urfdTbody"></tbody>
+            </table>
+          </div>
+        </details>
       </section>
 
       <!-- STEP 6 -->
@@ -2570,6 +2588,32 @@
                  ctcss_decode: qs('#useRxTone').checked && d.rx_tone ? d.rx_tone : 'None',
                  state: r.state || '', town: r.county_name || '', from_repeaterbook: r.from_repeaterbook, details: d };
       });
+    }
+
+    /** DVRef's URFD reflectors, a reference list, loaded when opened. */
+    async function loadUrfd() {
+      const tbody = qs('#urfdTbody');
+      try {
+        const data = await api('/api/urfd-reflectors');
+        const rows = data.reflectors || [];
+        qs('#urfdCount').textContent = rows.length ? `${rows.length} reflectors` : '';
+        tbody.innerHTML = rows.length ? '' : '<tr><td colspan="3" class="empty-note">None saved. Press DVRef’s “Download talkgroups and reflectors” in Data downloads.</td></tr>';
+        rows.forEach(r => {
+          const tr = document.createElement('tr');
+          const name = escapeHtml(r.designator) + (r.name && r.name !== r.designator ? ` <span class="muted">${escapeHtml(r.name)}</span>` : '');
+          const mods = r.modules.map(m => `<span class="rb-detail"><strong>${escapeHtml(m.module)}</strong> ${escapeHtml(m.mode)}`
+            + (m.description ? ` · ${escapeHtml(m.description)}` : '') + (m.transcode ? ' <span class="badge badge-info">transcoded</span>' : '') + '</span>').join('');
+          tr.innerHTML = `
+            <td>${r.url ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${name}</a>` : name}
+              ${r.sponsor ? `<span class="rb-detail muted">${escapeHtml(r.sponsor)}</span>` : ''}
+              ${r.description ? `<span class="rb-detail muted">${escapeHtml(r.description)}</span>` : ''}</td>
+            <td class="hide-mobile">${escapeHtml(r.country)}</td>
+            <td>${mods || `<span class="muted">${escapeHtml(r.modes.join(', ')) || '—'}</span>`}</td>`;
+          tbody.appendChild(tr);
+        });
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="3" class="empty-note">${escapeHtml(String(e || 'Could not load the list'))}</td></tr>`;
+      }
     }
 
     // -------------------------------------------------------------------------
