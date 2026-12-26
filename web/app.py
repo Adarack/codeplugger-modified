@@ -122,7 +122,6 @@ class Settings(BaseModel):
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
     firmware: Optional[Literal["factory", "wavex", "radiofoundry"]] = None  # which programming software the export is for
     keep_copy: Optional[bool] = None  # keep each generated codeplug in My files
-    refresh_analog: Optional[bool] = None  # on a visit, download RepeaterBook's analog repeaters again once deleted
     # Everything picked on the page (networks, repeaters, talkgroups, reflectors, options), restored on the next
     # visit. The page's own shape; the server only keeps it, within a size limit.
     selections: Optional[dict] = None
@@ -567,7 +566,6 @@ def read_settings():
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
             "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
             "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True),
-            "refresh_analog": saved.get("refresh_analog", False),
             "selections": saved.get("selections") or {}}
 
 

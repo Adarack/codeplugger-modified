@@ -880,8 +880,6 @@
             Results are deleted after 24 hours. This app makes at most 10 requests in 24 hours, 15 seconds apart, and only one
             for each state, even if it fails. If RepeaterBook asks for a short pause, the app waits and tries again by itself.
             Without a token, upload a RepeaterBook CSV below.</p>
-          <label class="mt-1"><input type="checkbox" id="refreshAnalog" onchange="saveSettings({ refresh_analog: this.checked })">
-            When I open this page after the analog repeaters were deleted, download them again (with my token, for my states)</label>
         </div>
 
         <div class="source" data-service="brandmeister">
@@ -1461,13 +1459,12 @@
       qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
       qs('#firmware').value = ['wavex', 'radiofoundry'].includes(saved.firmware) ? saved.firmware : 'factory';
       qs('#keepCopy').checked = saved.keep_copy !== false;
-      qs('#refreshAnalog').checked = saved.refresh_analog === true;
       restoreSelections(saved.selections || {});
       showFirmware();
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
-      if (savedStates.length) searchAgain().then(refreshAnalogOnVisit);  // the lists in step 5 are back, with your saved ticks
+      if (savedStates.length) searchAgain();  // the lists in step 5 are back, with your saved ticks
       if (Number.isInteger(saved.nxdn_id) && !qs('#nxdnId').value) qs('#nxdnId').value = saved.nxdn_id;
       if (Number.isInteger(saved.dmr_id) && !qs('#dmrId').value) {
         qs('#dmrId').value = saved.dmr_id;
@@ -2329,14 +2326,6 @@
       box.classList.toggle('hidden', !parts.length);
       updateSummary();
     }
-    // Ticked in "Data downloads": on a visit, deleted analog repeaters are downloaded again, once, with the user's token
-    async function refreshAnalogOnVisit() {
-      if (!qs('#refreshAnalog').checked || !analogExpired.length || qs('#exportMode').value === 'digital') return;
-      await keysReady;
-      const fetchButton = qs('.source[data-service="repeaterbook"] [data-act="fetch"]');
-      if (fetchButton.disabled) return;   // no token saved: the notice in step 5 stays
-      await downloadAnalogAgain(qs('#analogExpiry button') || fetchButton);
-    }
     async function downloadAnalogAgain(button) {
       const fetchButton = qs('.source[data-service="repeaterbook"] [data-act="fetch"]');
       if (fetchButton.disabled) { setError('analogError', fetchButton.title || 'Save your RepeaterBook token in "Data downloads" first.'); return; }
@@ -2909,7 +2898,7 @@
     loadMe().catch(() => {});
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     loadFiles().catch(() => fileMessage('Could not read your files.', true));
-    const keysReady = api('/api/keys').then(showKeys).then(loadPauses).catch(() => {});
+    api('/api/keys').then(showKeys).then(loadPauses).catch(() => {});
     // The lists and files sections stay as they were left: open or closed.
     [['#listsDetails', 'listsOpen'], ['#filesDetails', 'filesOpen']].forEach(([sel, key]) => {
       const box = qs(sel);
