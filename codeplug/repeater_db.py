@@ -159,6 +159,24 @@ CREATE TABLE IF NOT EXISTS fetched_digital (
     imported_at   TEXT    DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_fetched_digital_state ON fetched_digital(state, mode);
+
+-- RadioID's P25, NXDN and D-STAR repeaters, from the same download as its DMR ones and kept like them.
+-- settings: nac, ran or module, as JSON.
+CREATE TABLE IF NOT EXISTS radioid_digital (
+    id            INTEGER PRIMARY KEY,
+    callsign      TEXT,
+    city          TEXT,
+    state         TEXT,
+    country       TEXT,
+    rx_freq       REAL    NOT NULL,
+    tx_freq       REAL    NOT NULL,
+    mode          TEXT    NOT NULL,
+    settings      TEXT    NOT NULL DEFAULT '{}',
+    lat           REAL,
+    lon           REAL,
+    imported_at   TEXT    DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_radioid_digital_state ON radioid_digital(state, mode);
 -- The field names (never the data) of a site's last answer, to see what it sends.
 CREATE TABLE IF NOT EXISTS site_fields (
     site     TEXT PRIMARY KEY,
@@ -395,8 +413,19 @@ def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[di
     rows = sorted(rows, key=lambda r: len(r.get("talkgroups") or ""))
     with conn:
         conn.execute(f"DELETE FROM {table} WHERE LOWER({_area(kind)}) = LOWER(?) AND {site}", (state,))
-        if kind == "radioid":
+        if kind == "radioid":  # its DMR repeaters, and its P25, NXDN and D-STAR ones (rows with a mode)
+            other = [r for r in rows if r.get("mode")]
+            rows = [r for r in rows if not r.get("mode")]
+            conn.execute("DELETE FROM radioid_digital WHERE LOWER(state) = LOWER(?)", (state,))
+            conn.executemany(
+                """INSERT INTO radioid_digital (callsign, city, state, country, rx_freq, tx_freq, mode, settings, lat, lon)
+                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :mode, :settings, :lat, :lon)""",
+                [{"lat": None, "lon": None, **r, "settings": json.dumps(r.get("settings") or {})} for r in other])
             conn.executemany(_INSERT_DMR.format(verb="REPLACE"), _dmr_values(rows))
+            return (conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER({_area(kind)}) = LOWER(?) AND {site}",
+                                 (state,)).fetchone()[0]
+                    + conn.execute("SELECT COUNT(*) FROM radioid_digital WHERE LOWER(state) = LOWER(?)",
+                                   (state,)).fetchone()[0])
         elif kind == "radioid_contacts":
             conn.executemany(
                 """INSERT OR REPLACE INTO contacts (radio_id, callsign, name, city, state, country, area)
@@ -778,6 +807,13 @@ def _details(row: sqlite3.Row) -> dict:
         return json.loads(row["details"] or "{}") if "details" in row.keys() else {}
     except ValueError:
         return {}
+
+
+def radioid_digital_in(conn: sqlite3.Connection, state: str) -> list[dict]:
+    """RadioID's P25, NXDN and D-STAR repeaters for a state."""
+    rows = conn.execute("SELECT * FROM radioid_digital WHERE LOWER(state) = LOWER(?) ORDER BY city, rx_freq",
+                        (state,)).fetchall()
+    return [{**dict(r), "settings": json.loads(r["settings"] or "{}"), "details": {}} for r in rows]
 
 
 def save_site_fields(conn: sqlite3.Connection, site: str, fields) -> None:

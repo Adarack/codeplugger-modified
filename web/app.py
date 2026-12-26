@@ -846,38 +846,52 @@ class DigitalRepeaterInfo(BaseModel):
     distance_miles: Optional[float] = None
     details: RepeaterDetails = RepeaterDetails()
     link: str = ""
+    listed_by: List[str] = []   # RepeaterBook, RadioID: each must be credited where it is shown
 
 
 @app.post("/api/search-digital")
 def search_digital(req: SearchAnalogRequest):
     """
-    RepeaterBook's P25, NXDN, YSF, D-STAR and M17 repeaters for the states, from the same download as the analog ones
-    (deleted with them after 24 hours). For the WaveX export. Searching never goes online.
+    P25, NXDN, YSF, D-STAR and M17 repeaters for the states, for the WaveX export: RepeaterBook's (from the same download
+    as the analog ones, deleted with them after 24 hours) first, then RadioID's P25, NXDN and D-STAR ones, which fill in
+    a setting RepeaterBook lacks (an NXDN RAN, a D-STAR module). Searching never goes online.
     """
     distance_of = _distances(req)
-    out, seen = [], set()
+    found: dict[tuple, dict] = {}
     conn = repeater_db.get_connection()
     try:
         states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
         for st in states:
-            for row in repeater_db.fetched_digital_in(conn, st):
-                if row["mode"] == "DMR":
-                    continue  # in the DMR list
-                key = f"{row['mode']}:{row['callsign']}:{row['rx_freq']:.5f}:{row['state']}"
-                if key in seen:
-                    continue
-                seen.add(key)
-                distance = distance_of(row["city"], row["state"], row["lat"], row["lon"]) if distance_of else None
-                if _too_far(distance, req):
-                    continue
-                out.append(DigitalRepeaterInfo(
-                    key=key, mode=row["mode"], callsign=row["callsign"], city=row["city"] or "", state=row["state"],
-                    rx_freq=row["rx_freq"], tx_freq=row["tx_freq"], distance_miles=distance,
-                    settings={k: (None if v in (None, "") else str(v)) for k, v in row["settings"].items()},
-                    details=(d := _repeater_details(row["details"])), link=user_lists.repeaterbook_link(d.model_dump())))
+            for source, rows in (("RepeaterBook", repeater_db.fetched_digital_in(conn, st)),
+                                 ("RadioID", repeater_db.radioid_digital_in(conn, st))):
+                for row in rows:
+                    if row["mode"] == "DMR":
+                        continue  # in the DMR list
+                    where = (row["mode"], row["callsign"].upper(), round(row["rx_freq"], 3), row["state"].lower())
+                    if where in found:
+                        have = found[where]
+                        if source not in have["listed_by"]:
+                            have["listed_by"].append(source)
+                        for k, v in row["settings"].items():  # the first list's value wins; the other fills gaps
+                            if v not in (None, "") and have["settings"].get(k) in (None, ""):
+                                have["settings"][k] = v
+                        continue
+                    found[where] = {**row, "listed_by": [source]}
         kept = repeater_db.analog_kept(conn, states)
     finally:
         conn.close()
+    out = []
+    for row in found.values():
+        distance = distance_of(row["city"], row["state"], row["lat"], row["lon"]) if distance_of else None
+        if _too_far(distance, req):
+            continue
+        d = _repeater_details(row["details"])
+        out.append(DigitalRepeaterInfo(
+            key=f"{row['mode']}:{row['callsign']}:{row['rx_freq']:.5f}:{row['state']}", mode=row["mode"],
+            callsign=row["callsign"], city=row["city"] or "", state=row["state"], rx_freq=row["rx_freq"],
+            tx_freq=row["tx_freq"], distance_miles=distance, listed_by=row["listed_by"],
+            settings={k: (None if v in (None, "") else str(v)) for k, v in row["settings"].items()},
+            details=d, link=user_lists.repeaterbook_link(d.model_dump())))
     out.sort(key=lambda r: (r.mode, r.state, r.rx_freq))
     return {"repeaters": out, "repeaterbook_until": kept["until"], "repeaterbook_expired": kept["expired"]}
 

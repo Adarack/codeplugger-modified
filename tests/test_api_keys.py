@@ -67,11 +67,20 @@ PEOPLE = ("RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n"
 NXDN_PEOPLE = "RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\r\n12345,W1ZZZ,José,Long,Town,Vermont,United States\r\n"
 
 
-def files(*rows, people=PEOPLE, nxdn=NXDN_PEOPLE):
-    """RadioID's daily files: the DMR and NXDN user lists and the repeaters."""
-    return lambda request: (httpx.Response(200, text=people) if request.url.path == "/static/user.csv"
-                            else httpx.Response(200, text=nxdn) if request.url.path == "/static/nxdn.csv"
-                            else httpx.Response(200, json={"rptrs": list(rows)}))
+def files(*rows, people=PEOPLE, nxdn=NXDN_PEOPLE, other=None):
+    """RadioID's daily files: the DMR and NXDN user lists, the DMR repeaters and (other: name -> rows) the other modes'
+    repeater lists, which are missing (404) unless given."""
+    other = other or {}
+    def answer(request):
+        name = request.url.path.rsplit("/", 1)[-1]
+        if name == "user.csv":
+            return httpx.Response(200, text=people)
+        if name == "nxdn.csv":
+            return httpx.Response(200, text=nxdn)
+        if name in radioid_files.OTHER_REPEATERS.values():
+            return httpx.Response(200, json={"rptrs": other[name]}) if name in other else httpx.Response(404)
+        return httpx.Response(200, json={"rptrs": list(rows)})
+    return answer
 
 
 def book(**changes):
@@ -414,13 +423,16 @@ def test_file_is_downloaded_once_a_day_then_deleted(site):
     site.answer = files(radioid(), radioid(state="Maine"))
     for states in (["Vermont"], ["Maine"], ["Vermont", "Maine"]):
         assert not any(m["error"] for m in fetch("radioid", {"states": states}).json()["messages"])
-    assert [str(r.url) for r in site.seen] == ["https://radioid.net/static/rptrs.json"]
+    # each file once, a missing one (404) too
+    assert [str(r.url) for r in site.seen] == ["https://radioid.net/static/" + n for n in
+                                               ("rptrs.json", *radioid_files.OTHER_REPEATERS.values())]
     path = radioid_files.CACHE_DIR / "rptrs.json"
-    os.utime(path, (time.time() - 24 * 3600 - 5,) * 2)
+    for p in radioid_files.CACHE_DIR.glob("*"):
+        os.utime(p, (time.time() - 24 * 3600 - 5,) * 2)
     client.get("/api/health")
-    assert not path.exists() and len(site.seen) == 1
+    assert not path.exists() and len(site.seen) == 4
     fetch("radioid")
-    assert len(site.seen) == 2
+    assert len(site.seen) == 8
 
 
 def test_broken_download_is_not_kept(site):
@@ -840,3 +852,31 @@ def test_repeaterbook_comes_first_for_dmr_repeaters_and_radioid_fills_in():
     assert (n.network, n.talkgroups, n.listed_by, n.offset) == ("Not listed", [], "RepeaterBook", -0.6)
     assert "W1NOCC" not in out                                                    # no color code: can't be used
     assert _with_repeaterbook(radioid[:1], []) == radioid[:1]                     # RepeaterBook deleted: RadioID alone
+
+
+def test_radioid_repeaters_bring_its_p25_nxdn_and_dstar_lists(site):
+    site.answer = files(radioid(), other={
+        "p25_repeaters.json": [{"identity_type": "P25", "callsign": "W1P", "city": "Burlington, VT", "state": "Vermont",
+                                "country": "United States", "frequency": "443.10000", "offset": "+5.000", "nac": "293"}],
+        "nxdn_repeaters.json": [{"identity_type": "NXDN", "callsign": "W1N", "city": "Barre", "state": "Vermont",
+                                 "country": "United States", "frequency": "442.30000", "offset": "+5.000", "ran": "7",
+                                 "status": "ACTIVE"},
+                                {"callsign": "W1GONE", "city": "Barre", "state": "Vermont", "country": "United States",
+                                 "frequency": "442.40000", "offset": "+5.000", "status": "INACTIVE"}],
+        "dstar_repeaters.json": [{"callsign": "W1D", "city": "Stowe", "state": "Vermont", "country": "United States",
+                                  "frequency": "145.13000", "offset": "-0.600", "module": "C"}]})
+    assert fetch("radioid").json()["messages"][0]["text"] == "Vermont: 4 repeaters saved from RadioID."   # 1 DMR, 3 more
+    conn = repeater_db.get_connection()
+    try:   # RepeaterBook lists the NXDN one too, without its RAN
+        repeater_db.replace_state(conn, "repeaterbook_api", "Vermont", [
+            {"callsign": "W1N", "city": "Barre", "state": "Vermont", "country": "US", "rx_freq": 442.3, "tx_freq": 447.3,
+             "mode": "NXDN", "settings": {"ran": ""}, "details": {"use": "OPEN"}}])
+    finally:
+        conn.close()
+    got = {r["callsign"]: r for r in client.post("/api/search-digital",
+                                                   json={"locations": [{"city": "", "state": "Vermont"}]}).json()["repeaters"]}
+    assert set(got) == {"W1P", "W1N", "W1D"}
+    assert (got["W1P"]["settings"], got["W1P"]["listed_by"], got["W1P"]["tx_freq"]) == ({"nac": "293"}, ["RadioID"], 448.1)
+    assert (got["W1N"]["settings"]["ran"], got["W1N"]["listed_by"], got["W1N"]["details"]["use"]) == \
+        ("7", ["RepeaterBook", "RadioID"], "OPEN")
+    assert (got["W1D"]["settings"], got["W1D"]["tx_freq"]) == ({"module": "C"}, 144.53)

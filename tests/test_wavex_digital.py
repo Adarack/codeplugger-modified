@@ -95,3 +95,8 @@ def test_other_digital_details_in_the_readme(client):
     readme = zf.read("README.txt").decode()
     assert "- W1P25 P25 443.1000 Boston, Massachusetts: Open; ARES; EchoLink 1234" in readme
     assert "details.php?state_id=25&ID=77" in readme
+
+
+def test_dstar_module_from_radioid_is_used():
+    rec, note = wavex_repeater_record({**row("DSTAR", module="B"), "rx_freq": 145.13, "tx_freq": 144.53}, "x")
+    assert (rec["x"]["s35"][0], note) == (2, "")

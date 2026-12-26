@@ -168,7 +168,7 @@ The page runs top to bottom in one column:
 3. Pick one or more **states** to search
 4. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate). **Data downloads** (your own API keys)
    and **Your repeater lists** follow
-5. Press **Download DMR repeaters**, then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
+5. Press RadioID's **Download repeaters** (and RepeaterBook's, if you have a token), then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
    Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
 6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, dPMR, YSF, M17,
    D-STAR). With Baofeng's factory firmware chosen in step 2 only the DMR tab shows, since that firmware does analog, APRS
@@ -199,8 +199,8 @@ you picked. Downloads run only when you press a button.
 
 | Site | What you need | What it adds |
 |---|---|---|
-| [RadioID](https://radioid.net/data-access-guide) | A free personal key, needed to download | DMR repeaters with networks and talkgroups, your own DMR ID, and an optional contact list. Uses RadioID's daily files, not its API. |
-| [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Analog repeaters, deleted after 24 hours |
+| [RadioID](https://radioid.net/data-access-guide) | A free personal key, needed to download | Repeaters of every kind it lists (*Download repeaters*): DMR with networks and talkgroups, and P25, NXDN and D-STAR. Your own DMR and NXDN IDs, and an optional contact list. Uses RadioID's daily files, not its API. |
+| [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Repeaters of every kind it lists (*Download repeaters*): FM, DMR, P25, NXDN, System Fusion, D-STAR and M17, with their details. One request a state; deleted after 24 hours |
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
 | [TGIF Network](https://tgif.network/talkgroups.php) | Nothing | TGIF's talkgroup list for the TGIF tab. Shared; downloaded at most once a day. |
 | [FreeSTAR](https://freestar.network/services/) | Nothing | SystemX's talkgroups for the SystemX tab, and FreeSTAR's NXDN, P25, YSF and M17 destinations for those tabs. Shared; downloaded at most once a day, asking FreeSTAR whether its directory changed (its fair use is 60 requests an hour). |
@@ -273,11 +273,12 @@ RadioID lists stay; ones only RepeaterBook lists are added without a network or 
 only*. Once RepeaterBook's data is deleted, the list is RadioID's alone.
 
 **Other digital repeaters (WaveX).** With WaveX chosen, step 5 has an *Other digital* tab: RepeaterBook's P25, NXDN,
-System Fusion, D-STAR and M17 repeaters for your states, from the same download (deleted with it after 24 hours). They
-start unticked. Each one you tick becomes a channel in a zone for its state and mode (*MA P25*, *CT D-STAR* ...), with
+System Fusion, D-STAR and M17 repeaters for your states, from the same download (deleted with it after 24 hours), and
+RadioID's P25, NXDN and D-STAR ones, from its *Download repeaters*. Where both list a repeater, RepeaterBook's values come
+first and RadioID's fill the gaps (an NXDN RAN, a D-STAR module). They start unticked. Each one you tick becomes a channel in a zone for its state and mode (*MA P25*, *CT D-STAR* ...), with
 what RepeaterBook lists for it, kept as WaveX 1.7 keeps it: the P25 NAC, the NXDN RAN, the System Fusion DG-IDs, the
 M17 CAN. NXDN and P25 channels use talk group 1. D-STAR channels route through the repeater's own call on the band's usual
-module (C on 2 m, B on 70 cm, A on 23 cm); the README names each one so you can check it. Where RepeaterBook lists no
+module (C on 2 m, B on 70 cm, A on 23 cm) unless RadioID lists the module; the README names each guess so you can check it. Where RepeaterBook lists no
 setting, the radio's own is used, and the README says which.
 
 **Repeater details.** RepeaterBook's download also brings each repeater's details, kept only because CodePlugger

@@ -436,7 +436,7 @@ https://github.com/jimdawdy-hub/codeplugger
 # Every source of data the app uses, credited in every README whether this codeplug used it or not.
 # A new source must be added here: tests/test_wavex.py checks each download the app offers has one.
 DATA_CREDITS = {
-    "radioid": "DMR repeaters and DMR ID contacts: RadioID.net.\nhttps://radioid.net/",
+    "radioid": "DMR, P25, NXDN and D-STAR repeaters, and DMR and NXDN ID contacts: RadioID.net.\nhttps://radioid.net/",
     "repeaterbook": "Analog repeaters: Data courtesy of RepeaterBook.com.\nhttps://www.repeaterbook.com/",
     "nedecn": "NEDECN repeaters and talkgroups: from the New England Digital Emergency\n"
               "Communications Network's repeater list and repeater pages.\nhttps://nedecn.org/",
@@ -727,10 +727,14 @@ def wavex_repeater_record(row: dict, name: str, power: str = "High") -> tuple[di
         v = _b40(call)
         if not v:
             return None, "its callsign doesn't fit a D-STAR repeater call"
-        module = _dstar_module(row["rx_freq"])
+        listed = str(s.get("module") or "").strip().upper()[:1]
+        if listed.isascii() and listed.isalpha():   # RadioID lists the module
+            module, note = ord(listed) - 64, ""
+        else:
+            module = _dstar_module(row["rx_freq"])
+            note = f"through {call} module {chr(64 + module)} (the band's usual one): check it with the repeater's listing"
         rec.update(rxTone=v % 65536, txTone=v // 65536 % 65536,
                    x=marked([module, 0, 0, 0, v // 4294967296 & 255]))
-        note = f"through {call} module {chr(64 + module)} (the band's usual one): check it with the repeater's listing"
     else:  # M17
         can = _small(s.get("can"), 0, 15)
         if can is None:
