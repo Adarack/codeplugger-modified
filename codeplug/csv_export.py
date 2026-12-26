@@ -663,6 +663,83 @@ def wavex_mode_record(kind: str, refl: dict, hz: int, tx_hz: int = 0) -> dict | 
     return rec
 
 
+# RepeaterBook's other digital repeaters (P25, NXDN, YSF, D-STAR, M17) as WaveX channels. Each mode's own settings are
+# kept as WaveX 1.7 keeps them (wx-core.js chm: bytes 22-25 are rxTone/txTone, 35-39 x.s35, x.f28 0x80 marks them).
+WAVEX_REPEATER_MODES = {"P25": (3, "P25"), "NXDN": (2, "NXDN"), "YSF": (6, "YSF"), "DSTAR": (8, "D-STAR"),
+                        "M17": (7, "M17")}
+WAVEX_REPEATER_TG = {"P25": 1, "NXDN": 1}   # talk group 1, the usual one on a conventional P25 or NXDN repeater
+
+
+def _state_abbrev_of(state: str) -> str:
+    from .builder import _STATE_ABBREV    # (builder doesn't import this module)
+    return _STATE_ABBREV.get(state, state[:2].upper() or "XX")
+
+
+def _small(text, low: int, high: int) -> int | None:
+    n = _number(text) if str(text or "").strip().isdigit() else None
+    return n if n is not None and low <= n <= high else None
+
+
+def _nac(text) -> int | None:
+    """A P25 NAC: hex 000-FFF ("293", "$293", "0x293")."""
+    t = str(text or "").strip().lower().removeprefix("$").removeprefix("0x")
+    if not t or len(t) > 3 or any(c not in "0123456789abcdef" for c in t):
+        return None
+    return int(t, 16)
+
+
+def _dstar_module(mhz: float) -> int:
+    """The usual D-STAR module for a band: A 23 cm, B 70 cm, C 2 m (1-26 for A-Z)."""
+    return 3 if mhz < 200 else 2 if mhz < 1000 else 1
+
+
+def wavex_repeater_record(row: dict, name: str, power: str = "High") -> tuple[dict | None, str]:
+    """A WaveX channel for one RepeaterBook repeater of another digital mode, and a note ("" when all is known)."""
+    mode, label = WAVEX_REPEATER_MODES[row["mode"]]
+    s, note = row.get("settings") or {}, ""
+    rec = {"name": _wavex_ascii(name, WAVEX_CHANNEL_NAME_LEN).rstrip(), "rx": _wavex_hz(row["rx_freq"]),
+           "tx": _wavex_hz(row["tx_freq"]), "mode": mode, "wide": False, "rxTone": 0, "txTone": 0, "cc": 1, "ts": 1,
+           "tg": WAVEX_REPEATER_TG.get(row["mode"], 0), "group": True, "power": WAVEX_POWER.get({"Middle": "Mid"}.get(power, power), 3), "sq": 0,
+           "rxg": 0, "skip": False, "x": None}
+    marked = lambda s35=None: {"f26": 0, "f28": 0x80, "s35": list(s35 or [0, 0, 0, 0, 0])}
+    if row["mode"] == "P25":
+        nac = _nac(s.get("nac"))
+        if nac is None:
+            note = "no NAC listed: the radio's own is used"
+        else:
+            rec.update(rxTone=0x8000 | nac, txTone=0x8000 | nac, x=marked())
+    elif row["mode"] == "NXDN":
+        ran = _small(s.get("ran"), 0, 63)
+        if ran is None:
+            note = "no RAN listed: the radio's own is used"
+        else:
+            rec.update(rxTone=(ran + 1) | (ran + 1) << 8, x=marked())
+    elif row["mode"] == "YSF":
+        up, down = _small(s.get("dgid_up"), 0, 99), _small(s.get("dgid_down"), 0, 99)
+        if up is not None:
+            rec["tg"] = 100 if up == 0 else up          # the TX DG-ID, in the talk group field (1.6's place)
+        if down:
+            rec.update(rxTone=down, x=marked())          # the RX DG-ID; 0 listens to every DG-ID
+        if up is None and down is None:
+            note = "no DG-ID listed: the radio sends its own"
+    elif row["mode"] == "DSTAR":
+        call = str(row.get("callsign") or "").strip().upper()
+        v = _b40(call)
+        if not v:
+            return None, "its callsign doesn't fit a D-STAR repeater call"
+        module = _dstar_module(row["rx_freq"])
+        rec.update(rxTone=v % 65536, txTone=v // 65536 % 65536,
+                   x=marked([module, 0, 0, 0, v // 4294967296 & 255]))
+        note = f"through {call} module {chr(64 + module)} (the band's usual one): check it with the repeater's listing"
+    else:  # M17
+        can = _small(s.get("can"), 0, 15)
+        if can is None:
+            note = "no CAN listed: the radio's own is used"
+        else:
+            rec.update(rxTone=can + 1, x=marked())
+    return rec, note
+
+
 def wavex_problems(codeplug: Codeplug) -> list[str]:
     """What the radio could not hold, in words for the README (empty when everything fits)."""
     out = []
@@ -683,7 +760,8 @@ def wavex_problems(codeplug: Codeplug) -> list[str]:
 
 def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
                         saved: str = "", reflectors: dict | None = None,
-                        hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0) -> tuple[dict, list[str]]:
+                        hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0,
+                        digital: list[dict] | None = None, power: str = "High") -> tuple[dict, list[str]]:
     """
     The user's project with this codeplug's zones, channels and talk group names in place
     of the ones it had. Everything else (identity, settings, Memories, receive lists,
@@ -746,6 +824,38 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                          + (" (WaveX 1.7 or newer: the room is a channel setting)" if kind == "ysf" else "")
                          + (" (WaveX 1.7 or newer: the reflector is a channel setting)" if kind == "m17" else "")
                          + (f"; {skipped} left out" if skipped else "") + ".")
+    # RepeaterBook's other digital repeaters ticked in step 5: a zone for each state and mode, 64 a zone
+    by_zone: dict[tuple[str, str], list[dict]] = {}
+    for row in digital or []:
+        if row.get("mode") in WAVEX_REPEATER_MODES:
+            by_zone.setdefault((_state_abbrev_of(row.get("state", "")), row["mode"]), []).append(row)
+    unsure: list[str] = []
+    for (st, mode), rows in sorted(by_zone.items()):
+        label = WAVEX_REPEATER_MODES[mode][1]
+        for page, start in enumerate(range(0, len(rows), 64)):
+            zone_name = f"{st} {label}" + (str(page + 1) if page else "")
+            if len(out_zones) >= WAVEX_ZONES:
+                notes.append(f"The {zone_name} zone was left out: WaveX holds {WAVEX_ZONES} zones.")
+                continue
+            members = []
+            for row in rows[start:start + 64]:
+                if len(records) >= WAVEX_CHANNELS or places >= WAVEX_MEMBERS:
+                    break
+                town = str(row.get("city") or "").strip()
+                rec, why = wavex_repeater_record(row, f"{row['callsign']} {town}".strip(), power)
+                if rec is None:
+                    unsure.append(f"{row['callsign']} ({label}) left out: {why}")
+                    continue
+                if why:
+                    unsure.append(f"{row['callsign']} ({label}): {why}")
+                members.append(len(records))
+                records.append(rec)
+                places += 1
+            if members:
+                out_zones.append({"name": _wavex_ascii(zone_name, WAVEX_ZONE_NAME_LEN).rstrip(), "members": members, "x": None})
+                notes.append(f"{zone_name}: {len(members)} RepeaterBook repeaters (WaveX 1.7 or newer keeps their "
+                             f"{ {'P25': 'NAC', 'NXDN': 'RAN', 'YSF': 'DG-IDs', 'DSTAR': 'repeater call', 'M17': 'CAN'}[mode]}).")
+    notes.extend(unsure[:40] + ([f"... and {len(unsure) - 40} more like these."] if len(unsure) > 40 else []))
     project.update(zones=out_zones, records=records)
 
     # Your NXDN ID from step 1, only where the radio has none: an ID set on the radio stays
@@ -871,10 +981,11 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
 
 def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
                     generated: str = "", reflectors: dict | None = None, hotspot_mhz: float = 0.0,
-                    hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0) -> bytes:
+                    hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0, digital: list[dict] | None = None,
+                    power: str = "High") -> bytes:
     """The user's WaveX project with this codeplug in it, the DMR ID list and a README, with the factory credits."""
     out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10], reflectors, hotspot_mhz,
-                                     hotspot_tx_mhz, nxdn_id)
+                                     hotspot_tx_mhz, nxdn_id, digital, power)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_wavex_readme(codeplug, out, notes, generated)

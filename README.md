@@ -270,8 +270,15 @@ state, so it brings DMR (and P25, NXDN, System Fusion, D-STAR and M17) repeaters
 are deleted after 24 hours. For a DMR repeater RepeaterBook lists, its frequencies, color code and town are used, and
 RadioID (or NEDECN's own list) adds the network and talkgroups, matched by callsign and output frequency. Repeaters only
 RadioID lists stay; ones only RepeaterBook lists are added without a network or talkgroups and marked *RepeaterBook
-only*. Once RepeaterBook's data is deleted, the list is RadioID's alone. The other digital modes are kept for a coming
-WaveX export.
+only*. Once RepeaterBook's data is deleted, the list is RadioID's alone.
+
+**Other digital repeaters (WaveX).** With WaveX chosen, step 5 has an *Other digital* tab: RepeaterBook's P25, NXDN,
+System Fusion, D-STAR and M17 repeaters for your states, from the same download (deleted with it after 24 hours). They
+start unticked. Each one you tick becomes a channel in a zone for its state and mode (*MA P25*, *CT D-STAR* ...), with
+what RepeaterBook lists for it, kept as WaveX 1.7 keeps it: the P25 NAC, the NXDN RAN, the System Fusion DG-IDs, the
+M17 CAN. NXDN and P25 channels use talk group 1. D-STAR channels route through the repeater's own call on the band's usual
+module (C on 2 m, B on 70 cm, A on 23 cm); the README names each one so you can check it. Where RepeaterBook lists no
+setting, the radio's own is used, and the README says which.
 
 **RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
 cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under

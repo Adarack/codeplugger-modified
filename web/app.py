@@ -238,6 +238,17 @@ class AnalogRepeaterInput(BaseModel):
     town:         str = ""  # sent by the page: the codeplug then names the channel at the chosen length
 
 
+class DigitalRepeaterInput(BaseModel):
+    """One of RepeaterBook's P25, NXDN, YSF, D-STAR or M17 repeaters, as /api/search-digital listed it."""
+    mode: Literal["P25", "NXDN", "YSF", "DSTAR", "M17"]
+    callsign: str = Field(max_length=12)
+    city: str = Field(default="", max_length=60)
+    state: str = Field(default="", max_length=40)
+    rx_freq: float = Field(gt=0, lt=2000)
+    tx_freq: float = Field(gt=0, lt=2000)
+    settings: Dict[str, Optional[str]] = Field(default={})   # nac, ran, dgid_up, dgid_down, dsc, can
+
+
 class GenerateRequest(BaseModel):
     dmr_id: int
     nxdn_id: int = Field(0, ge=0, le=65519)   # 0: none; for WaveX (when the project has none) and RadioFoundry
@@ -250,6 +261,8 @@ class GenerateRequest(BaseModel):
     hotspot_tg_ids: List[int]
     manual_hotspot_tgs: List[ManualTG] = []
     selected_analog: List[AnalogRepeaterInput] = []
+    # WaveX: RepeaterBook's P25, NXDN, YSF, D-STAR and M17 repeaters ticked in step 5, a zone per state and mode
+    selected_digital: List[DigitalRepeaterInput] = Field(default=[], max_length=2000)
     hotspot_freq: float = Field(default=433.550, gt=0)      # the hotspot's output: the radio listens here
     hotspot_tx_freq: float = Field(default=0.0, ge=0)       # a duplex hotspot's input, where the radio transmits; 0: simplex
     power: str = "High"
@@ -773,6 +786,51 @@ def _same_analog_channels(raw: list[dict], names: list[str]) -> dict:
             if i != keep:
                 unticked.add(i)
     return {"others": others, "unticked": unticked}
+
+
+class DigitalRepeaterInfo(BaseModel):
+    key: str
+    mode: str          # P25, NXDN, YSF, DSTAR, M17
+    callsign: str
+    city: str
+    state: str
+    rx_freq: float
+    tx_freq: float
+    settings: Dict[str, Optional[str]]
+    distance_miles: Optional[float] = None
+
+
+@app.post("/api/search-digital")
+def search_digital(req: SearchAnalogRequest):
+    """
+    RepeaterBook's P25, NXDN, YSF, D-STAR and M17 repeaters for the states, from the same download as the analog ones
+    (deleted with them after 24 hours). For the WaveX export. Searching never goes online.
+    """
+    distance_of = _distances(req)
+    out, seen = [], set()
+    conn = repeater_db.get_connection()
+    try:
+        states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
+        for st in states:
+            for row in repeater_db.fetched_digital_in(conn, st):
+                if row["mode"] == "DMR":
+                    continue  # in the DMR list
+                key = f"{row['mode']}:{row['callsign']}:{row['rx_freq']:.5f}:{row['state']}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                distance = distance_of(row["city"], row["state"], row["lat"], row["lon"]) if distance_of else None
+                if _too_far(distance, req):
+                    continue
+                out.append(DigitalRepeaterInfo(
+                    key=key, mode=row["mode"], callsign=row["callsign"], city=row["city"] or "", state=row["state"],
+                    rx_freq=row["rx_freq"], tx_freq=row["tx_freq"], distance_miles=distance,
+                    settings={k: (None if v in (None, "") else str(v)) for k, v in row["settings"].items()}))
+        kept = repeater_db.analog_kept(conn, states)
+    finally:
+        conn.close()
+    out.sort(key=lambda r: (r.mode, r.state, r.rx_freq))
+    return {"repeaters": out, "repeaterbook_until": kept["until"], "repeaterbook_expired": kept["expired"]}
 
 
 @app.post("/api/search-analog")
@@ -1553,8 +1611,9 @@ def generate(req: GenerateRequest):
         if _repeater_key(r) in selected_set
     ]
 
+    other_digital = req.firmware == "wavex" and req.export != "analog" and bool(req.selected_digital)
     if (not repeaters and not req.selected_analog and not req.hotspot_tg_ids and not req.manual_hotspot_tgs
-            and not any(req.network_tgs.values())):
+            and not any(req.network_tgs.values()) and not other_digital):
         raise HTTPException(status_code=400, detail={"both": "No repeaters or talkgroups selected",
             "digital": "No DMR repeaters or talkgroups selected", "analog": "No analog repeaters selected"}[req.export])
 
@@ -1828,7 +1887,9 @@ def generate(req: GenerateRequest):
         write = functools.partial(csv_export.write_wavex_zip, project=req.wavex_project,
                                   add_dmr_contacts=req.wavex_add_dmr_contacts,
                                   reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
-                                  hotspot_tx_mhz=req.hotspot_tx_freq, nxdn_id=req.nxdn_id)
+                                  hotspot_tx_mhz=req.hotspot_tx_freq, nxdn_id=req.nxdn_id,
+                                  digital=[d.model_dump() for d in req.selected_digital]
+                                  if req.export != "analog" else [], power=req.power)
     elif req.firmware == "radiofoundry":
         write = functools.partial(radiofoundry.write_zip, callsign=req.callsign, dmr_id=req.dmr_id,
                                   reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
