@@ -699,7 +699,8 @@ def wavex_repeater_record(row: dict, name: str, power: str = "High") -> tuple[di
     s, note = row.get("settings") or {}, ""
     rec = {"name": _wavex_ascii(name, WAVEX_CHANNEL_NAME_LEN).rstrip(), "rx": _wavex_hz(row["rx_freq"]),
            "tx": _wavex_hz(row["tx_freq"]), "mode": mode, "wide": False, "rxTone": 0, "txTone": 0, "cc": 1, "ts": 1,
-           "tg": WAVEX_REPEATER_TG.get(row["mode"], 0), "group": True, "power": WAVEX_POWER.get({"Middle": "Mid"}.get(power, power), 3), "sq": 0,
+           "tg": int(s["tg"]) if str(s.get("tg") or "").isdigit() and 1 <= int(s["tg"]) <= 65519
+           else WAVEX_REPEATER_TG.get(row["mode"], 0), "group": True, "power": WAVEX_POWER.get({"Middle": "Mid"}.get(power, power), 3), "sq": 0,
            "rxg": 0, "skip": False, "x": None}
     marked = lambda s35=None: {"f26": 0, "f28": 0x80, "s35": list(s35 or [0, 0, 0, 0, 0])}
     if row["mode"] == "P25":

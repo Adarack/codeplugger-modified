@@ -17,6 +17,7 @@ from .builder import _STATE_ABBREV
 MAX_BYTES = 12 * 1024 * 1024
 
 _STATES = {name.lower(): name for name in _STATE_ABBREV}
+_STATES.update({abbrev.lower(): name for name, abbrev in _STATE_ABBREV.items()})  # "MA", as RadioID's D-STAR list has
 # The 2m and 70cm amateur bands. The DM-32UV tunes 136-174 and 400-480 MHz, but transmitting
 # outside these bands is not allowed, so listings with an offset that leaves them are dropped.
 HAM_BANDS = ((144.0, 148.0), (420.0, 450.0))
@@ -240,7 +241,9 @@ _RADIOID_SETTINGS = {"P25": {"nac": ("nac", "p25_nac", "NAC")}, "NXDN": {"ran": 
 
 def radioid_other_row(r: dict, mode: str) -> dict | None:
     """One repeater from RadioID's p25_repeaters.json, nxdn_repeaters.json or dstar_repeaters.json."""
-    rx, offset, call = _number(r.get("frequency")), _number(r.get("offset")), _text(r.get("callsign")).upper()
+    # D-STAR: "callsign" is "W1ABC B" (the module); "system_callsign" is the repeater's own call
+    call = _text(r.get("system_callsign") or (str(r.get("callsign") or "").split() or [""])[0]).upper()
+    rx, offset = _number(r.get("frequency")), _number(r.get("offset"))
     if rx is None or offset is None or not call:
         return None
     tx = round(rx + offset, 5)
@@ -250,6 +253,11 @@ def radioid_other_row(r: dict, mode: str) -> dict | None:
     if mode == "DSTAR":  # a module letter, A-Z
         m = settings["module"].strip().upper()
         settings["module"] = m[0] if m[:1].isalpha() and m[:1].isascii() else ""
+    else:  # P25 and NXDN: the first talk group the owner lists, for the channel
+        groups = r.get("talkgroups") if isinstance(r.get("talkgroups"), list) else []
+        first = next((str(g.get("talkgroup")) for g in groups if isinstance(g, dict)
+                      and str(g.get("talkgroup", "")).isdigit() and 1 <= int(g["talkgroup"]) <= 65519), "")
+        settings["tg"] = first
     return {"callsign": call, "city": _text((r.get("city") or "").split(",")[0]), "state": _state(r.get("state")),
             "country": _text(r.get("country")), "rx_freq": rx, "tx_freq": tx, "mode": mode,
             "settings": {k: v for k, v in settings.items() if v}, **_where(r.get("lat"), r.get("lng") or r.get("lon"))}

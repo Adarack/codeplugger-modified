@@ -2284,8 +2284,9 @@
     const OTHER_LABEL = { P25: 'P25', NXDN: 'NXDN', YSF: 'YSF', DSTAR: 'D-STAR', M17: 'M17' };
     function otherSetting(r) {
       const s = r.settings || {};
-      if (r.mode === 'P25') return s.nac ? `NAC ${s.nac}` : '';
-      if (r.mode === 'NXDN') return s.ran ? `RAN ${s.ran}` : '';
+      const tg = s.tg ? ` · TG ${s.tg}` : '';
+      if (r.mode === 'P25') return (s.nac ? `NAC ${s.nac}` : '') + tg;
+      if (r.mode === 'NXDN') return (s.ran ? `RAN ${s.ran}` : '') + tg;
       if (r.mode === 'YSF') return [s.dgid_up ? `DG-ID ${s.dgid_up}` : '', s.dgid_down && s.dgid_down !== s.dgid_up ? `RX ${s.dgid_down}` : ''].filter(Boolean).join(' / ');
       if (r.mode === 'M17') return s.can ? `CAN ${s.can}` : '';
       if (r.mode === 'DSTAR') return s.module ? `Module ${s.module}` : '';

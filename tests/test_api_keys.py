@@ -857,14 +857,19 @@ def test_repeaterbook_comes_first_for_dmr_repeaters_and_radioid_fills_in():
 def test_radioid_repeaters_bring_its_p25_nxdn_and_dstar_lists(site):
     site.answer = files(radioid(), other={
         "p25_repeaters.json": [{"identity_type": "P25", "callsign": "W1P", "city": "Burlington, VT", "state": "Vermont",
-                                "country": "United States", "frequency": "443.10000", "offset": "+5.000", "nac": "293"}],
+                                "country": "United States", "frequency": "443.10000", "offset": "+5.000", "nac": "293",
+                                "talkgroups": [{"talkgroup": 10200, "description": "Local"}]}],
         "nxdn_repeaters.json": [{"identity_type": "NXDN", "callsign": "W1N", "city": "Barre", "state": "Vermont",
                                  "country": "United States", "frequency": "442.30000", "offset": "+5.000", "ran": "7",
                                  "status": "ACTIVE"},
                                 {"callsign": "W1GONE", "city": "Barre", "state": "Vermont", "country": "United States",
                                  "frequency": "442.40000", "offset": "+5.000", "status": "INACTIVE"}],
-        "dstar_repeaters.json": [{"callsign": "W1D", "city": "Stowe", "state": "Vermont", "country": "United States",
-                                  "frequency": "145.13000", "offset": "-0.600", "module": "C"}]})
+        # as RadioID's D-STAR list really is: "USA", "VT", the module in the callsign, "LISTED"
+        "dstar_repeaters.json": [{"type": "D-STAR", "callsign": "W1D C", "system_callsign": "W1D", "module": "C",
+                                  "city": "Stowe", "state": "VT", "country": "USA", "frequency": "145.13",
+                                  "offset": "-0.6", "band": "2m", "status": "LISTED"},
+                                 {"callsign": "W1DE B", "system_callsign": "W1DE", "module": "B", "city": "Bonn",
+                                  "state": "", "country": "Germany", "frequency": "439.5", "offset": "-7.6"}]})
     assert fetch("radioid").json()["messages"][0]["text"] == "Vermont: 4 repeaters saved from RadioID."   # 1 DMR, 3 more
     conn = repeater_db.get_connection()
     try:   # RepeaterBook lists the NXDN one too, without its RAN
@@ -876,7 +881,8 @@ def test_radioid_repeaters_bring_its_p25_nxdn_and_dstar_lists(site):
     got = {r["callsign"]: r for r in client.post("/api/search-digital",
                                                    json={"locations": [{"city": "", "state": "Vermont"}]}).json()["repeaters"]}
     assert set(got) == {"W1P", "W1N", "W1D"}
-    assert (got["W1P"]["settings"], got["W1P"]["listed_by"], got["W1P"]["tx_freq"]) == ({"nac": "293"}, ["RadioID"], 448.1)
+    assert (got["W1P"]["settings"], got["W1P"]["listed_by"], got["W1P"]["tx_freq"]) == \
+        ({"nac": "293", "tg": "10200"}, ["RadioID"], 448.1)
     assert (got["W1N"]["settings"]["ran"], got["W1N"]["listed_by"], got["W1N"]["details"]["use"]) == \
         ("7", ["RepeaterBook", "RadioID"], "OPEN")
     assert (got["W1D"]["settings"], got["W1D"]["tx_freq"]) == ({"module": "C"}, 144.53)
