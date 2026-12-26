@@ -394,8 +394,11 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
         _log(uid, "dvref", "", False, f"DVRef: {e}.")
         return [{"text": f"DVRef: {e}.", "error": True}]
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
-        _log(uid, "dvref", "", False, explain("DVRef", e))
-        return [{"text": explain("DVRef", e), "error": True}]
+        text = explain("DVRef", e)
+        if isinstance(e, httpx.HTTPStatusError):  # which request failed: DVRef's paths hold no token
+            text = text.rstrip(".") + f" for {e.request.url.path}. Nothing was changed."
+        _log(uid, "dvref", "", False, text)
+        return [{"text": text, "error": True}]
     if not result["networks"]:
         text = "DVRef sent no DMR networks this app could read. Nothing was changed."
         _log(uid, "dvref", "", False, text)

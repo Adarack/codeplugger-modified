@@ -708,7 +708,7 @@ def merge_dvref(conn: sqlite3.Connection, result: dict, now: float | None = None
         conn.executemany("INSERT OR REPLACE INTO dvref_data (name, value) VALUES (?, ?)", [
             ("networks", json.dumps([{k: v for k, v in n.items() if k != "talkgroups"} for n in result["networks"]])),
             ("reflectors", json.dumps(result["reflectors"])),
-            ("urfd", json.dumps(result.get("urfd") or [])),
+            *([("urfd", json.dumps(result["urfd"]))] if result.get("urfd") is not None else []),  # kept if not sent
             ("raw", json.dumps(result["raw"])),
             ("round", json.dumps({"started": started, "done": sorted(done)}))])
     found = conn.execute("SELECT COUNT(DISTINCT network), COUNT(*) FROM dvref_talkgroups").fetchone()

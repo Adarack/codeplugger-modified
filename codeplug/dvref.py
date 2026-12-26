@@ -173,8 +173,13 @@ def download(token: str, progress, done: set | frozenset = frozenset(), first: s
         raw[path] = answer = api.get(path)
         reflectors[kind] = [r for r in _items(answer) if isinstance(r, dict)]
     progress(len(REFLECTORS) + 1, total, "URFD reflectors")
-    raw[URFD] = answer = api.get(URFD)
-    urfd = [r for r in _items(answer) if isinstance(r, dict)]
+    try:  # only a reference list: if DVRef won't send it, the rest of the download goes on
+        raw[URFD] = answer = api.get(URFD)
+        urfd = [r for r in _items(answer) if isinstance(r, dict)]
+    except httpx.HTTPStatusError as e:
+        urfd, urfd_problem = None, f"answered with HTTP {e.response.status_code}"
+    except (httpx.HTTPError, ValueError):
+        urfd, urfd_problem = None, "could not be reached or sent data this app could not read"
     # Talkgroups the list did not include come from each network's own page: the user's networks first
     missing = [n for n in networks if n["talkgroups"] is None and n["slug"] and n["slug"] not in done
                and network_key(n["name"]) not in DIRECT]
@@ -190,8 +195,11 @@ def download(token: str, progress, done: set | frozenset = frozenset(), first: s
         n["talkgroups"] = _talkgroups(answer)
         fetched.append(n["slug"])
     progress(total, total, "Done")
-    return {"networks": networks, "fetched": fetched, "left": len(later), "reflectors": reflectors, "urfd": urfd,
-            "raw": raw, "requests": api.used}
+    out = {"networks": networks, "fetched": fetched, "left": len(later), "reflectors": reflectors, "urfd": urfd,
+           "raw": raw, "requests": api.used}
+    if urfd is None:
+        out["urfd_problem"] = urfd_problem
+    return out
 
 
 def _text(value, limit: int) -> str:
@@ -234,10 +242,12 @@ def _count(n: int, word: str) -> str:
 
 def summary(result: dict, saved_networks: int, saved_groups: int) -> str:
     refl = ", ".join(f"{len(v)} {k.upper()}" for k, v in result["reflectors"].items())
-    if "urfd" in result:
+    if result.get("urfd") is not None:
         refl += f", {len(urfd_reference(result['urfd']))} URFD for reference"
     text = (f"DVRef: talkgroups of {_count(len(result['fetched']), 'network')} downloaded now. Saved: "
             f"{_count(saved_groups, 'talkgroup')} of {_count(saved_networks, 'network')}, and reflectors ({refl}).")
+    if result.get("urfd_problem"):
+        text += f" The URFD reference list wasn't updated: DVRef {result['urfd_problem']}."
     if result["left"]:
         text += f" {_count(result['left'], 'network')} left, to stay within DVRef's hourly limit"
     return text
