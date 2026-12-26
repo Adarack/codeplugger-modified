@@ -845,6 +845,24 @@
             The data is shared and kept, and can be downloaded once a day.
             Reflector and talkgroup data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0).</p>
         </div>
+        <div class="source" data-service="tgif">
+          <label>TGIF Network <span class="muted">· no key needed</span></label>
+          <div class="row">
+            <div class="btn-inline"><button class="secondary" data-act="fetch">Download TGIF talkgroups</button></div>
+          </div>
+          <p class="muted">TGIF's public <a href="https://tgif.network/talkgroups.php">talkgroup list</a>, for the TGIF tab under
+            Talkgroups &gt; DMR. Shared, and can be downloaded once a day. Data from <a href="https://tgif.network/">TGIF Network</a>.</p>
+        </div>
+
+        <div class="source" data-service="freestar">
+          <label>FreeSTAR (SystemX) <span class="muted">· no key needed</span></label>
+          <div class="row">
+            <div class="btn-inline"><button class="secondary" data-act="fetch">Download SystemX talkgroups</button></div>
+          </div>
+          <p class="muted">FreeSTAR's <a href="https://freestar.network/services/">public directory</a>: the SystemX talkgroups for
+            the SystemX tab under Talkgroups &gt; DMR, and FreeSTAR's NXDN, P25, YSF and M17 destinations for those tabs.
+            Shared, and can be downloaded once a day. Data from the FreeSTAR Network API (GPL-3.0-or-later).</p>
+        </div>
         <div id="sourceMessages" class="mt-1" role="status"></div>
       </section>
 
@@ -977,6 +995,12 @@
         </div>
 
         <div id="modePane-dmr" role="tabpanel" aria-labelledby="modeTab-dmr">
+        <div class="tabs net-tabs" role="tablist" aria-label="DMR networks">
+          <button role="tab" id="netTab-bm" aria-selected="true" aria-controls="netPane-bm" onclick="switchNetTab('bm')">BrandMeister</button>
+          <button role="tab" id="netTab-tgif" aria-selected="false" aria-controls="netPane-tgif" onclick="switchNetTab('tgif')">TGIF</button>
+          <button role="tab" id="netTab-systemx" aria-selected="false" aria-controls="netPane-systemx" onclick="switchNetTab('systemx')">SystemX</button>
+        </div>
+        <div id="netPane-bm" role="tabpanel" aria-labelledby="netTab-bm">
         <p class="muted mb-1">BrandMeister talkgroups for your hotspot zone. Skip this if you don't run a hotspot.</p>
         <input type="text" class="tg-search" id="tgSearch" placeholder="Search talkgroups…"
                oninput="filterTGs()" aria-label="Search talkgroups">
@@ -993,6 +1017,9 @@
           <div id="manualTgList"></div>
           <button class="secondary mt-1" onclick="addManualTg()">+ Add talkgroup</button>
         </details>
+        </div>
+        <div id="netPane-tgif" role="tabpanel" aria-labelledby="netTab-tgif" class="hidden net-pane" data-net="tgif"></div>
+        <div id="netPane-systemx" role="tabpanel" aria-labelledby="netTab-systemx" class="hidden net-pane" data-net="systemx"></div>
         </div>
 
         <div id="modePane-nxdn" role="tabpanel" aria-labelledby="modeTab-nxdn" class="hidden mode-pane" data-kind="nxdn" data-label="NXDN reflectors"
@@ -1691,7 +1718,8 @@
           say('Key removed.');
         } else {
           const continents = service === 'radioid_contacts' ? pickedContinents('#downloadContinents') : [];
-          const body = JSON.stringify({ states: service === 'brandmeister' || service === 'dvref' || continents.length ? [] : getSelectedStates(), continents });
+          const whole = ['brandmeister', 'dvref', 'tgif', 'freestar'].includes(service);
+          const body = JSON.stringify({ states: whole || continents.length ? [] : getSelectedStates(), continents });
           const stop = trackProgress(button);
           let messages;
           try { ({ messages } = await api('/api/fetch/' + service, { method: 'PUT', body })); }
@@ -1705,6 +1733,7 @@
             else qs('#includeContacts').checked = true;
           }
           if (service === 'brandmeister') await loadTalkgroups();
+          if (service === 'tgif' || service === 'freestar') reloadNetworkLists(service === 'freestar');
         }
       } catch (e) {
         say(typeof e === 'string' ? e : 'That did not work. Pick at most 10 states and try again.', true);
@@ -1777,6 +1806,8 @@
         hotspot_tgs: [...hotspotChosen],
         manual_tgs: getManualTgs(),
         reflectors: chosenReflectors(),
+        network_tgs: chosenNetworkTgs(),
+        network_prefix: Object.fromEntries(Object.keys(networkChosen).map(n => [n, networkPrefixText(n)])),
         repeaters: Object.fromEntries(repeaterChoice),
         analog: Object.fromEntries(analogChoice),
         power: qs('#power').value,
@@ -1805,6 +1836,10 @@
       for (const [kind, list] of Object.entries(s.reflectors || {}))
         if (reflectorChosen[kind]) (list || []).forEach(d => reflectorChosen[kind].add(String(d)));
       Object.keys(reflectorChosen).forEach(kind => { if (reflectorChosen[kind].size) qs('#modeTab-' + kind).textContent += ` (${reflectorChosen[kind].size})`; });
+      for (const [net, list] of Object.entries(s.network_tgs || {}))
+        if (networkChosen[net]) (list || []).forEach(n => Number.isInteger(n) && networkChosen[net].add(n));
+      for (const [net, p] of Object.entries(s.network_prefix || {})) if (net in networkChosen && typeof p === 'string') networkPrefixSaved[net] = p;
+      Object.keys(networkChosen).forEach(networkCount);
       for (const [k, v] of Object.entries(s.repeaters || {})) repeaterChoice.set(k, !!v);
       for (const [k, v] of Object.entries(s.analog || {})) analogChoice.set(k, !!v);
       if (['High', 'Middle', 'Low'].includes(s.power)) qs('#power').value = s.power;
@@ -1824,6 +1859,125 @@
     // Step 5: one tab per digital mode WaveX supports. DMR holds the hotspot talkgroups; NXDN, P25, YSF and M17
     // show DVRef's reflector lists, loaded the first time their tab is opened.
     // -------------------------------------------------------------------------
+    // DMR talkgroups on other networks (TGIF; SystemX from FreeSTAR), for "HS TGIF" and "HS SystemX" zones.
+    // A hotspot reaches them through its dial plan: WPSD puts 5 in front of TGIF numbers and 4 in front of SystemX's.
+    let networkLists = null;
+    const networkChosen = { tgif: new Set(), systemx: new Set() };
+    const networkPrefixSaved = {};   // the prefix boxes' saved text, until their pane is drawn
+
+    function switchNetTab(net) {
+      qsa('.net-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.id === 'netTab-' + net)));
+      qsa('#modePane-dmr > [role=tabpanel]').forEach(p => p.classList.toggle('hidden', p.id !== 'netPane-' + net));
+      const pane = qs('#netPane-' + net);
+      if (pane.classList.contains('net-pane') && !pane.dataset.loaded) showNetwork(pane);
+    }
+    function reloadNetworkLists(alsoReflectors) {
+      networkLists = null;
+      if (alsoReflectors) { reflectorLists = null; qsa('.mode-pane').forEach(p => { p.dataset.loaded = ''; }); }
+      qsa('.net-pane').forEach(p => { p.dataset.loaded = ''; if (!p.classList.contains('hidden')) showNetwork(p); });
+      const open = qs('.mode-pane:not(.hidden)'); if (open && alsoReflectors) showReflectors(open);
+    }
+    function networkPrefixText(net) {
+      const box = qs('#netPrefix-' + net);
+      return box ? box.value.trim() : (networkPrefixSaved[net] != null ? networkPrefixSaved[net] : '');
+    }
+    function networkPrefixes() {
+      const out = {};
+      for (const net of Object.keys(networkChosen)) {
+        if (!qs('#netPrefix-' + net) && networkPrefixSaved[net] == null) continue;  // never shown: the server's default
+        const text = networkPrefixText(net);
+        out[net] = /^\d$/.test(text) ? Number(text) : null;   // blank: dialled as they are
+      }
+      return out;
+    }
+    function chosenNetworkTgs() {
+      const out = {};
+      for (const [net, set] of Object.entries(networkChosen)) if (set.size) out[net] = [...set];
+      return out;
+    }
+    function networkCount(net) {
+      const n = networkChosen[net].size, tab = qs('#netTab-' + net), el = qs('#netCount-' + net);
+      tab.textContent = tab.textContent.replace(/ \(\d+\)$/, '') + (n ? ` (${n})` : '');
+      if (el) el.textContent = n ? `${n} ticked` : '';
+    }
+    function tickNetworkTg(cb) {
+      const set = networkChosen[cb.dataset.net], n = Number(cb.value);
+      cb.checked ? set.add(n) : set.delete(n);
+      networkCount(cb.dataset.net); updateSummary();
+    }
+    function tickShownNetworkTgs(net, on) {
+      qsa(`#nettg-${net} tr:not(.filtered-out) .net-tg-cb:not(:disabled)`).forEach(cb => { cb.checked = on; on ? networkChosen[net].add(Number(cb.value)) : networkChosen[net].delete(Number(cb.value)); });
+      networkCount(net); updateSummary();
+    }
+    function dialledAs(net, tg) {
+      const text = networkPrefixText(net), max = (networkLists[net] || {}).max_dialled || 999999;
+      if (!/^\d$/.test(text)) return String(tg);
+      return tg > max ? '' : String(Number(text) * 1000000 + tg);
+    }
+    function redrawDialled(net) {
+      qsa(`#nettg-${net} tr`).forEach(tr => {
+        const tg = Number(tr.dataset.tg), d = dialledAs(net, tg), cb = tr.querySelector('.net-tg-cb');
+        tr.querySelector('.dialled').textContent = d || 'can\'t be dialled';
+        cb.disabled = !d; if (!d && cb.checked) { cb.checked = false; networkChosen[net].delete(tg); }
+      });
+      networkCount(net); saveSelectionsSoon(); updateSummary();
+    }
+
+    async function showNetwork(pane) {
+      const net = pane.dataset.net;
+      pane.dataset.loaded = '1';
+      pane.innerHTML = '<p class="muted">Loading…</p>';
+      try {
+        if (!networkLists) networkLists = await api('/api/network-talkgroups');
+      } catch (e) {
+        pane.dataset.loaded = '';
+        pane.innerHTML = '<p class="error">The list could not be loaded. Open the tab again to retry.</p>';
+        return;
+      }
+      const info = networkLists[net], rows = info.talkgroups || [];
+      const button = net === 'tgif' ? 'Download TGIF talkgroups' : 'Download SystemX talkgroups';
+      if (!rows.length) {
+        pane.innerHTML = `<p class="muted">No ${escapeHtml(info.label)} talkgroups are saved yet. Download them with
+          <em>${button}</em> under ${escapeHtml(info.site)} in "Your API keys".</p>`;
+        return;
+      }
+      const saved = info.saved_at ? new Date(info.saved_at * 1000).toLocaleString() : '';
+      const prefix = networkPrefixSaved[net] != null ? networkPrefixSaved[net] : String(info.prefix);
+      const id = 'nettg-' + net;
+      pane.innerHTML = `
+        <p class="muted mb-1">${rows.length} ${escapeHtml(info.label)} talkgroups, from <a href="${escapeHtml(info.url)}">${escapeHtml(info.site)}</a>${saved ? ' (last downloaded ' + escapeHtml(saved) + ')' : ''}.
+          Each one you tick becomes a channel in an "HS ${escapeHtml(info.label)}" zone on your hotspot frequencies, ending
+          with ${escapeHtml(info.label)}'s disconnect (4000).</p>
+        <div class="row" style="align-items:flex-end">
+          <div style="max-width:16rem">
+            <label for="netPrefix-${net}">Hotspot dial prefix for ${escapeHtml(info.label)}</label>
+            <input type="text" id="netPrefix-${net}" value="${escapeHtml(prefix)}" inputmode="numeric" maxlength="1"
+                   aria-describedby="netPrefixNote-${net}" oninput="redrawDialled('${net}')">
+          </div>
+          <p class="muted" id="netPrefixNote-${net}" style="flex:2;margin:0;font-size:.8rem">The digit your hotspot's dial plan puts in front of
+            ${escapeHtml(info.label)}'s numbers. WPSD's usual plan uses ${info.prefix}: talkgroup 3100 is dialled as
+            ${info.prefix * 1000000 + 3100}. Leave it blank if ${escapeHtml(info.label)} is your hotspot's main network.
+            Behind a prefix, only numbers up to ${info.max_dialled} can be dialled.</p>
+        </div>
+        <div class="table-toolbar">
+          <input type="text" class="tg-search" style="flex:1;margin:0" placeholder="Search by number or name…"
+                 aria-label="Search ${escapeHtml(info.label)} talkgroups" oninput="filterTable('${id}', this.value)">
+          <button class="secondary" onclick="tickShownNetworkTgs('${net}', true)">Tick all shown</button>
+          <button class="secondary" onclick="tickShownNetworkTgs('${net}', false)">Untick all shown</button>
+          <span class="muted" id="netCount-${net}" role="status"></span>
+        </div>
+        <div class="scroll-box"><table class="repeater-table">
+          <thead><tr><th><span class="sr-only">Add</span></th><th>Talkgroup</th><th>Name</th><th>Dialled as</th></tr></thead>
+          <tbody id="${id}">${rows.map(r => `<tr data-tg="${r.tg}">
+            <td><input type="checkbox" class="net-tg-cb" data-net="${net}" value="${r.tg}"
+                 ${networkChosen[net].has(r.tg) ? 'checked' : ''} onchange="tickNetworkTg(this)"
+                 aria-label="Add ${r.tg} ${escapeHtml(r.name)}"></td>
+            <td>${r.tg}</td><td>${escapeHtml(r.name)}</td><td class="dialled"></td></tr>`).join('')}</tbody>
+        </table></div>
+        <p class="muted mt-1">Talkgroup data from <a href="${escapeHtml(info.url)}">${escapeHtml(info.site)}</a>.</p>`;
+      redrawDialled(net);
+    }
+
     let reflectorLists = null;
     const reflectorChosen = { nxdn: new Set(), p25: new Set(), ysf: new Set(), m17: new Set() };
 
@@ -1850,7 +2004,7 @@
 
     function switchModeTab(kind) {
       qsa('.mode-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.id === 'modeTab-' + kind)));
-      qsa('#step5 [role=tabpanel]').forEach(p => p.classList.toggle('hidden', p.id !== 'modePane-' + kind));
+      qsa('#step5 > [role=tabpanel]').forEach(p => p.classList.toggle('hidden', p.id !== 'modePane-' + kind));
       const pane = qs('#modePane-' + kind);
       if (pane.classList.contains('mode-pane') && !pane.dataset.loaded) showReflectors(pane);
     }
@@ -1869,12 +2023,12 @@
       const saved = reflectorLists.saved_at ? new Date(reflectorLists.saved_at * 1000).toLocaleString() : '';
       if (!rows.length) {
         pane.innerHTML = `<p class="muted">No ${escapeHtml(pane.dataset.label)} are saved yet. Download them with
-          <em>Download talkgroups and reflectors</em> under DVRef in "Your API keys".</p>`;
+          <em>Download talkgroups and reflectors</em> under DVRef, or <em>Download SystemX talkgroups</em> under FreeSTAR, in "Your API keys".</p>`;
         return;
       }
       const id = 'refl-' + pane.dataset.kind;
       pane.innerHTML = `
-        <p class="muted mb-1">${rows.length} ${escapeHtml(pane.dataset.what)}, from DVRef${saved ? ' (last downloaded ' + escapeHtml(saved) + ')' : ''}.
+        <p class="muted mb-1">${rows.length} ${escapeHtml(pane.dataset.what)}, from DVRef${saved ? ' (last downloaded ' + escapeHtml(saved) + ')' : ''}${rows.some(r => r.sponsor === 'FreeSTAR') ? ' and FreeSTAR' : ''}.
           Each one you tick becomes a channel in an "HS ${escapeHtml(pane.dataset.kind.toUpperCase())}" zone on your hotspot
           frequency, in the <strong>WaveX</strong> export only: Baofeng's own CPS has no ${escapeHtml(pane.dataset.kind.toUpperCase())}.</p>
         <div class="table-toolbar">
@@ -1893,7 +2047,7 @@
             <td>${escapeHtml(r.designator)}</td>
             <td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.country)}</td><td>${escapeHtml(r.sponsor)}</td></tr>`).join('')}</tbody>
         </table></div>
-        <p class="muted mt-1">Reflector data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0).</p>`;
+        <p class="muted mt-1">Reflector data provided by <a href="https://dvref.com/">DVRef</a> (CC BY 4.0)${rows.some(r => r.sponsor === 'FreeSTAR') ? ', and by the <a href="https://freestar.network/services/">FreeSTAR Network API</a> (GPL-3.0-or-later)' : ''}.</p>`;
       reflectorCount(pane.dataset.kind);
     }
 
@@ -2218,7 +2372,8 @@
       const mode = qs('#exportMode').value;
       const repChecked = mode === 'analog' ? [] : qsa('.rep-cb:checked');
       const anaChecked = mode === 'digital' ? [] : qsa('.analog-cb:checked');
-      const tgChecked  = mode === 'analog' ? 0 : [...hotspotChosen].filter(id => tgKnown(id)).length + getManualTgs().length;
+      const tgChecked  = mode === 'analog' ? 0 : [...hotspotChosen].filter(id => tgKnown(id)).length + getManualTgs().length
+                         + Object.values(networkChosen).reduce((n, s) => n + s.size, 0);
 
       const set = (id, value, ok) => {
         const el = qs('#' + id);
@@ -2318,6 +2473,8 @@
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
           reflectors: chosenReflectors(),
+          network_tgs: chosenNetworkTgs(),
+          network_prefix: networkPrefixes(),
           selected_analog: getSelectedAnalog(),
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           hotspot_tx_freq: parseFloat(qs('#hsTxFreq').value) || 0,

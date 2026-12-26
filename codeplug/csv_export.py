@@ -270,6 +270,15 @@ def _left_out(codeplug: Codeplug, limit: int) -> str:
 
 
 def write_readme(codeplug: Codeplug) -> str:
+    """The factory CPS README, with the codeplug's own notes (such as talkgroups left out) before FILE CONTENTS."""
+    text = _factory_readme(codeplug)
+    if codeplug.notes:
+        notes = "NOTES\n-----\n" + "\n".join("- " + n for n in codeplug.notes) + "\n\n\n"
+        text = text.replace("FILE CONTENTS\n", notes + "FILE CONTENTS\n", 1)
+    return text
+
+
+def _factory_readme(codeplug: Codeplug) -> str:
     # Number the steps from the files actually shipped, so the list never
     # references a file that was omitted.
     import_as = {
@@ -435,6 +444,10 @@ DATA_CREDITS = {
     "dvref": "Reflector and talkgroup data provided by DVRef - https://dvref.com/\n"
              "(CC BY 4.0). Talkgroup names were shortened to fit the radio. DVRef does not\n"
              "endorse this project.",
+    "tgif": "TGIF talkgroups: from TGIF Network's public talkgroup list.\nhttps://tgif.network/talkgroups.php",
+    "freestar": "SystemX talkgroups and FreeSTAR's NXDN, P25, YSF and M17 destinations: from the\n"
+                "FreeSTAR Network API (GPL-3.0-or-later). Names were shortened to fit the radio.\n"
+                "https://freestar.network/services/",
     "census": "Town locations for distances: US Census Bureau Gazetteer files.\n"
               "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html",
 }
@@ -537,7 +550,7 @@ def _wavex_tone(tone: str) -> int:
 def _without_network(name: str) -> str:
     """'BM World' -> 'World': on WaveX a talk group's name goes with its number on every network."""
     first, _, rest = name.partition(" ")
-    return rest if rest and first.isupper() and len(first) <= 3 else name
+    return rest if rest and first.isupper() and (len(first) <= 3 or first == "TGIF") else name
 
 
 def check_wavex_project(project) -> dict:
@@ -841,7 +854,7 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
         lines.append(f"- This codeplug was made for DMR ID {codeplug.radio_id}, but the project's radio has "
                      f"{dmr_id}: the radio keeps {dmr_id}.")
     lines += ["- " + p for p in wavex_problems(codeplug)]
-    lines += ["- " + n for n in notes]
+    lines += ["- " + n for n in [*codeplug.notes, *notes]]
     return "\n".join(lines) + "\n"
 
 

@@ -142,6 +142,13 @@ CREATE TABLE IF NOT EXISTS dvref_data (
     name          TEXT    PRIMARY KEY,
     value         TEXT    NOT NULL
 );
+-- Other DMR networks' talkgroup lists (dmr_networks.py), shared and replaced on each download: name is "tgif",
+-- "systemx", "freestar_reflectors" or "freestar_etag"; value is JSON.
+CREATE TABLE IF NOT EXISTS network_lists (
+    name          TEXT    PRIMARY KEY,
+    value         TEXT    NOT NULL,
+    saved_at      REAL    NOT NULL
+);
 -- NEDECN's repeater list, replaced on each download. Talkgroups are JSON [[timeslot, id, name], ...].
 CREATE TABLE IF NOT EXISTS nedecn_repeaters (
     callsign      TEXT    NOT NULL,
@@ -619,6 +626,18 @@ def dvref_names(conn: sqlite3.Connection) -> dict[str, dict[int, str]]:
 def dvref_reflectors(conn: sqlite3.Connection) -> dict[str, list]:
     row = conn.execute("SELECT value FROM dvref_data WHERE name = 'reflectors'").fetchone()
     return json.loads(row[0]) if row else {}
+
+
+def save_network_list(conn: sqlite3.Connection, name: str, value, now: float | None = None) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO network_lists (name, value, saved_at) VALUES (?, ?, ?)",
+                     (name, json.dumps(value), time.time() if now is None else now))
+
+
+def network_list(conn: sqlite3.Connection, name: str, default=None):
+    """A saved list and when it was saved, or (default, None)."""
+    row = conn.execute("SELECT value, saved_at FROM network_lists WHERE name = ?", (name,)).fetchone()
+    return (json.loads(row[0]), row[1]) if row else (default, None)
 
 
 def nedecn_age(conn: sqlite3.Connection) -> float | None:
