@@ -204,6 +204,7 @@ you picked. Downloads run only when you press a button.
 | [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and talkgroups for repeaters that list none |
 | [TGIF Network](https://tgif.network/talkgroups.php) | Nothing | TGIF's talkgroup list for the TGIF tab. Shared; downloaded at most once a day. |
 | [FreeSTAR](https://freestar.network/services/) | Nothing | SystemX's talkgroups for the SystemX tab, and FreeSTAR's NXDN, P25, YSF and M17 destinations for those tabs. Shared; downloaded at most once a day, asking FreeSTAR whether its directory changed (its fair use is 60 requests an hour). |
+| [WPSD](https://wpsd.radio/) (your own hotspot) | Your hotspot's address and an API token made in its dashboard | Step 7's hotspot frequencies (the radio's are the hotspot's the other way round), the TGIF and SystemX dial prefixes from DMRGateway's rewrite rules, your NXDN ID, and which modes are on: a codeplug with channels for a mode that is off on the hotspot gets a warning. The server asks the hotspot (only GETs of its settings; nothing is changed), so it must reach it on your network. Loopback and link-local addresses are refused. |
 | [DVRef](https://dvref.com/api/v2/) | Your own token from a free DVRef account | Talkgroup names for other DMR networks (DMR-MARC and others), used when a network's own list has none, and reflector lists for YSF, P25, NXDN and M17. Shared and kept, since DVRef's data is CC BY 4.0; downloaded at most once a day. |
 
 **Distance limit.** Under the states, enter "Within ___ miles of" a town such as `Boxford, MA` or a grid square such
@@ -257,6 +258,12 @@ for the WaveX export instead of uploading it each time. Files can be downloaded,
 most 100 files and 500 MB; deleting an account deletes its files. They are kept under `user-files/` beside the database,
 so back up that folder with it. The app checks a `.data` file (the DM-32UV's size and firmware tag) and shows its channel
 count, but can't change it: the format is only partly known.
+
+**Compared with the last codeplug.** The app keeps a short summary of each codeplug it makes (zone names and counts of
+zones, channels by mode and contacts, not the file), the last 20 for each firmware. After a download it shows what changed
+since the last one for the same firmware, and warns when a count fell by a quarter or more or went to none, so a codeplug
+missing its analog zones (RepeaterBook's data deleted after 24 hours) or its DMR repeaters is noticed before it is
+written to the radio. Step 8 shows what the last one held.
 
 **RepeaterBook comes first for DMR repeaters.** The RepeaterBook download asks for every mode in its one request per
 state, so it brings DMR (and P25, NXDN, System Fusion, D-STAR and M17) repeaters along with the analog ones; all of them
@@ -612,6 +619,8 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 - **[BrandMeister](https://brandmeister.network)** — Live repeater verification and talkgroup catalog via their public API. No BrandMeister data is included here.
 
 - **[DVRef](https://dvref.com/)** — Reflector and talkgroup data provided by DVRef — https://dvref.com/, under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The app shortens talkgroup names to fit the radio. Used as the fallback for talkgroup names after each network's own list. No DVRef data is included here, and DVRef does not endorse this project.
+
+- **[WPSD](https://wpsd.radio/)** — Your own hotspot's settings, read through its API with your token when you press *Read hotspot settings*. Nothing from WPSD is included here.
 
 - **[TGIF Network](https://tgif.network/)** — TGIF's public talkgroup list, downloaded when you press the button. No TGIF data is included here.
 
