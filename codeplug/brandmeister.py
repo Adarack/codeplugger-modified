@@ -83,7 +83,16 @@ def get_all_devices(api_key: str = "", force_refresh: bool = False) -> list[dict
 
 def base_callsign(name: str) -> str:
     """The callsign at the start of a device name: BrandMeister has names such as "W1HDN Torrington"."""
-    return re.split(r"[\s/,;()]+", (name or "").strip().upper(), maxsplit=1)[0]
+    return re.split(r"[\s/,;()\-]+", (name or "").strip().upper(), maxsplit=1)[0]
+
+
+def is_us_repeater_id(device_id) -> bool:
+    """
+    BrandMeister gives repeaters 6-digit IDs starting with the country code (310-316 in the US); hotspots use a
+    7-digit DMR ID or 9 digits. Split-frequency hotspots look like repeaters otherwise.
+    """
+    text = str(device_id or "")
+    return len(text) == 6 and text.isdigit() and 310 <= int(text[:3]) <= 316
 
 
 def build_repeater_index(devices: list[dict]) -> dict[str, list[dict]]:

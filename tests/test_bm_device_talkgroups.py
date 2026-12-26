@@ -37,3 +37,10 @@ def test_devices_match_by_callsign_and_frequency():
         {"id": 3, "callsign": "W1HDN", "tx": "", "rx": "x"}])
     assert [d["id"] for d in brandmeister.devices_for("w1hdn", 441.55, index)] == [1, 3]
     assert [d["id"] for d in brandmeister.devices_for("W1HDN", 442.05, index)] == [3]
+
+
+def test_names_and_repeater_ids():
+    assert brandmeister.base_callsign("W1HDN Torrington") == "W1HDN"
+    assert brandmeister.base_callsign("N1ATP-312525") == "N1ATP"
+    assert [brandmeister.is_us_repeater_id(i) for i in (310949, "312525", 3109062, 724033, 310949001, None)] == \
+        [True, True, False, False, False, False]

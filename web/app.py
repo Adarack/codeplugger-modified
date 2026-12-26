@@ -1557,15 +1557,16 @@ def _bm_talkgroups(raw, names: dict[int, str]) -> list[Talkgroup]:
 def _with_brandmeister_only(state: str, saved: list[Repeater], index: dict[str, list[dict]]) -> list[Repeater]:
     """
     Repeaters BrandMeister lists in this state that no saved list has (matched by callsign and output frequency).
-    Only devices BrandMeister shows as linked (status 3), with a town and state it can read, in the ham bands.
+    Only US repeaters (6-digit IDs 310xxx-316xxx, not hotspots) BrandMeister shows as linked (status 3), with a
+    town and state it can read, in the ham bands.
     Their talkgroups are read from BrandMeister when the codeplug is made, or now if saved in the last day.
     """
     have = {(brandmeister.base_callsign(r.callsign), round(r.rx_freq, 3)) for r in saved}
     added = []
     for devices in index.values():
         for d in devices:
-            if d.get("status") != brandmeister.STATUS_LINKED:
-                continue
+            if d.get("status") != brandmeister.STATUS_LINKED or not brandmeister.is_us_repeater_id(d.get("id")):
+                continue  # not linked, a hotspot, or another country's (PR8AAA in "MA", Maranhão)
             place = brandmeister.place_of(d)
             if not place or place[1] != state:
                 continue

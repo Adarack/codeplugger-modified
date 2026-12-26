@@ -223,18 +223,22 @@ def test_search_shows_where_talkgroups_come_from_and_brandmeister_only_repeaters
     bm_rep = Repeater(callsign="W9BBB", city="Chicago", state="Illinois", country="United States", rx_freq=442.2,
                       offset=5.0, color_code=1, network="BrandMeister", status="on-air",
                       talkgroups=[Talkgroup(id=1, timeslot=1, description="")])
-    devices = [{"id": 11, "callsign": "W9BBB Chicago", "tx": "442.2000", "rx": "447.2000", "status": 3,
+    devices = [{"id": 311111, "callsign": "W9BBB Chicago", "tx": "442.2000", "rx": "447.2000", "status": 3,
                 "city": "Chicago, IL", "colorcode": 1},
-               {"id": 12, "callsign": "W9CCC", "tx": "443.3000", "rx": "448.3000", "status": 3, "colorcode": 3,
+               {"id": 312222, "callsign": "W9CCC-R", "tx": "443.3000", "rx": "448.3000", "status": 3, "colorcode": 3,
                 "city": "OAK PARK,IL", "lat": 50, "lng": -3},
-               {"id": 13, "callsign": "W9DDD", "tx": "443.4000", "rx": "448.4000", "status": 4, "colorcode": 3,
+               {"id": 3123456, "callsign": "W9HOT", "tx": "438.8000", "rx": "433.8000", "status": 3, "colorcode": 1,
+                "city": "Oak Park, IL"},   # a split-frequency hotspot: 7-digit ID
+               {"id": 724033, "callsign": "PR8AAA", "tx": "439.7500", "rx": "434.7500", "status": 3, "colorcode": 1,
+                "city": "Sao Luis, IL"},   # another country's repeater
+               {"id": 313333, "callsign": "W9DDD", "tx": "443.4000", "rx": "448.4000", "status": 4, "colorcode": 3,
                 "city": "Oak Park, IL"},   # not linked: left out
-               {"id": 14, "callsign": "W9EEE", "tx": "443.5000", "rx": "448.5000", "status": 3, "colorcode": 3,
+               {"id": 314444, "callsign": "W9EEE", "tx": "443.5000", "rx": "448.5000", "status": 3, "colorcode": 3,
                 "city": "Gary, IN"}]       # another state
     monkeypatch.setattr(brandmeister, "_load_api_key", lambda: "")
     monkeypatch.setattr(brandmeister, "get_all_devices", lambda *a, **k: devices)
     monkeypatch.setattr(brandmeister, "cached_device_talkgroups",
-                        lambda d, **k: [{"talkgroup": 31093, "slot": 2}] if d == 11 else None)
+                        lambda d, **k: [{"talkgroup": 31093, "slot": 2}] if d == 311111 else None)
     with patch("web.app._repeaters_in", return_value=[radioid_rep, bm_rep]):
         found = client.post("/api/search-repeaters", json={"locations": [{"city": "", "state": "Illinois"}]}).json()
     rows = {r["callsign"]: r for r in found["repeaters"]}
