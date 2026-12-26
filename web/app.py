@@ -857,37 +857,43 @@ def search_digital(req: SearchAnalogRequest):
     a setting RepeaterBook lacks (an NXDN RAN, a D-STAR module). Searching never goes online.
     """
     distance_of = _distances(req)
-    found: dict[tuple, dict] = {}
+    # One callsign can run the same frequency at several sites, so a list's own rows are all kept. A row from the second
+    # list joins one from the first with the same mode, callsign, frequency and state, preferring the same town.
+    found: list[dict] = []
     conn = repeater_db.get_connection()
     try:
         states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
         for st in states:
             for source, rows in (("RepeaterBook", repeater_db.fetched_digital_in(conn, st)),
                                  ("RadioID", repeater_db.radioid_digital_in(conn, st))):
-                for row in rows:
-                    if row["mode"] == "DMR":
-                        continue  # in the DMR list
-                    where = (row["mode"], row["callsign"].upper(), round(row["rx_freq"], 3), row["state"].lower())
-                    if where in found:
-                        have = found[where]
-                        if source not in have["listed_by"]:
-                            have["listed_by"].append(source)
+                rows = [{**r, "where": (r["mode"], r["callsign"].upper(), round(r["rx_freq"], 3), r["state"].lower()),
+                         "town": (r["city"] or "").strip().lower()} for r in rows if r["mode"] != "DMR"]  # DMR: own list
+                left = []
+                for same_town in (True, False):   # same-town pairs first, so another site can't take a row's match
+                    for row in (rows if same_town else left):
+                        have = next((h for h in found if h["where"] == row["where"] and source not in h["listed_by"]
+                                     and (h["town"] == row["town"] or not same_town)), None)
+                        if not have:
+                            if same_town:
+                                left.append(row)
+                            else:
+                                found.append({**row, "listed_by": [source]})
+                            continue
+                        have["listed_by"].append(source)
                         for k, v in row["settings"].items():  # the first list's value wins; the other fills gaps
                             if v not in (None, "") and have["settings"].get(k) in (None, ""):
                                 have["settings"][k] = v
-                        continue
-                    found[where] = {**row, "listed_by": [source]}
         kept = repeater_db.analog_kept(conn, states)
     finally:
         conn.close()
     out = []
-    for row in found.values():
+    for row in found:
         distance = distance_of(row["city"], row["state"], row["lat"], row["lon"]) if distance_of else None
         if _too_far(distance, req):
             continue
         d = _repeater_details(row["details"])
         out.append(DigitalRepeaterInfo(
-            key=f"{row['mode']}:{row['callsign']}:{row['rx_freq']:.5f}:{row['state']}", mode=row["mode"],
+            key=f"{row['mode']}:{row['callsign']}:{row['rx_freq']:.5f}:{row['state']}:{row['city'] or ''}", mode=row["mode"],
             callsign=row["callsign"], city=row["city"] or "", state=row["state"], rx_freq=row["rx_freq"],
             tx_freq=row["tx_freq"], distance_miles=distance, listed_by=row["listed_by"],
             settings={k: (None if v in (None, "") else str(v)) for k, v in row["settings"].items()},
@@ -913,11 +919,11 @@ def search_analog(req: SearchAnalogRequest):
 
     def _add(city: str, state: str, callsign: str, rx: float, tx: float, ctcss: str, region: str,
              from_repeaterbook: bool, lat=None, lon=None, details=None):
-        # Deduplicate by callsign+freq (catches same repeater in DB and RR).
+        # Deduplicate by callsign, frequency and town (catches the same repeater saved twice).
         # Fall back to freq+state when callsign is unknown, so same-frequency
         # repeaters in different states are NOT collapsed into one.
-        if callsign:
-            key: tuple = (callsign.upper(), round(rx, 4))
+        if callsign:  # one callsign can run the same frequency at several sites: the town tells them apart
+            key: tuple = (callsign.upper(), round(rx, 4), state.lower(), city.split(",")[0].strip().lower())
         else:
             key = (round(rx, 4), round(tx, 4), state)
         if key in seen:

@@ -105,3 +105,13 @@ def test_dstar_module_from_radioid_is_used():
 def test_listed_talk_group_is_used_for_p25_and_nxdn():
     assert wavex_repeater_record(row("P25", nac="293", tg="10200"), "x")[0]["tg"] == 10200
     assert wavex_repeater_record(row("NXDN", ran="1", tg="99999"), "x")[0]["tg"] == 1     # out of range: talk group 1
+
+
+def test_one_site_with_two_bands_gets_two_names(client):
+    rows = [{"mode": "DSTAR", "callsign": "W1IXU", "city": "Bristol", "state": "Connecticut", "rx_freq": f, "tx_freq": t,
+             "settings": {"module": m}} for f, t, m in ((145.14, 145.74, "C"), (448.375, 453.375, "B"))]
+    resp, zf = generate(client, firmware="wavex", wavex_project=project(), selected_digital=rows)
+    out = json.loads(zf.read("wavex_project.json"))
+    zone = next(z for z in out["zones"] if z["name"] == "CT D-STAR")
+    assert sorted(out["records"][i]["name"] for i in zone["members"]) == ["W1IXU 145.140", "W1IXU 448.375"]
+    assert sorted(out["records"][i]["x"]["s35"][0] for i in zone["members"]) == [2, 3]   # modules B and C

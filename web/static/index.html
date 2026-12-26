@@ -1983,7 +1983,7 @@
     const CHOICES_KEPT = 5000;
 
     const chosenOr = (map, key, dflt) => map.has(key) ? map.get(key) : !!dflt;
-    const analogKey = r => [r.callsign, r.rx_freq, r.tx_freq, r.ctcss_encode || ''].join('|');
+    const analogKey = r => [r.callsign, r.rx_freq, r.tx_freq, r.ctcss_encode || '', r.state || '', r.county_name || ''].join('|');  // the town: one callsign, several sites
     const tgKnown = id => Object.values(tgData).some(list => list.some(t => t.id === id));
     function noteTg(cb) { const id = parseInt(cb.value, 10); cb.checked ? hotspotChosen.add(id) : hotspotChosen.delete(id); }
     function noteRow(cb) {
