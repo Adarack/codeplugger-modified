@@ -57,6 +57,7 @@ _STATE_ABBREV: dict[str, str] = {
 # Towns whose names are too long to read once cut to fit, and the short form people use.
 SHORT_TOWNS: dict[str, str] = {
     "northampton": "NoHo",
+    "springfield": "Spfld",
 }
 
 

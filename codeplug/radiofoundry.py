@@ -6,6 +6,13 @@ https://radiofoundry.org/docs/spec/qdmr-yaml.html
 The file holds the channels, zones, contacts (talk groups) and RX group lists, and the radio's DMR ID and name.
 Opening it in the editor replaces those tables; the radio's other settings and its DMR ID database stay.
 
+RadioFoundry plays a group call only for the channel's own talk group, its RX group list, an all call or a reply,
+unless Monitor is held or "hear all" is latched (core/dmr/call/dmr_call.c group_listened). So each repeater's
+channels get one list with all of that repeater's talk groups, and each hotspot zone one with its own: on any of them
+the radio hears every talk group the repeater carries on that time slot. Repeaters with the same talk groups share a
+list. (WaveX plays every group when a channel has no list, and Baofeng's firmware with GroupCall Match off ignores
+them, so the other exports don't need lists.)
+
 Other digital modes go in the editor's own `radioFoundry` block, which qdmr reads past
 (qdmr-yaml.md 3.7): a P25 or NXDN hotspot channel is a DMR channel element with a block naming its mode. On P25 and
 NXDN a reflector is reached by its talk group, the channel's contact. RadioFoundry's DM-32UV build has P25 and NXDN
@@ -127,7 +134,7 @@ def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflecto
         kind = "PrivateCall" if c.call_type == "Private Call" else "GroupCall"
         by_name[c.name] = add_contact(c.name, c.dmr_id, kind)
 
-    # RX group lists
+    # RX group lists: the codeplug's own, then one for each repeater (and each hotspot zone), shared when the same
     list_ids, list_lines, list_by_name, left_lists = _Ids("grp"), [], {}, 0
     for g in codeplug.rx_groups:
         if len(list_lines) >= GROUP_LISTS:
@@ -145,6 +152,37 @@ def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflecto
     loose = [ch.name for ch in codeplug.channels if ch.name not in zoned]
     if loose:
         zones.append(("Other", loose))
+
+    # A channel's station: its zone (one per repeater, or a hotspot zone) and frequencies, from its first zone
+    groups_called = set(by_group.values())
+    station_of: dict[str, tuple] = {}
+    stations: dict[tuple, list[str]] = {}
+    for zone_name, names in zones[:ZONES]:        # (zones past the radio's are left out below)
+        for n in names:
+            ch = by_ch.get(n)
+            if (ch is None or n in station_of or ch.channel_type != "Digital" or list_by_name.get(ch.rx_group)):
+                continue
+            key = (zone_name, round(ch.rx_freq, 5), round(ch.tx_freq, 5), int(ch.color_code))
+            station_of[n] = key
+            cid = by_name.get(ch.tx_contact)
+            if cid in groups_called and cid not in stations.setdefault(key, []):
+                stations[key].append(cid)
+    auto_list: dict[tuple, str] = {}
+    same: dict[frozenset, str] = {}
+    cut_lists = 0
+    for key, members in stations.items():
+        if len(members) < 2:            # one talk group: the channel's own is heard anyway
+            continue
+        if len(members) > GROUP_LIST_CONTACTS:
+            cut_lists += 1
+            members = members[:GROUP_LIST_CONTACTS]
+        if (gid := same.get(frozenset(members))) is None:   # the same talk groups in any order: one list
+            if len(list_lines) >= GROUP_LISTS:
+                left_lists += 1
+                continue
+            gid = same[frozenset(members)] = list_ids.next()
+            list_lines.append(f"  - {{id: {gid}, name: {_q(_name(key[0]))}, contacts: [{', '.join(members)}]}}")
+        auto_list[key] = gid
 
     ch_ids, ch_lines, ch_index, left_channels = _Ids("ch"), [], {}, 0
     counts = {"DMR": 0, "FM": 0}
@@ -164,7 +202,7 @@ def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflecto
                   f"      rxOnly: false\n      vox: off\n")
         if ch.channel_type == "Digital":
             contact = by_name.get(ch.tx_contact)
-            group = list_by_name.get(ch.rx_group)
+            group = list_by_name.get(ch.rx_group) or auto_list.get(station_of.get(ch.name))
             ch_lines.append("  - dmr:\n" + common
                             + f"      admit: Always\n      colorCode: {int(ch.color_code)}\n"
                             + f"      timeSlot: TS{2 if ch.timeslot == 2 else 1}\n"
@@ -226,9 +264,17 @@ def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflecto
 
     if left_contacts:
         notes.append(f"{left_contacts} talk groups left out: RadioFoundry holds {CONTACTS} contacts.")
+    if list_lines:
+        notes.append(f"RX group lists: {len(list_lines)}, one for each repeater (and hotspot zone) with its talk "
+                     "groups, shared by repeaters with the same ones. On any of a repeater's channels the radio "
+                     "plays every one of them on that time slot; RadioFoundry plays only a channel's own talk group "
+                     "and its list (hold Monitor to hear all).")
     if left_lists:
         notes.append(f"{left_lists} RX group lists left out: RadioFoundry holds {GROUP_LISTS}; their channels "
                      "hear only their own talk group.")
+    if cut_lists:
+        notes.append(f"{cut_lists} RX group lists kept only their first {GROUP_LIST_CONTACTS} talk groups: the "
+                     "others are heard only on their own channels.")
     if left_channels:
         notes.append(f"{left_channels} channels left out: RadioFoundry holds {CHANNELS}.")
     if left_zones:
