@@ -1789,18 +1789,21 @@ def generate(req: GenerateRequest):
     if devices:
         bm_index = brandmeister.build_repeater_index(devices)
 
-    # Enrich BM-verified repeaters that RadioID returned with no talkgroup data.
-    # GET /v2/device/{id}/talkgroup/ returns the static TG config the sysop entered.
+    # A BrandMeister repeater's static talkgroups come from BrandMeister's own device settings, ahead of RadioID's
+    # list, which is entered by hand and often old. RadioID's list stays when BrandMeister has none or can't be read.
+    # NEDECN repeaters keep NEDECN's own pages. GET /v2/device/{id}/talkgroup/ is the static config the sysop set.
     unasked: list[str] = []   # after a failure, the rest aren't asked: BrandMeister is likely down for them too
     bm_failed = False
     if bm_index:
         for rep in repeaters:
-            if rep.talkgroups:
-                continue  # RadioID already gave us TG data — keep it
+            if rep.nedecn == "listed":
+                continue  # NEDECN's own pages give its talkgroups
+            bm_records = brandmeister.devices_for(rep.callsign, rep.rx_freq, bm_index)
+            if not bm_records:
+                continue
             if bm_failed:
                 unasked.append(rep.callsign)
                 continue
-            bm_records = brandmeister.get_repeater_records(rep.callsign, bm_index)
             for bm_dev in bm_records:
                 dev_id = bm_dev.get("id")
                 if not dev_id:
@@ -1808,21 +1811,23 @@ def generate(req: GenerateRequest):
                 try:
                     raw_tgs = brandmeister.get_device_talkgroups(dev_id, bm_key)
                 except (httpx.HTTPError, ValueError) as e:
+                    kept = "It keeps RadioID's talkgroups." if rep.talkgroups else "Its channels have no talkgroups."
                     problems.append(f"{rep.callsign}'s BrandMeister talkgroups couldn't be read: "
-                                    f"{fetchers.explain('BrandMeister', e)} Its channels have no talkgroups.")
+                                    f"{fetchers.explain('BrandMeister', e)} {kept}")
                     bm_failed = True
                     break
                 raw_tgs = [t for t in raw_tgs if isinstance(t, dict)] if isinstance(raw_tgs, list) else []
-                if raw_tgs:
-                    rep.talkgroups = [
-                        Talkgroup(
-                            id=int(entry["talkgroup"]),
-                            timeslot=int(entry.get("slot", 2)),
-                            description=bm_talkgroups.get(int(entry["talkgroup"]), ""),
-                        )
-                        for entry in raw_tgs
-                        if entry.get("talkgroup")
-                    ]
+                found = []
+                for entry in raw_tgs:
+                    try:
+                        number, slot = int(entry.get("talkgroup") or 0), int(entry.get("slot") or 2)
+                    except (TypeError, ValueError):
+                        continue
+                    if number > 0:
+                        found.append(Talkgroup(id=number, timeslot=slot if slot in (1, 2) else 2,
+                                               description=bm_talkgroups.get(number, "")))
+                if found:
+                    rep.talkgroups = found
                     break  # use first device record that has TG data
 
     # Build request
@@ -1854,8 +1859,9 @@ def generate(req: GenerateRequest):
     builder = CodeplugBuilder(cp_req, bm_talkgroups=bm_talkgroups, dvref_names=dvref_names)
     codeplug = builder.build(repeaters)
     if unasked:
-        problems.append(f"{len(unasked)} more repeaters without talkgroups weren't asked after that "
-                        f"({', '.join(unasked[:8])}{'…' if len(unasked) > 8 else ''}).")
+        problems.append(f"{len(unasked)} more BrandMeister repeaters weren't asked after that, so they keep "
+                        f"RadioID's talkgroups where it had them ({', '.join(unasked[:8])}"
+                        f"{'…' if len(unasked) > 8 else ''}).")
     codeplug.notes += problems
 
     # --- Reorganize hotspot into per-category zones ---

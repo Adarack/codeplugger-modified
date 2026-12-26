@@ -377,3 +377,50 @@ def test_a_failed_request_is_named(site, monkeypatch):
     message = download()[0]
     assert message["error"] and message["text"] == ("DVRef has nothing at /api/v2/p25/reflectors/ (HTTP 404): it may "
                                                     "have moved or been switched off. Nothing was changed.")
+
+
+def _more_networks(monkeypatch, *extra):
+    monkeypatch.setitem(globals(), "NETWORKS", NETWORKS + [
+        {"network": name, "slug": slug, "url": "", "sponsor": None, "talkgroups": []} for name, slug in extra])
+
+
+def test_a_network_without_a_talkgroup_page_is_skipped(site, monkeypatch):
+    """DVRef answered 404 for ipsc2-dl-hotspot's talkgroups on 2026-12-26: that network is skipped, the rest saved."""
+    _more_networks(monkeypatch, ("IPSC2-DL-HOTSPOT", "ipsc2-dl-hotspot"), ("Zed Net", "zed"))
+
+    def answer(request, before=site.answer):
+        if request.url.path == "/api/v2/dmr/networks/zed/talkgroups/":
+            return httpx.Response(200, json={"talkgroups": [{"tg": 55, "name": "Zed"}]})
+        return before(request)  # ipsc2-dl-hotspot: 404
+    site.answer = staticmethod(answer)
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    message = download()[0]
+    assert not message["error"], message
+    assert "talkgroups of 3 networks downloaded now. Saved: 4 talkgroups of 3 networks" in message["text"]
+    assert ("DVRef has no talkgroup page for 1 network it lists (IPSC2-DL-HOTSPOT), so it was skipped."
+            in message["text"])
+    assert message["text"].endswith("Everything is saved; DVRef can be downloaded again in a day.")
+    conn = repeater_db.get_connection()
+    try:
+        assert "ipsc2-dl-hotspot" in repeater_db.dvref_round(conn)  # not asked again this round
+    finally:
+        conn.close()
+
+
+def test_a_network_that_fails_otherwise_keeps_what_was_downloaded(site, monkeypatch):
+    _more_networks(monkeypatch, ("Aaa Net", "aaa"), ("Zed Net", "zed"))
+
+    def answer(request, before=site.answer):
+        if request.url.path == "/api/v2/dmr/networks/aaa/talkgroups/":
+            return httpx.Response(200, json={"talkgroups": [{"tg": 11, "name": "Aaa"}]})
+        if request.url.path == "/api/v2/dmr/networks/club/talkgroups/":
+            return httpx.Response(503)
+        return before(request)
+    site.answer = staticmethod(answer)
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    message = download()[0]
+    assert not message["error"], message
+    assert "talkgroups of 1 network downloaded now. Saved: 3 talkgroups of 2 networks" in message["text"]
+    assert "Talkgroups stopped at Some Club Net: DVRef answered with HTTP 503. 2 networks left; the download can go on" \
+        in message["text"]
+    assert not any(r.url.path == "/api/v2/dmr/networks/zed/talkgroups/" for r in site.seen)

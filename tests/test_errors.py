@@ -136,3 +136,80 @@ def test_unknown_service_and_state_are_named(isolated):
     assert r.status_code == 404 and r.json()["detail"].startswith("'wpsd' isn't a download this app has. Downloads: ")
     r = client.put("/api/fetch/repeaterbook", json={"states": ["Atlantis"]})
     assert r.json()["detail"] == "Not a state or province this app knows: Atlantis."
+
+
+def _pick(*reps):
+    """The generate request with these repeaters selected, as the page names them."""
+    return {**GENERATE, "locations": [{"city": "", "state": "Illinois"}], "selected_repeaters": [
+        f"{r.callsign}:{r.rx_freq:.5f}:{r.tx_freq:.5f}:{r.color_code}:{r.state}:{r.city}" for r in reps]}
+
+
+def _bm_site(monkeypatch, devices, answers):
+    monkeypatch.setattr(brandmeister, "_load_api_key", lambda: "")
+    monkeypatch.setattr(brandmeister, "get_all_talkgroups", lambda *a, **k: {31093: "PVRA"})
+    monkeypatch.setattr(brandmeister, "get_all_devices", lambda *a, **k: devices)
+    asked = []
+
+    def device_talkgroups(dev_id, key="", **k):
+        asked.append(dev_id)
+        return answers[dev_id]
+    monkeypatch.setattr(brandmeister, "get_device_talkgroups", device_talkgroups)
+    return asked
+
+
+def test_brandmeister_talkgroups_come_before_radioids(isolated, monkeypatch):
+    """AA1HD Vernon 440.8625: RadioID's old list (1, 3) is replaced by BrandMeister's own settings. W1HDN's other
+    repeater, on another frequency, isn't BrandMeister's device, so it keeps RadioID's list."""
+    from codeplug.models import Talkgroup
+    old = [Talkgroup(id=1, timeslot=1, description=""), Talkgroup(id=3, timeslot=1, description="")]
+    vernon = Repeater(callsign="AA1HD", city="Vernon", state="Illinois", country="United States", rx_freq=440.8625,
+                      offset=5.0, color_code=1, network="PVRA", status="on-air", talkgroups=list(old))
+    other = Repeater(callsign="AA1HD", city="Somewhere", state="Illinois", country="United States", rx_freq=442.0,
+                     offset=5.0, color_code=1, network="Brandmeister", status="on-air", talkgroups=list(old))
+    devices = [{"id": 310949, "callsign": "AA1HD", "tx": "440.8625", "rx": "445.8625"}]
+    asked = _bm_site(monkeypatch, devices, {310949: [{"talkgroup": 31093, "slot": 2}, {"talkgroup": 3100, "slot": 1},
+                                                     {"talkgroup": "x"}, {"talkgroup": 9, "slot": 7}]})
+    seen = {}
+    real_build = __import__("codeplug.builder", fromlist=["CodeplugBuilder"]).CodeplugBuilder.build
+
+    def build(self, reps):
+        seen.update({r.rx_freq: [(t.id, t.timeslot) for t in r.talkgroups] for r in reps})
+        return real_build(self, reps)
+    monkeypatch.setattr("codeplug.builder.CodeplugBuilder.build", build)
+    with patch("web.app._repeaters_in", return_value=[vernon, other]):
+        r = client.post("/api/generate", json=_pick(vernon, other))
+    assert r.status_code == 200, r.text
+    assert asked == [310949]
+    assert seen[440.8625] == [(31093, 2), (3100, 1), (9, 2)]
+    assert seen[442.0] == [(1, 1), (3, 1)]
+
+
+def test_radioids_talkgroups_stay_when_brandmeister_has_none_or_fails(isolated, monkeypatch):
+    from codeplug.models import Talkgroup
+    old = [Talkgroup(id=1, timeslot=1, description="")]
+    a = Repeater(callsign="W1AAA", city="A", state="Illinois", country="United States", rx_freq=441.0,
+                 offset=5.0, color_code=1, network="BrandMeister", status="on-air", talkgroups=list(old))
+    b = Repeater(callsign="W1BBB", city="B", state="Illinois", country="United States", rx_freq=442.0,
+                 offset=5.0, color_code=1, network="BrandMeister", status="on-air", talkgroups=list(old))
+    c = Repeater(callsign="W1CCC", city="C", state="Illinois", country="United States", rx_freq=443.0,
+                 offset=5.0, color_code=1, network="BrandMeister", status="on-air", talkgroups=list(old))
+    devices = [{"id": 1, "callsign": "W1AAA", "tx": "441.0"}, {"id": 2, "callsign": "W1BBB", "tx": "442.0"},
+               {"id": 3, "callsign": "W1CCC", "tx": "443.0"}]
+
+    def down():
+        req = httpx.Request("GET", "https://api.brandmeister.network/v2/device/2/talkgroup/")
+        raise httpx.HTTPStatusError("x", request=req, response=httpx.Response(503, request=req))
+    answers = {1: []}
+    asked = _bm_site(monkeypatch, devices, answers)
+    monkeypatch.setattr(brandmeister, "get_device_talkgroups",
+                        lambda d, k="", **kw: (asked.append(d), down() if d == 2 else answers[d])[1])
+    with patch("web.app._repeaters_in", return_value=[a, b, c]):
+        r = client.post("/api/generate", json=_pick(a, b, c))
+    assert r.status_code == 200, r.text
+    assert asked == [1, 2]
+    assert json.loads(r.headers["X-Codeplug-Problems"]) == [
+        "W1BBB's BrandMeister talkgroups couldn't be read: BrandMeister had a problem on its side (HTTP 503) for "
+        "/v2/device/2/talkgroup/. Try again later. It keeps RadioID's talkgroups.",
+        "1 more BrandMeister repeaters weren't asked after that, so they keep RadioID's talkgroups where it had them "
+        "(W1CCC)."]
+    assert [t.id for t in a.talkgroups] == [1] and [t.id for t in c.talkgroups] == [1]

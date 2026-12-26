@@ -11,6 +11,7 @@ Use --refresh-bm to force a fresh download.
 
 import json
 import pathlib
+import time
 import httpx
 
 from . import keys
@@ -20,6 +21,10 @@ _TIMEOUT = 20.0
 _USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified)"
 _DEVICES_CACHE  = pathlib.Path.home() / ".config" / "dmr-codeplug-bm-devices.json"
 _TALKGROUPS_CACHE = pathlib.Path.home() / ".config" / "dmr-codeplug-bm-talkgroups.json"
+_DEVICE_TGS_CACHE = pathlib.Path.home() / ".config" / "dmr-codeplug-bm-device-talkgroups.json"
+DEVICE_TGS_MAX_AGE = 24 * 3600   # a repeater's static talkgroups are asked again at most once a day
+_DEVICE_GAP = 0.5                # seconds between live device requests, to go easy on BrandMeister
+_last_device_request = float("-inf")
 
 # BM device status values
 STATUS_LINKED = 3   # Both Slots Linked — active repeater
@@ -143,19 +148,79 @@ def tg_name(tg_id: int, catalog: dict[int, str]) -> str:
 # Per-device static talkgroup configuration
 # ---------------------------------------------------------------------------
 
-def get_device_talkgroups(device_id: int, api_key: str = "") -> list[dict]:
+def _freq(value) -> float | None:
+    try:
+        return round(float(str(value).strip()), 4)
+    except (TypeError, ValueError):
+        return None
+
+
+def devices_for(callsign: str, rx_freq: float, index: dict[str, list[dict]]) -> list[dict]:
+    """
+    The BrandMeister devices that are this repeater: same callsign, and the device's output frequency is the
+    repeater's. One callsign can run several repeaters, so a device on another frequency isn't this one. A device
+    without a readable frequency matches by callsign alone.
+    """
+    want = round(rx_freq, 4)
+    found = []
+    for d in get_repeater_records(callsign, index):
+        tx = _freq(d.get("tx"))
+        if tx is None or abs(tx - want) < 0.0006:
+            found.append(d)
+    return found
+
+
+def _read_device_cache() -> dict:
+    if not _DEVICE_TGS_CACHE.exists():
+        return {}
+    try:
+        found = json.loads(_DEVICE_TGS_CACHE.read_text())
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError) as e:
+        print(f"[brandmeister] The saved device talkgroups {_DEVICE_TGS_CACHE} can't be read "
+              f"({type(e).__name__}: {e}); they will be asked again.")
+        return {}
+
+
+def _save_device_cache(cache: dict) -> None:
+    try:
+        _DEVICE_TGS_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        _DEVICE_TGS_CACHE.write_text(json.dumps(cache))
+    except OSError as e:
+        print(f"[brandmeister] The device talkgroups couldn't be saved to {_DEVICE_TGS_CACHE} "
+              f"({type(e).__name__}: {e}); they will be asked again next time.")
+
+
+def get_device_talkgroups(device_id: int, api_key: str = "", max_age: float = DEVICE_TGS_MAX_AGE) -> list[dict]:
     """
     Fetch the static talkgroup configuration for a specific BM device.
 
     Returns list of {talkgroup: int, slot: int, repeaterid: int}; [] when BrandMeister has no such device.
     Other failures raise (httpx.HTTPError, ValueError), so the caller can say what went wrong.
+    An answer is kept for a day, so making codeplugs again doesn't ask BrandMeister again.
 
     Endpoint: GET /v2/device/{id}/talkgroup/
     """
+    global _last_device_request
+    cache = _read_device_cache()
+    saved = cache.get(str(device_id))
+    if isinstance(saved, dict) and time.time() - saved.get("at", 0) < max_age and isinstance(saved.get("tgs"), list):
+        return saved["tgs"]
     api_key = api_key or _load_api_key()
-    with httpx.Client(timeout=_TIMEOUT) as client:
-        resp = client.get(f"{BM_API_BASE}/device/{device_id}/talkgroup/", headers=_headers(api_key))
+    if (wait := _last_device_request + _DEVICE_GAP - time.monotonic()) > 0:
+        time.sleep(wait)
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as client:
+            resp = client.get(f"{BM_API_BASE}/device/{device_id}/talkgroup/", headers=_headers(api_key))
+    finally:
+        _last_device_request = time.monotonic()
     if resp.status_code == 404:
-        return []
-    resp.raise_for_status()
-    return resp.json() or []
+        tgs = []
+    else:
+        resp.raise_for_status()
+        tgs = resp.json() or []
+        if not isinstance(tgs, list):
+            raise ValueError(f"BrandMeister's talkgroups for device {device_id} aren't a list")
+    cache[str(device_id)] = {"at": time.time(), "tgs": tgs}
+    _save_device_cache(cache)
+    return tgs
