@@ -880,6 +880,8 @@
             Results are deleted after 24 hours. This app makes at most 10 requests in 24 hours, 15 seconds apart, and only one
             for each state, even if it fails. If RepeaterBook asks for a short pause, the app waits and tries again by itself.
             Without a token, upload a RepeaterBook CSV below.</p>
+          <label class="mt-1"><input type="checkbox" id="refreshAnalog" onchange="saveSettings({ refresh_analog: this.checked })">
+            When I open this page after the analog repeaters were deleted, download them again (with my token, for my states)</label>
         </div>
 
         <div class="source" data-service="brandmeister">
@@ -1164,6 +1166,10 @@
             <span class="summary-value pending" id="sumModes">—</span>
           </div>
 
+          <div class="summary-row" id="sumLastRow">
+            <span class="summary-label">Last codeplug</span>
+            <span class="summary-value" id="sumLast">—</span>
+          </div>
           <div class="estimate">
             <span>Estimated size</span>
             <span><strong id="sumChannels">0</strong> ch · <strong id="sumZones">0</strong> zones</span>
@@ -1197,6 +1203,7 @@
           </button>
           <div id="genError" class="error hidden"></div>
           <div id="staleNotice" class="notice hidden" role="status"></div>
+          <div id="compareBox" class="hidden" role="status" style="margin-top:.6rem"></div>
         </div>
       <div class="next-steps">
         <h3>After downloading</h3>
@@ -1329,6 +1336,7 @@
       saveSettings({ firmware: qs('#firmware').value });
     }
     function showFirmware() {
+      loadLastCodeplug();
       const fw = qs('#firmware').value, wavex = fw === 'wavex', rf = fw === 'radiofoundry';
       qs('#firmwareNote').classList.toggle('hidden', !wavex);
       qs('#radiofoundryNote').classList.toggle('hidden', !rf);
@@ -1453,12 +1461,13 @@
       qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
       qs('#firmware').value = ['wavex', 'radiofoundry'].includes(saved.firmware) ? saved.firmware : 'factory';
       qs('#keepCopy').checked = saved.keep_copy !== false;
+      qs('#refreshAnalog').checked = saved.refresh_analog === true;
       restoreSelections(saved.selections || {});
       showFirmware();
       const states = Array.isArray(saved.states) ? saved.states : [];
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
-      if (savedStates.length) searchAgain();  // the lists in step 5 are back, with your saved ticks
+      if (savedStates.length) searchAgain().then(refreshAnalogOnVisit);  // the lists in step 5 are back, with your saved ticks
       if (Number.isInteger(saved.nxdn_id) && !qs('#nxdnId').value) qs('#nxdnId').value = saved.nxdn_id;
       if (Number.isInteger(saved.dmr_id) && !qs('#dmrId').value) {
         qs('#dmrId').value = saved.dmr_id;
@@ -2320,6 +2329,14 @@
       box.classList.toggle('hidden', !parts.length);
       updateSummary();
     }
+    // Ticked in "Data downloads": on a visit, deleted analog repeaters are downloaded again, once, with the user's token
+    async function refreshAnalogOnVisit() {
+      if (!qs('#refreshAnalog').checked || !analogExpired.length || qs('#exportMode').value === 'digital') return;
+      await keysReady;
+      const fetchButton = qs('.source[data-service="repeaterbook"] [data-act="fetch"]');
+      if (fetchButton.disabled) return;   // no token saved: the notice in step 5 stays
+      await downloadAnalogAgain(qs('#analogExpiry button') || fetchButton);
+    }
     async function downloadAnalogAgain(button) {
       const fetchButton = qs('.source[data-service="repeaterbook"] [data-act="fetch"]');
       if (fetchButton.disabled) { setError('analogError', fetchButton.title || 'Save your RepeaterBook token in "Data downloads" first.'); return; }
@@ -2629,6 +2646,34 @@
     // -------------------------------------------------------------------------
     // Generate
     // -------------------------------------------------------------------------
+    // What the last codeplug for this firmware held, and how a new one differs: a big drop is flagged before it reaches
+    // the radio (expired RepeaterBook data, a search that found nothing).
+    const COUNT_LABELS = { zones: 'zones', dmr: 'DMR', fm: 'FM', nxdn: 'NXDN', p25: 'P25', ysf: 'YSF', m17: 'M17', contacts: 'contacts' };
+    const when = t => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    async function loadLastCodeplug() {
+      let last = null;
+      try { last = (await api(`/api/codeplug-history/last?firmware=${encodeURIComponent(qs('#firmware').value)}`)).last; } catch { }
+      const channels = last ? ['dmr', 'fm', 'nxdn', 'p25', 'ysf', 'm17'].filter(k => last[k]).map(k => `${last[k]} ${COUNT_LABELS[k]}`) : [];
+      qs('#sumLast').textContent = last ? `${when(last.at)}: ${last.zones} zones · ${channels.join(', ') || 'no channels'}` : 'none yet for this firmware';
+    }
+    function showComparison(header) {
+      const box = qs('#compareBox');
+      let d = null;
+      try { d = header ? JSON.parse(header) : null; } catch { }
+      if (!d) { box.classList.add('hidden'); return; }
+      const changes = Object.entries(d.changes || {}).map(([k, [b, a]]) =>
+        `${COUNT_LABELS[k] || k} ${b} → ${a} (${a > b ? '+' : ''}${a - b})`);
+      const names = (list, more) => escapeHtml(list.join(', ')) + (more ? ` and ${more} more` : '');
+      const parts = [];
+      if (d.warnings && d.warnings.length)
+        parts.push(`<div class="blockers"><strong>Check this codeplug before writing it to the radio</strong><ul>${d.warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul></div>`);
+      parts.push(`<p class="muted" style="margin:.4rem 0 0">Compared with your last codeplug for this firmware (${escapeHtml(when(d.previous_at))}): ${changes.length ? escapeHtml(changes.join(', ')) : 'the same counts'}.</p>`);
+      if ((d.zones_gone || []).length) parts.push(`<p class="muted" style="margin:.2rem 0 0">Zones gone: ${names(d.zones_gone, d.more_gone)}.</p>`);
+      if ((d.zones_added || []).length) parts.push(`<p class="muted" style="margin:.2rem 0 0">New zones: ${names(d.zones_added, d.more_added)}.</p>`);
+      box.innerHTML = parts.join('');
+      box.classList.remove('hidden');
+    }
+
     async function generateCodeplug() {
       clearError('genError');
 
@@ -2706,6 +2751,8 @@
         const keptError = resp.headers.get('X-Kept-Error');
         if (keptError) setError('genError', `Downloaded, but not kept in My files: ${keptError}`);
         if (resp.headers.get('X-Kept-File')) loadFiles().catch(() => {});
+        showComparison(resp.headers.get('X-Codeplug-Changes'));
+        loadLastCodeplug();
         setTimeout(() => { idle(qs('#btnGenerate'), 'Generate & download'); updateSummary(); }, 3000);
       } catch (e) {
         setError('genError', e || 'Generation failed');
@@ -2862,7 +2909,7 @@
     loadMe().catch(() => {});
     loadLists().catch(() => listMessage('Could not read the saved lists.', true));
     loadFiles().catch(() => fileMessage('Could not read your files.', true));
-    api('/api/keys').then(showKeys).then(loadPauses).catch(() => {});
+    const keysReady = api('/api/keys').then(showKeys).then(loadPauses).catch(() => {});
     // The lists and files sections stay as they were left: open or closed.
     [['#listsDetails', 'listsOpen'], ['#filesDetails', 'filesOpen']].forEach(([sel, key]) => {
       const box = qs(sel);

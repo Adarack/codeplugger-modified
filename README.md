@@ -258,6 +258,16 @@ most 100 files and 500 MB; deleting an account deletes its files. They are kept 
 so back up that folder with it. The app checks a `.data` file (the DM-32UV's size and firmware tag) and shows its channel
 count, but can't change it: the format is only partly known.
 
+**Compared with the last codeplug.** The app keeps a short summary of each codeplug it makes (zone names and counts of
+zones, channels by mode and contacts, not the file), the last 20 for each firmware. After a download it shows what changed
+since the last one for the same firmware, and warns when a count fell by a quarter or more or went to none, so a codeplug
+missing its analog zones (RepeaterBook's data deleted after 24 hours) or its DMR repeaters is noticed before it is
+written to the radio. Step 8 shows what the last one held.
+
+**Download RepeaterBook again on a visit.** Under the RepeaterBook token, tick *When I open this page after the analog
+repeaters were deleted, download them again*: on your next visit, if your states' analog repeaters were deleted, the app
+downloads them once with your token, within the usual 10 requests a day.
+
 **RepeaterBook approves apps, not just people.** Approval covers one app only, so approval of CodePlugger Modified does not
 cover the original CODEPLUGGER or your own modified copy. To use the download button, create your own token for this app under
 [API Apps and Tokens](https://www.repeaterbook.com/user/api_apps.php), and don't share it. If this app is not listed there yet,

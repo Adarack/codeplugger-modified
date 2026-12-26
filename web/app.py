@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, dmr_networks, fetchers, keys, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, fetchers, history, keys, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
@@ -122,6 +122,7 @@ class Settings(BaseModel):
     name_length: Optional[int] = Field(default=None, ge=8, le=16)
     firmware: Optional[Literal["factory", "wavex", "radiofoundry"]] = None  # which programming software the export is for
     keep_copy: Optional[bool] = None  # keep each generated codeplug in My files
+    refresh_analog: Optional[bool] = None  # on a visit, download RepeaterBook's analog repeaters again once deleted
     # Everything picked on the page (networks, repeaters, talkgroups, reflectors, options), restored on the next
     # visit. The page's own shape; the server only keeps it, within a size limit.
     selections: Optional[dict] = None
@@ -545,6 +546,16 @@ def network_talkgroups():
             for net, info in dmr_networks.NETWORKS.items()}
 
 
+@app.get("/api/codeplug-history/last")
+def last_codeplug(firmware: Literal["factory", "wavex", "radiofoundry"] = "factory"):
+    """What the last codeplug for this firmware held, or null."""
+    conn = repeater_db.get_connection()
+    try:
+        return {"last": history.last(conn, users.user_id(), firmware)}
+    finally:
+        conn.close()
+
+
 @app.get("/api/settings")
 def read_settings():
     conn = repeater_db.get_connection()
@@ -556,6 +567,7 @@ def read_settings():
             "origin": saved.get("origin", ""), "max_miles": saved.get("max_miles", 0),
             "hide_unknown": saved.get("hide_unknown", True), "name_length": saved.get("name_length", 12),
             "firmware": saved.get("firmware", "factory"), "keep_copy": saved.get("keep_copy", True),
+            "refresh_analog": saved.get("refresh_analog", False),
             "selections": saved.get("selections") or {}}
 
 
@@ -1772,6 +1784,15 @@ def generate(req: GenerateRequest):
     safe_callsign += {"wavex": "_WaveX", "radiofoundry": "_RadioFoundry"}.get(req.firmware, "") + now.strftime("_%Y-%m-%d_%H%M")
     filename = f"codeplug_{safe_callsign}.zip"
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+
+    # Compared with the last codeplug for this firmware: big drops are flagged on the page
+    conn = repeater_db.get_connection()
+    try:
+        diff = history.record(conn, users.user_id(), req.firmware, history.summarize(codeplug, _chosen_reflectors(req.reflectors)))
+    finally:
+        conn.close()
+    if diff is not None:
+        headers["X-Codeplug-Changes"] = json.dumps(diff, ensure_ascii=True, separators=(",", ":"))
 
     if req.keep_copy:  # in My files too; the download goes ahead even when there is no room
         digital = sum(ch.channel_type == "Digital" for ch in codeplug.channels)
