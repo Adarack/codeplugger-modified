@@ -19,6 +19,7 @@ import io
 import json
 import unicodedata
 import zipfile
+from collections import Counter
 from .models import Channel, Codeplug, Contact, RXGroup, Zone
 
 
@@ -837,6 +838,7 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
     unsure: list[str] = []
     for (st, mode), rows in sorted(by_zone.items()):
         label = WAVEX_REPEATER_MODES[mode][1]
+        names_used = Counter((r["callsign"], str(r.get("city") or "").strip()) for r in rows)
         for page, start in enumerate(range(0, len(rows), 64)):
             zone_name = f"{st} {label}" + (str(page + 1) if page else "")
             if len(out_zones) >= WAVEX_ZONES:
@@ -847,7 +849,10 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                 if len(records) >= WAVEX_CHANNELS or places >= WAVEX_MEMBERS:
                     break
                 town = str(row.get("city") or "").strip()
-                rec, why = wavex_repeater_record(row, f"{row['callsign']} {town}".strip(), power)
+                # one repeater site often has several (a 2 m and a 70 cm module): the frequency tells them apart
+                name = (f"{row['callsign']} {row['rx_freq']:.3f}" if names_used[(row["callsign"], town)] > 1
+                        else f"{row['callsign']} {town}".strip())
+                rec, why = wavex_repeater_record(row, name, power)
                 if rec is None:
                     unsure.append(f"{row['callsign']} ({label}) left out: {why}")
                     continue
