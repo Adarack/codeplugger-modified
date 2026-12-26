@@ -127,15 +127,25 @@ def read(url: str, token: str) -> dict:
                 if r.status_code in (401, 403):
                     raise WpsdError("The hotspot refused the token. Make a new one in the WPSD dashboard and save it.")
                 if r.status_code == 404:
-                    raise WpsdError("That address has no WPSD API. Is it the hotspot, and is WPSD up to date?")
+                    raise WpsdError(f"That address has no WPSD API ({path} wasn't found). Is it the hotspot, and is "
+                                    "WPSD up to date?")
+                if r.status_code >= 500:
+                    raise WpsdError(f"The hotspot had a problem answering {path} (HTTP {r.status_code}). "
+                                    "Check that WPSD is running, then try again.")
                 if r.status_code != 200:
-                    raise WpsdError(f"The hotspot answered {r.status_code}.")
+                    raise WpsdError(f"The hotspot answered HTTP {r.status_code} for {path}.")
                 try:
                     answers[name] = r.json()
                 except ValueError:
-                    raise WpsdError("That doesn't look like a WPSD hotspot's API.")
+                    raise WpsdError(f"That doesn't look like a WPSD hotspot's API: {path} didn't send JSON.")
     except httpx.TimeoutException:
         raise WpsdError("The hotspot didn't answer in time. The server must be able to reach it on your network.")
-    except httpx.HTTPError:
-        raise WpsdError("The server couldn't connect to the hotspot. It must be on a network the server can reach.")
-    return parse(answers["modes"], answers["mmdvmhost"], answers["dmrgateway"])
+    except httpx.HTTPError as e:
+        from .fetchers import _connect_reason
+        raise WpsdError(f"The server couldn't connect to the hotspot: {_connect_reason(e)}. "
+                        "It must be on a network the server can reach.")
+    try:
+        return parse(answers["modes"], answers["mmdvmhost"], answers["dmrgateway"])
+    except (KeyError, TypeError, AttributeError, ValueError) as e:
+        raise WpsdError(f"The hotspot's settings are in a layout this app doesn't expect ({type(e).__name__}: {e}). "
+                        "Is WPSD up to date?")

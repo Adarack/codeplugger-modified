@@ -124,7 +124,8 @@ def download(sleep=time.sleep, progress=lambda done, total, text, wait=0.0: None
         try:
             sheet = parse_sheet(_get(client, SHEET_URL))
         except httpx.HTTPError as e:
-            raise NedecnError(f"Could not read NEDECN's repeater sheet ({e.__class__.__name__}). Try again later.")
+            from .fetchers import explain
+            raise NedecnError(f"Could not read NEDECN's repeater sheet. {explain('Google Sheets', e)}")
         pages: dict[str, list[dict]] = {}
         urls = list(dict.fromkeys(r["page"] for r in sheet if r["page"]))
         for i, url in enumerate(urls):

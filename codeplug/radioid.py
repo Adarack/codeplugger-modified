@@ -52,7 +52,7 @@ def _load_repeaters(path: pathlib.Path) -> list[dict]:
     if isinstance(data, dict):
         data = next((v for v in data.values() if isinstance(v, list)), None)
     if not data or not isinstance(data[0], dict) or "callsign" not in data[0]:
-        raise ValueError("not a repeater list")
+        raise ValueError(f"{path.name.removesuffix('.part')} isn't a repeater list (no records with a callsign)")
     return data
 
 
@@ -60,7 +60,8 @@ def _read_users(path: pathlib.Path) -> Iterator[dict]:
     with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
         reader = csv.DictReader(f, restval="")
         if not _USER_COLUMNS <= set(reader.fieldnames or []):
-            raise ValueError("not a user list")
+            raise ValueError(f"{path.name.removesuffix('.part')} isn't a user list (it lacks the columns "
+                             f"{', '.join(sorted(_USER_COLUMNS - set(reader.fieldnames or [])))})")
         yield from reader
 
 
@@ -85,12 +86,13 @@ def _file(name: str) -> pathlib.Path:
                 for chunk in resp.iter_bytes():
                     size += len(chunk)
                     if size > _MAX_BYTES:
-                        raise ValueError("file is too large")
+                        raise ValueError(f"{name} is larger than {_MAX_BYTES // (1024 * 1024)} MB, more than any "
+                                         "real list, so it was not kept")
                     out.write(chunk)
             if name == REPEATERS or name in OTHER_REPEATERS.values():
                 _load_repeaters(partial)
             elif next(_read_users(partial), None) is None:
-                raise ValueError("empty user list")
+                raise ValueError(f"{name} has no users in it")
             partial.replace(path)
         finally:
             partial.unlink(missing_ok=True)

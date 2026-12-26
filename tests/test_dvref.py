@@ -375,5 +375,5 @@ def test_a_failed_request_is_named(site, monkeypatch):
     site.answer = staticmethod(answer)
     client.put("/api/keys/dvref", json={"key": "secret-token"})
     message = download()[0]
-    assert message["error"] and message["text"] == ("DVRef answered with HTTP 404 for /api/v2/p25/reflectors/. "
-                                                    "Nothing was changed.")
+    assert message["error"] and message["text"] == ("DVRef has nothing at /api/v2/p25/reflectors/ (HTTP 404): it may "
+                                                    "have moved or been switched off. Nothing was changed.")
