@@ -100,3 +100,8 @@ def test_other_digital_details_in_the_readme(client):
 def test_dstar_module_from_radioid_is_used():
     rec, note = wavex_repeater_record({**row("DSTAR", module="B"), "rx_freq": 145.13, "tx_freq": 144.53}, "x")
     assert (rec["x"]["s35"][0], note) == (2, "")
+
+
+def test_listed_talk_group_is_used_for_p25_and_nxdn():
+    assert wavex_repeater_record(row("P25", nac="293", tg="10200"), "x")[0]["tg"] == 10200
+    assert wavex_repeater_record(row("NXDN", ran="1", tg="99999"), "x")[0]["tg"] == 1     # out of range: talk group 1

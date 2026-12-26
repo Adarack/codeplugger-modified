@@ -101,11 +101,16 @@ def _file(name: str) -> pathlib.Path:
 # Repeaters
 # ---------------------------------------------------------------------------
 
+_COUNTRY_NAMES = {"usa": "united states", "us": "united states", "united states of america": "united states"}
+
+
 def _in(r: dict, state: str, country: str, status_needed: bool = True) -> bool:
+    """In the state and country, and listed as working. The D-STAR list says "USA", "MA" and "LISTED"."""
     status = str(r.get("status", "")).lower()
-    return (str(r.get("country", "")).lower() == country.lower()
-            and str(r.get("state", "")).strip().lower() == state.lower()
-            and (status in ("active", "on-air") if status_needed or status else True))
+    theirs = str(r.get("country", "")).strip().lower()
+    return (_COUNTRY_NAMES.get(theirs, theirs) == country.lower()
+            and user_lists._state(str(r.get("state", "")).strip()).lower() == state.lower()
+            and (status in ("active", "on-air", "listed") if status_needed or status else True))
 
 
 def repeater_rows(state: str, country: str = "United States") -> list[dict]:
