@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, dmr_networks, fetchers, keys, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, fetchers, history, keys, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
@@ -543,6 +543,16 @@ def network_talkgroups():
     return {net: {**info, "download": dmr_networks.DOWNLOAD_OF[net], "max_dialled": dmr_networks.MAX_DIALLED,
                   "saved_at": lists[net][1], "talkgroups": [{"tg": n, "name": name} for n, name in lists[net][0]]}
             for net, info in dmr_networks.NETWORKS.items()}
+
+
+@app.get("/api/codeplug-history/last")
+def last_codeplug(firmware: Literal["factory", "wavex", "radiofoundry"] = "factory"):
+    """What the last codeplug for this firmware held, or null."""
+    conn = repeater_db.get_connection()
+    try:
+        return {"last": history.last(conn, users.user_id(), firmware)}
+    finally:
+        conn.close()
 
 
 @app.get("/api/settings")
@@ -1772,6 +1782,15 @@ def generate(req: GenerateRequest):
     safe_callsign += {"wavex": "_WaveX", "radiofoundry": "_RadioFoundry"}.get(req.firmware, "") + now.strftime("_%Y-%m-%d_%H%M")
     filename = f"codeplug_{safe_callsign}.zip"
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+
+    # Compared with the last codeplug for this firmware: big drops are flagged on the page
+    conn = repeater_db.get_connection()
+    try:
+        diff = history.record(conn, users.user_id(), req.firmware, history.summarize(codeplug, _chosen_reflectors(req.reflectors)))
+    finally:
+        conn.close()
+    if diff is not None:
+        headers["X-Codeplug-Changes"] = json.dumps(diff, ensure_ascii=True, separators=(",", ":"))
 
     if req.keep_copy:  # in My files too; the download goes ahead even when there is no room
         digital = sum(ch.channel_type == "Digital" for ch in codeplug.channels)
