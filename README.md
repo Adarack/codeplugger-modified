@@ -36,14 +36,36 @@ Runs as a **Docker container**, **from source**, or as a **command-line tool**.
 
 ## Install — Docker (recommended if you have it)
 
+No need to download the source: the image is published at `ghcr.io/adarack/codeplugger-modified:latest`. Make a
+folder with this `docker-compose.yml`, the minimum it needs:
+
+```yaml
+services:
+  codeplugger-modified:
+    image: ghcr.io/adarack/codeplugger-modified:latest
+    container_name: codeplugger-modified
+    ports:
+      - "127.0.0.1:8000:8000"     # sign-in is off by default, so only this computer
+    volumes:
+      - codeplugger-modified-data:/home/codeplugger/.config   # your database, saved files and keys
+    restart: unless-stopped
+
+volumes:
+  codeplugger-modified-data:
+```
+
+then, in that folder:
+
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 Then open <http://localhost:8000>. There is no login, so it only listens on this computer.
+To update later: `docker compose pull && docker compose up -d`.
 
-`docker-compose.yml` lists every setting the app has (sign-in, Authentik, time zone, data folder, secret, API keys,
-the published image instead of a local build), commented out; uncomment the ones you need.
+The [`docker-compose.yml`](docker-compose.yml) in this repository lists every setting the app has (sign-in, Authentik,
+time zone, data folder, secret, API keys), commented out; copy the ones you need. From a clone of the repository,
+`docker compose up -d --build` builds the image from the source instead.
 
 The image contains no repeater data. Your database is kept in the Compose volume.
 Downloading repeater lists needs internet access. Searching them does not.
