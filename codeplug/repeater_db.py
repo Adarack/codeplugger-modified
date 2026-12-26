@@ -230,7 +230,34 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     # answers already saved again, once, so they need not be asked for again.
     if run_once(conn, "dvref-reread-nested-talkgroups"):
         reread_dvref(conn)
+    # The first page with TGIF and SystemX tabs saved a blank prefix for a tab that was never opened, which then
+    # dialled that network's talkgroups without their prefix: forget those blanks, once, so the default applies.
+    if run_once(conn, "forget-unshown-blank-network-prefixes"):
+        forget_blank_network_prefixes(conn)
     return conn
+
+
+def forget_blank_network_prefixes(conn: sqlite3.Connection) -> int:
+    """Drop blank network prefixes from every account's saved selections; returns how many."""
+    dropped = 0
+    rows = conn.execute("SELECT user_id, value FROM user_settings WHERE name = 'selections'").fetchall()
+    for uid, value in rows:
+        try:
+            saved = json.loads(value)
+        except ValueError:
+            continue
+        prefixes = saved.get("network_prefix") if isinstance(saved, dict) else None
+        if not isinstance(prefixes, dict):
+            continue
+        blanks = [net for net, p in prefixes.items() if p == ""]
+        for net in blanks:
+            del prefixes[net]
+        if blanks:
+            dropped += len(blanks)
+            with conn:
+                conn.execute("UPDATE user_settings SET value = ? WHERE user_id = ? AND name = 'selections'",
+                             (json.dumps(saved), uid))
+    return dropped
 
 
 # ---------------------------------------------------------------------------

@@ -219,7 +219,7 @@ def _fit_words(words: list[str], width: int, prefix: str = HOTSPOT_PREFIX) -> tu
 
 
 def make_hotspot_full_name(tg_id: int, description: str, width: int = MAX_NAME_LEN,
-                           prefix: str = HOTSPOT_PREFIX) -> str:
+                           prefix: str = HOTSPOT_PREFIX, us: bool | None = None) -> str:
     """
     A hotspot name from BrandMeister's whole name, as many words as fit: "Amateur Radio" gives
     "BM Amateur Radio". Hotspot channels carry no town, so they have room. When a US name doesn't
@@ -236,7 +236,8 @@ def make_hotspot_full_name(tg_id: int, description: str, width: int = MAX_NAME_L
         return make_contact_name(prefix, tg_id, "", width)
     name, whole = _fit_words(words, width, prefix)
     joined = " ".join(words)
-    us = str(tg_id).startswith("31")
+    if us is None:  # BrandMeister's US talkgroups start with 31; other networks number theirs as they like
+        us = str(tg_id).startswith("31")
     if not whole:
         # Shorter forms, until one fits whole: "NorthEast MS" and "Northeast Utah" must not both be "BM Northeast"
         tries = [_code_compass(joined)] + ([_code_states(joined), _code_states(_code_compass(joined))] if us else [])

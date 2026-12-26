@@ -682,6 +682,11 @@
   <div class="layout">
 
     <main>
+      <div id="signinBanner" class="hidden" role="alert"
+           style="position:sticky;top:0;z-index:50;margin-bottom:1rem;padding:.8rem 1rem;border-radius:8px;background:var(--danger-soft);color:var(--danger);border:1px solid var(--danger)">
+        <strong>Your sign-in has expired.</strong> Nothing reaches CodePlugger until you sign in again, and changes since
+        then were not saved. <button onclick="location.reload()" style="margin-left:.5rem">Reload and sign in</button>
+      </div>
 
       <!-- STEP 1 -->
       <section class="step" id="step1">
@@ -1413,8 +1418,27 @@
       show(el);
     }
     function clearError(id) { hide(qs('#' + id)); }
+    // Behind a sign-in proxy (Authentik), an expired sign-in answers every request with a redirect to its sign-in
+    // page, which a background request can't follow: the browser only says "Failed to fetch". Requests don't follow
+    // redirects (this app's API never sends one), so an expired sign-in is told apart and named.
+    const SIGNED_OUT = 'Your sign-in has expired. Reload the page to sign in again. Changes since then were not saved.';
+    let signInExpired = false;
+    function signedOut() {
+      if (signInExpired) return;
+      signInExpired = true;
+      clearTimeout(selectionsTimer);
+      show(qs('#signinBanner'));
+    }
+    function send(path, opts) {
+      if (signInExpired) return Promise.reject(SIGNED_OUT);
+      return fetch(path, { redirect: 'manual', ...opts }).then(r => {
+        if (r.type === 'opaqueredirect') { signedOut(); return Promise.reject(SIGNED_OUT); }
+        return r;
+      }, () => Promise.reject(navigator.onLine === false ? 'You are offline. Connect again and retry.'
+        : 'CodePlugger could not be reached. Check your connection, or reload the page: your sign-in may have expired.'));
+    }
     function api(path, opts) {
-      return fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts })
+      return send(path, { headers: { 'Content-Type': 'application/json' }, ...opts })
         .then(r => {
           if (r.status === 401) { location.reload(); return Promise.reject('Sign in first.'); }  // signed out: show the sign-in page
           if (!r.ok) return r.json().then(j => Promise.reject(typeof j.detail === 'string' ? j.detail : r.statusText));
@@ -1756,8 +1780,9 @@
         if (reportedErrors.get(el) === text) return;
         reportedErrors.set(el, text);
         const where = el.id || el.parentElement?.id || el.closest('[id]')?.id || '';
-        fetch('/api/errors', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                               body: JSON.stringify({ where, text: text.slice(0, 1000) }) }).catch(() => {});
+        if (signInExpired) return;  // nothing reaches the server until the page is reloaded
+        send('/api/errors', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ where, text: text.slice(0, 1000) }) }).catch(() => {});
       });
     }
     let errorScan = 0;
@@ -1807,7 +1832,9 @@
         manual_tgs: getManualTgs(),
         reflectors: chosenReflectors(),
         network_tgs: chosenNetworkTgs(),
-        network_prefix: Object.fromEntries(Object.keys(networkChosen).map(n => [n, networkPrefixText(n)])),
+        // only for a tab that was opened: a never-shown box isn't a choice, and its network keeps the default prefix
+        network_prefix: Object.fromEntries(Object.keys(networkChosen).filter(n => qs('#netPrefix-' + n) || networkPrefixSaved[n] != null)
+          .map(n => [n, networkPrefixText(n)])),
         repeaters: Object.fromEntries(repeaterChoice),
         analog: Object.fromEntries(analogChoice),
         power: qs('#power').value,
@@ -1821,7 +1848,7 @@
       };
     }
     function saveSelectionsSoon() {
-      if (!selectionsReady) return;   // not before the saved ones are back, or they would be overwritten
+      if (!selectionsReady || signInExpired) return;   // not before the saved ones are back, or they would be overwritten
       clearTimeout(selectionsTimer);
       selectionsTimer = setTimeout(() => {
         api('/api/settings', { method: 'PUT', body: JSON.stringify({ selections: collectSelections() }) })
@@ -2483,7 +2510,7 @@
           name_length: nameLength(),
         });
 
-        const resp = await fetch('/api/generate', {
+        const resp = await send('/api/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body

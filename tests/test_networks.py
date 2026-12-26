@@ -203,3 +203,35 @@ def test_dialled_numbers():
     with pytest.raises(dmr_networks.NetworkListError):
         dmr_networks.parse_freestar({"destinations": []})
     assert csv_export._without_network("TGIF Mothership") == "Mothership"
+
+
+def test_blank_prefixes_saved_by_the_first_page_are_forgotten_once(site):
+    """The first TGIF/SystemX page saved "" for a tab never opened, which dialled SystemX without its 4."""
+    conn = repeater_db.get_connection()
+    try:
+        uid = conn.execute("INSERT INTO users (username) VALUES ('ham')").lastrowid
+        conn.execute("INSERT INTO user_settings VALUES (?, 'selections', ?)", (uid, json.dumps(
+            {"network_tgs": {"systemx": [3100]}, "network_prefix": {"tgif": "5", "systemx": ""}})))
+        conn.commit()
+        with conn:
+            conn.execute("DELETE FROM migrations WHERE name = 'forget-unshown-blank-network-prefixes'")
+    finally:
+        conn.close()
+    conn = repeater_db.get_connection()  # opening runs it
+    try:
+        saved = json.loads(conn.execute("SELECT value FROM user_settings WHERE name = 'selections'").fetchone()[0])
+        assert saved["network_prefix"] == {"tgif": "5"} and saved["network_tgs"] == {"systemx": [3100]}
+        assert repeater_db.forget_blank_network_prefixes(conn) == 0
+    finally:
+        conn.close()
+
+
+def test_state_names_are_coded_on_other_networks_whatever_their_number(site):
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.save_network_list(conn, "tgif", [[1998, "Massachusetts State Wide"], [132, "Connecticut"]])
+    finally:
+        conn.close()
+    zf = generate(network_tgs={"tgif": [1998, 132]}, name_length=14)
+    zones = {r["Zone Name"]: r["Channel Members"].split("|") for r in rows(zf, "zones.csv")}
+    assert zones["HS TGIF"][0] == "TGIF MA State" and zones["HS TGIF"][-1] == "TGIF Disc"  # was "TGIF Massachus"
