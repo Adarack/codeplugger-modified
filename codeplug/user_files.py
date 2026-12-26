@@ -38,6 +38,10 @@ class FileError(ValueError):
     """Something the person can fix; the message says what."""
 
 
+class FileGone(FileError):
+    """The file isn't there (deleted, or missing on disk): a 404."""
+
+
 def files_dir() -> Path:
     return repeater_db.DB_PATH.parent / "user-files"
 
@@ -97,7 +101,7 @@ def usage(conn: sqlite3.Connection, uid: int) -> dict:
 def save(conn: sqlite3.Connection, uid: int, kind: str, name: str, data: bytes, note: str = "") -> dict:
     """Keep a file for this account; FileError when it is over the account's room."""
     if kind not in KINDS:
-        raise FileError("Unknown kind of file.")
+        raise FileError(f"{kind!r} isn't a kind of file this app keeps (kinds: {', '.join(KINDS)}).")
     count, total = _usage(conn, uid)
     if count >= MAX_FILES:
         raise FileError(f"You have {MAX_FILES} files kept, the most an account can have. Delete some first.")
@@ -146,7 +150,7 @@ def list_files(conn: sqlite3.Connection, uid: int) -> list[dict]:
 def _row(conn: sqlite3.Connection, uid: int, fid: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM user_files WHERE id = ? AND user_id = ?", (fid, uid)).fetchone()
     if row is None:  # someone else's file reads as missing too
-        raise FileError("No such file.")
+        raise FileGone("That file isn't in your files any more: it may have been deleted. Reload the page.")
     return row
 
 
@@ -159,7 +163,7 @@ def read(conn: sqlite3.Connection, uid: int, fid: int) -> tuple[dict, Path]:
     row = _row(conn, uid, fid)
     path = _path(uid, row["stored"])
     if not path.is_file():
-        raise FileError("That file is missing on the server.")
+        raise FileGone("That file is listed but missing on the server's disk. Delete it from My files and keep it again.")
     return _public(row), path
 
 

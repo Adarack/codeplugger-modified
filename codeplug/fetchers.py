@@ -5,6 +5,7 @@ Runs only when the user asks, for the states they chose. Nothing is refreshed on
 a schedule or retried: both sites ask for that, and RepeaterBook requires it.
 """
 
+import json
 import math
 import time
 from time import monotonic as _monotonic, sleep as _sleep
@@ -89,20 +90,58 @@ def _with_retries(call, label: str, site: str, progress, done: int, total: int):
             progress(done, total, label)
 
 
+def _path(error: httpx.HTTPError) -> str:
+    """The failed request's path, without its query: every site here takes keys in headers, never in the path."""
+    try:
+        return error.request.url.path
+    except RuntimeError:  # an error made without a request
+        return ""
+
+
+def _connect_reason(error: Exception) -> str:
+    """Why a connection failed, in words, from the error's own text (which names no key)."""
+    text = str(error).lower()
+    if any(s in text for s in ("name or service not known", "nodename nor servname", "getaddrinfo", "no address",
+                               "temporary failure in name resolution", "name resolution")):
+        return "its address couldn't be looked up from the server (DNS)"
+    if "certificate" in text or "ssl" in text or "tls" in text:
+        return "the secure connection failed (certificate or TLS problem)"
+    if "refused" in text:
+        return "it refused the connection"
+    if "unreachable" in text or "no route" in text:
+        return "the server has no network route to it"
+    return "the connection failed"
+
+
 def explain(site: str, error: Exception) -> str:
-    """Describe a failed request without including the request itself."""
+    """Say what failed and why, naming the request's path but never a key."""
     if isinstance(error, httpx.HTTPStatusError):
-        code = error.response.status_code
+        code, path = error.response.status_code, _path(error)
+        where = f" for {path}" if path else ""
         if code == 429:
             wait = error.response.headers.get("Retry-After", "")
             return f"{site} says there were too many requests. Try again " + (
                 f"in {wait} seconds." if wait.isdigit() else "later.")
         if code in (401, 403):
-            return f"{site} refused the request (HTTP {code}). Check your key and what your account allows."
-        return f"{site} answered with HTTP {code}."
+            return f"{site} refused the request (HTTP {code}){where}. Check your key and what your account allows."
+        if code == 404:
+            return f"{site} has nothing at {path or 'that address'} (HTTP 404): it may have moved or been switched off."
+        if code >= 500:
+            return f"{site} had a problem on its side (HTTP {code}){where}. Try again later."
+        return f"{site} answered with HTTP {code}{where}."
+    if isinstance(error, httpx.TimeoutException):
+        return f"{site} didn't answer in time" + (f" ({_path(error)})" if _path(error) else "") + ". Try again later."
+    if isinstance(error, httpx.ConnectError):
+        return f"{site} could not be reached: {_connect_reason(error)}."
+    if isinstance(error, (httpx.RemoteProtocolError, httpx.ReadError)):
+        return f"{site} closed the connection before it finished answering. Try again later."
     if isinstance(error, httpx.HTTPError):
-        return f"{site} could not be reached."
-    return f"{site} sent data this app could not read."
+        return f"{site} could not be reached ({type(error).__name__})."
+    if isinstance(error, json.JSONDecodeError):
+        return f"{site} sent data this app could not read: it wasn't valid JSON."
+    if isinstance(error, ValueError):  # this app's own checks say what was wrong
+        return f"{site} sent data this app could not read" + (f": {error}." if str(error) else ".")
+    return f"{site} sent data in a layout this app doesn't expect ({type(error).__name__}: {error})."
 
 
 class Skip(Exception):
@@ -394,8 +433,9 @@ def fetch_dvref(progress=_no_progress) -> list[dict]:
         _log(uid, "dvref", "", False, f"DVRef: {e}.")
         return [{"text": f"DVRef: {e}.", "error": True}]
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
-        _log(uid, "dvref", "", False, explain("DVRef", e))
-        return [{"text": explain("DVRef", e), "error": True}]
+        text = explain("DVRef", e) + " Nothing was changed."
+        _log(uid, "dvref", "", False, text)
+        return [{"text": text, "error": True}]
     if not result["networks"]:
         text = "DVRef sent no DMR networks this app could read. Nothing was changed."
         _log(uid, "dvref", "", False, text)

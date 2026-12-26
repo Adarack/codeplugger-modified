@@ -113,10 +113,10 @@ def _download() -> dict:
             resp = client.get(url)
             resp.raise_for_status()
             if len(resp.content) > _MAX_BYTES:
-                raise ValueError("file is too large")
+                raise ValueError(f"{url.rsplit('/', 1)[-1]} is larger than {_MAX_BYTES // (1024 * 1024)} MB")
             parse_gazetteer(resp.content, kind, table)
     if len(table) < 1000:
-        raise ValueError("too few towns")
+        raise ValueError(f"only {len(table)} towns were found, too few for the Census lists")
     return table
 
 
@@ -130,7 +130,9 @@ def _load() -> dict:
                 try:
                     table = _download()
                 except (httpx.HTTPError, OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
-                    raise PlacesError("Could not download town locations from census.gov. Try again later.") from e
+                    from .fetchers import explain
+                    why = explain("census.gov", e) if isinstance(e, httpx.HTTPError) else f"{type(e).__name__}: {e}."
+                    raise PlacesError(f"Could not download town locations from census.gov. {why} Try again later.") from e
                 TABLE_PATH.parent.mkdir(parents=True, exist_ok=True)
                 partial = TABLE_PATH.with_suffix(".part")
                 partial.write_text(json.dumps(table, separators=(",", ":")))

@@ -22,12 +22,15 @@ from codeplug.paths import ROOT as _PKG_ROOT
 import functools
 import json
 import re
+import sqlite3
 import threading
 import time
+import traceback
 from datetime import datetime
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
 from urllib.parse import urlsplit
 from fastapi.staticfiles import StaticFiles
@@ -85,17 +88,64 @@ class _AccountMiddleware:
 app.add_middleware(_AccountMiddleware)
 
 
+_SITE_NAMES = {"radioid.net": "RadioID", "repeaterbook.com": "RepeaterBook", "brandmeister.network": "BrandMeister",
+               "dvref.com": "DVRef", "tgif.network": "TGIF", "freestar.network": "FreeSTAR",
+               "docs.google.com": "NEDECN's sheet", "wpsd.direct": "The hotspot"}
+
+
+def _site_of(error: httpx.HTTPError) -> str:
+    """The name of the site a failed request went to, by its host."""
+    try:
+        host = error.request.url.host
+    except RuntimeError:
+        return "A site"
+    return next((name for domain, name in _SITE_NAMES.items() if host == domain or host.endswith("." + domain)), host)
+
+
 @app.exception_handler(httpx.HTTPError)
 def site_failed(request: Request, error: httpx.HTTPError):
-    return JSONResponse(status_code=502, content={"detail": fetchers.explain("RadioID", error)})
+    """A site request no handler caught: say which site, which request and why."""
+    print(f"[{request.url.path}] {fetchers.explain(_site_of(error), error)}")
+    return JSONResponse(status_code=502, content={"detail": fetchers.explain(_site_of(error), error)})
 
 
-def _from_brandmeister(call, *args):
-    """BrandMeister only adds detail, so a bad key or an outage must not stop the rest."""
+def _field(loc) -> str:
+    """A pydantic error location as words: ("body", "locations", 0, "state") -> "locations 1 state"."""
+    parts = [str(p + 1) if isinstance(p, int) else str(p).replace("_", " ") for p in loc if p not in ("body", "query")]
+    return " ".join(parts) or "the request"
+
+
+@app.exception_handler(RequestValidationError)
+def request_refused(request: Request, error: RequestValidationError):
+    """A request the page sent with a field this app won't take: name each field and what's wrong with it."""
+    problems = [f"{_field(e.get('loc', ()))}: {e.get('msg', 'not accepted')}" for e in error.errors()[:8]]
+    more = len(error.errors()) - len(problems)
+    detail = "Not accepted. " + "; ".join(problems) + (f"; and {more} more" if more > 0 else "") + "."
+    print(f"[{request.url.path}] {detail}")
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+@app.exception_handler(Exception)
+def server_failed(request: Request, error: Exception):
+    """Anything else that went wrong: named, and its traceback in the server's log for fixing."""
+    traceback.print_exception(error)
+    return JSONResponse(status_code=500, content={
+        "detail": f"Something went wrong on the server while handling {request.url.path} ({type(error).__name__}). "
+                  "The details are in the server's log; please report it."})
+
+
+def _from_brandmeister(call, *args, problems: list | None = None, skipped: str = ""):
+    """
+    BrandMeister only adds detail, so a bad key or an outage must not stop the rest. What failed, and what was
+    `skipped` because of it, is added to `problems` for the user.
+    """
     try:
         return call(*args)
     except (httpx.HTTPError, ValueError, AttributeError, TypeError) as e:
-        print(f"[brandmeister] {fetchers.explain('BrandMeister', e)}")
+        text = fetchers.explain("BrandMeister", e) + (f" {skipped}" if skipped else "")
+        print(f"[brandmeister] {text}")
+        if problems is not None:
+            problems.append(text)
         return {}
 
 
@@ -968,8 +1018,10 @@ def search_analog(req: SearchAnalogRequest):
                      r.ctcss_encode or "None", r.city or st,
                      r.source in repeater_db.REPEATERBOOK_SOURCES, r.lat, r.lon, r.details)
         conn.close()
-    except Exception as e:
+    except sqlite3.Error as e:
         print(f"[search-analog] DB error: {e}")
+        raise HTTPException(status_code=500, detail=f"The saved repeater list couldn't be read ({e}). "
+                                                    "The server's database may be damaged or busy; try again.")
 
     raw.sort(key=lambda r: (r["state"], r["rx"]))
     dmr_keys = _keys_in(list(dict.fromkeys(loc.state for loc in req.locations)), analog=False)
@@ -1053,7 +1105,8 @@ def delete_data(kind: str, state: Optional[str] = None, by: Optional[str] = Quer
     sent, or an account's id for its uploads. Without it, an admin deletes all of them and anyone else their own.
     """
     if kind not in repeater_db.UPLOADS:
-        raise HTTPException(status_code=404, detail="No such list")
+        raise HTTPException(status_code=404, detail=f"There is no saved list called {kind!r}. "
+                                                    f"Lists: {', '.join(repeater_db.UPLOADS)}.")
     uid = users.user_id()
     admin = users.is_admin(uid)
     if by is None:
@@ -1063,7 +1116,8 @@ def delete_data(kind: str, state: Optional[str] = None, by: Optional[str] = Quer
     elif by.isdigit():
         owner = int(by)
     else:
-        raise HTTPException(status_code=400, detail="by must be site or an account's id")
+        raise HTTPException(status_code=400, detail=f"Whose rows to delete wasn't understood ({by!r}): "
+                                                    "use \"site\" or an account's number.")
     if kind not in repeater_db.UPLOADABLE and owner is not repeater_db.ANYONE:
         owner = None  # these lists only come from a site
     if not admin and owner != uid:
@@ -1099,7 +1153,8 @@ def _report(done: int, total: int, text: str, wait: float = 0.0) -> None:
 
 def _known_service(service: str) -> None:
     if service not in _KEY_SERVICES:
-        raise HTTPException(status_code=404, detail="No such service")
+        raise HTTPException(status_code=404, detail=f"{service!r} isn't a service with a key here. "
+                                                    f"Services with keys: {', '.join(_KEY_SERVICES)}.")
 
 
 @app.get("/api/me")
@@ -1155,19 +1210,21 @@ def fetch_pauses():
 def fetch_data(service: str, req: FetchInput):
     """Download from one site into the local database."""
     if service not in _DOWNLOADS:
-        raise HTTPException(status_code=404, detail="No such service")
+        raise HTTPException(status_code=404, detail=f"{service!r} isn't a download this app has. "
+                                                    f"Downloads: {', '.join(_DOWNLOADS)}.")
     states = list(dict.fromkeys(req.states))
     chosen = list(dict.fromkeys(req.continents))
-    if not set(chosen) <= set(continents.CONTINENTS):
-        raise HTTPException(status_code=400, detail="Unknown continent")
+    if unknown := [c for c in chosen if c not in continents.CONTINENTS]:
+        raise HTTPException(status_code=400, detail=f"Unknown continent: {', '.join(unknown)}. "
+                                                    f"Use one of: {', '.join(continents.CONTINENTS)}.")
     if chosen and service != "radioid_contacts":
         raise HTTPException(status_code=400, detail="Only contacts can be downloaded by continent.")
     if chosen:
         states = []
     elif service not in _WHOLE_LISTS and not states:
         raise HTTPException(status_code=400, detail="Add at least one state in step 3 first.")
-    if not set(states) <= set(fetchers._FIPS):
-        raise HTTPException(status_code=400, detail="Unknown state")
+    if unknown := [s for s in states if s not in fetchers._FIPS]:
+        raise HTTPException(status_code=400, detail=f"Not a state or province this app knows: {', '.join(unknown)}.")
     if not _fetching.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A download is already running.")
     _progress.clear()
@@ -1456,7 +1513,9 @@ def search_repeaters(req: SearchRepeatersRequest):
     # BM verification
     bm_index: dict = {}
     bm_key = brandmeister._load_api_key()
-    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
+    problems: list[str] = []
+    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key, problems=problems,
+                                 skipped="Repeaters weren't checked against BrandMeister (no ✓BM marks).")
     if devices:
         bm_index = brandmeister.build_repeater_index(devices)
 
@@ -1495,7 +1554,7 @@ def search_repeaters(req: SearchRepeatersRequest):
             nedecn=r.nedecn, listed_by=r.listed_by,
         ))
 
-    return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band}
+    return {"repeaters": result, "missing_states": missing, "out_of_band": out_of_band, "problems": problems}
 
 
 def _zone_title(choices: list[str], suffix: str, width: int) -> str:
@@ -1593,7 +1652,7 @@ def _files(work):
     try:
         return work(conn, users.user_id())
     except user_files.FileError as e:
-        status = 404 if str(e) in ("No such file.", "That file is missing on the server.") else 400
+        status = 404 if isinstance(e, user_files.FileGone) else 400
         raise HTTPException(status_code=status, detail=str(e))
     finally:
         conn.close()
@@ -1620,7 +1679,8 @@ async def upload_my_file(request: Request, name: str = Query(default="", max_len
     async for chunk in request.stream():
         raw += chunk
         if len(raw) > user_files.MAX_UPLOAD:
-            raise HTTPException(status_code=413, detail="That file is too big.")
+            raise HTTPException(status_code=413, detail=f"That file is too big: at most "
+                                                        f"{user_files.MAX_UPLOAD // (1024 * 1024)} MB can be uploaded.")
 
     def work(conn, uid):
         kind, note = user_files.describe_upload(name, bytes(raw))
@@ -1654,8 +1714,12 @@ def _kept_wavex_project(fid: int) -> dict:
         raise HTTPException(status_code=400, detail="That file in My files is not a WaveX project.")
     try:
         return json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        raise HTTPException(status_code=400, detail="That WaveX project in My files can't be read.")
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"That WaveX project in My files can't be read from the server's "
+                                                    f"disk ({e.strerror or type(e).__name__}).")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"That WaveX project in My files isn't valid JSON ({e}). "
+                                                    "Save it again from the WaveX CPS and keep the new copy.")
 
 
 @app.post("/api/generate")
@@ -1682,8 +1746,9 @@ def generate(req: GenerateRequest):
         req.selected_repeaters, req.hotspot_tg_ids, req.manual_hotspot_tgs, req.network_tgs = [], [], [], {}
         req.include_contacts = False
         req.contact_continents = []
-    if not set(req.contact_continents) <= set(continents.CONTINENTS):
-        raise HTTPException(status_code=400, detail="Unknown continent")
+    if unknown := [c for c in req.contact_continents if c not in continents.CONTINENTS]:
+        raise HTTPException(status_code=400, detail=f"Unknown continent: {', '.join(unknown)}. "
+                                                    f"Use one of: {', '.join(continents.CONTINENTS)}.")
 
     # Read repeaters by state again (mirrors search endpoint)
     seen: set[str] = set()
@@ -1714,25 +1779,40 @@ def generate(req: GenerateRequest):
     bm_talkgroups: dict[int, str] = bm_catalog_mod.load_tg_names()
     bm_key = brandmeister._load_api_key()
     bm_index: dict = {}
+    problems: list[str] = []   # what went wrong without stopping the codeplug: on the page and in the README
     # Merge API names (API wins for any overlap, but CSV covers most)
-    api_names = _from_brandmeister(brandmeister.get_all_talkgroups, bm_key)
+    api_names = _from_brandmeister(brandmeister.get_all_talkgroups, bm_key, problems=problems,
+                                   skipped="Talkgroup names came from the saved catalog only.")
     bm_talkgroups.update(api_names)
-    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key)
+    devices = _from_brandmeister(brandmeister.get_all_devices, bm_key, problems=problems,
+                                 skipped="Repeaters without talkgroups weren't filled in from BrandMeister.")
     if devices:
         bm_index = brandmeister.build_repeater_index(devices)
 
     # Enrich BM-verified repeaters that RadioID returned with no talkgroup data.
     # GET /v2/device/{id}/talkgroup/ returns the static TG config the sysop entered.
+    unasked: list[str] = []   # after a failure, the rest aren't asked: BrandMeister is likely down for them too
+    bm_failed = False
     if bm_index:
         for rep in repeaters:
             if rep.talkgroups:
                 continue  # RadioID already gave us TG data — keep it
+            if bm_failed:
+                unasked.append(rep.callsign)
+                continue
             bm_records = brandmeister.get_repeater_records(rep.callsign, bm_index)
             for bm_dev in bm_records:
                 dev_id = bm_dev.get("id")
                 if not dev_id:
                     continue
-                raw_tgs = brandmeister.get_device_talkgroups(dev_id, bm_key)
+                try:
+                    raw_tgs = brandmeister.get_device_talkgroups(dev_id, bm_key)
+                except (httpx.HTTPError, ValueError) as e:
+                    problems.append(f"{rep.callsign}'s BrandMeister talkgroups couldn't be read: "
+                                    f"{fetchers.explain('BrandMeister', e)} Its channels have no talkgroups.")
+                    bm_failed = True
+                    break
+                raw_tgs = [t for t in raw_tgs if isinstance(t, dict)] if isinstance(raw_tgs, list) else []
                 if raw_tgs:
                     rep.talkgroups = [
                         Talkgroup(
@@ -1773,6 +1853,10 @@ def generate(req: GenerateRequest):
         bm_talkgroups.setdefault(number, name)
     builder = CodeplugBuilder(cp_req, bm_talkgroups=bm_talkgroups, dvref_names=dvref_names)
     codeplug = builder.build(repeaters)
+    if unasked:
+        problems.append(f"{len(unasked)} more repeaters without talkgroups weren't asked after that "
+                        f"({', '.join(unasked[:8])}{'…' if len(unasked) > 8 else ''}).")
+    codeplug.notes += problems
 
     # --- Reorganize hotspot into per-category zones ---
     # The builder created a single "Hotspot" zone; replace it with category zones.
@@ -2005,6 +2089,8 @@ def generate(req: GenerateRequest):
     safe_callsign += {"wavex": "_WaveX", "radiofoundry": "_RadioFoundry"}.get(req.firmware, "") + now.strftime("_%Y-%m-%d_%H%M")
     filename = f"codeplug_{safe_callsign}.zip"
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if problems:  # shown on the page after the download; ASCII only, as headers must be
+        headers["X-Codeplug-Problems"] = json.dumps(problems[:6], ensure_ascii=True)
 
     # Compared with the last codeplug for this firmware: big drops are flagged on the page
     conn = repeater_db.get_connection()

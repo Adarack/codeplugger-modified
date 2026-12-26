@@ -345,3 +345,35 @@ def test_urfd_reflectors_are_a_reference_list_never_channels(site):
     assert got[1]["designator"] == "URF999" and got[1]["url"] == "" and got[1]["modules"] == []   # no script links
     assert len(got) == 2
     assert "urfd" not in client.get("/api/reflectors").json()["lists"]       # not a channel list
+
+
+def test_a_missing_urfd_list_does_not_stop_the_download(site):
+    """DVRef answered 404 for the URFD list on 2026-12-26: the rest is saved, and a URFD list saved before is kept."""
+    conn = repeater_db.get_connection()
+    try:
+        repeater_db.merge_dvref(conn, {"networks": [], "reflectors": {}, "raw": {}, "urfd": URFD[:1]})
+    finally:
+        conn.close()
+
+    def answer(request, before=site.answer):
+        if request.url.path == "/api/v2/urfd/reflectors/":
+            return httpx.Response(404)
+        return before(request)
+    site.answer = staticmethod(answer)
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    message = download()[0]
+    assert not message["error"], message
+    assert "The URFD reference list wasn't updated: DVRef answered with HTTP 404." in message["text"]
+    assert "Saved: 3 talkgroups of 2 networks" in message["text"]
+    assert [r["designator"] for r in client.get("/api/urfd-reflectors").json()["reflectors"]] == ["URF270"]
+
+
+def test_a_failed_request_is_named(site, monkeypatch):
+    def answer(request):
+        return httpx.Response(404) if request.url.path == "/api/v2/p25/reflectors/" else before(request)
+    before = site.answer
+    site.answer = staticmethod(answer)
+    client.put("/api/keys/dvref", json={"key": "secret-token"})
+    message = download()[0]
+    assert message["error"] and message["text"] == ("DVRef has nothing at /api/v2/p25/reflectors/ (HTTP 404): it may "
+                                                    "have moved or been switched off. Nothing was changed.")

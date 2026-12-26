@@ -1343,7 +1343,7 @@
         savedStates = changes.states;
       }
       api('/api/settings', { method: 'PUT', body: JSON.stringify(changes) })
-        .catch(() => listMessage('Could not save your DMR ID and states.', true));
+        .catch(e => listMessage(why(e, 'Could not save your DMR ID and states.'), true));
     }
     function distanceLimit() {
       return { origin: qs('#origin').value.trim(), max_miles: Math.max(0, parseInt(qs('#maxMiles').value, 10) || 0),
@@ -1376,7 +1376,7 @@
         const otherRadio = about.includes(" It is ") ? about.slice(about.indexOf(" It is ")) : '';  // someone else's call sign
         note.textContent = `${r.already_kept ? 'Already in My files' : 'Kept in My files'} as ${r.saved.name}. ` + note.textContent + otherRadio;
       } catch (e) {
-        note.textContent = about + ` Not kept in My files: ${typeof e === 'string' ? e : 'the upload failed'}. It is still used for this codeplug.`;
+        note.textContent = about + ` Not kept in My files: ${why(e, 'the upload failed')}. It is still used for this codeplug.`;
       }
     }
 
@@ -1406,7 +1406,7 @@
         await keepProject(file, note.textContent);
       } catch (e) {
         input.value = '';
-        setError('wavexProjectError', e);
+        setError('wavexProjectError', why(e, 'That WaveX project could not be read.'));
       } finally {
         updateSummary();
       }
@@ -1482,7 +1482,7 @@
           fileMessage(`${f.name}: kept. ${r.saved.kind_label}: ${r.saved.note}.`);
           showFiles(r);
         } catch (e) {
-          fileMessage(`${f.name}: ${typeof e === 'string' ? e : 'Upload failed'}`, true);
+          fileMessage(`${f.name}: ${why(e, 'Upload failed')}`, true);
         }
       }
       input.value = ''; input.disabled = false;
@@ -1502,7 +1502,7 @@
           showFiles(await api('/api/files/' + f.id, { method: 'DELETE' }));
         }
       } catch (err) {
-        fileMessage(typeof err === 'string' ? err : 'That did not work.', true);
+        fileMessage(why(err, 'That did not work.'), true);
       }
     });
 
@@ -1537,7 +1537,7 @@
 
     async function restoreSettings() {
       let saved = { dmr_id: null, states: [] };
-      try { saved = await api('/api/settings'); } catch { listMessage('Could not read your saved DMR ID and states.', true); }
+      try { saved = await api('/api/settings'); } catch (e) { listMessage(why(e, 'Could not read your saved DMR ID and states.'), true); }
       qs('#origin').value = saved.origin || '';
       qs('#maxMiles').value = saved.max_miles || '';
       qs('#hideUnknown').checked = saved.hide_unknown !== false;
@@ -1594,12 +1594,30 @@
       }, () => Promise.reject(navigator.onLine === false ? 'You are offline. Connect again and retry.'
         : 'CodePlugger could not be reached. Check your connection, or reload the page: your sign-in may have expired.'));
     }
+    /** A caught error as words: the message itself, never a bare fallback when there is something better to say. */
+    function why(e, fallback) {
+      if (typeof e === 'string' && e) return e;
+      if (e && e.message) return `${fallback} (${e.message})`;
+      return fallback;
+    }
+    /** What a failed answer says, in words: the server's own message, or what kind of failure it was. */
+    async function failure(r) {
+      const j = await r.clone().json().catch(() => null);
+      const d = j && j.detail;
+      if (typeof d === 'string' && d) return d;
+      if (Array.isArray(d)) return 'Not accepted. ' + d.map(e => `${(e.loc || []).filter(p => p !== 'body').join(' ')}: ${e.msg}`).join('; ');
+      const what = `HTTP ${r.status}${r.statusText ? ' ' + r.statusText : ''}`;
+      if (r.status === 502 || r.status === 503 || r.status === 504)
+        return `CodePlugger isn't answering (${what}): it may be restarting. Wait a minute and try again.`;
+      if (r.status === 413) return `That was too large for the server to accept (${what}).`;
+      return `CodePlugger answered with ${what} and no explanation. The server's log may say more.`;
+    }
     function api(path, opts) {
       return send(path, { headers: { 'Content-Type': 'application/json' }, ...opts })
-        .then(r => {
+        .then(async r => {
           if (r.status === 401) { location.reload(); return Promise.reject('Sign in first.'); }  // signed out: show the sign-in page
-          if (!r.ok) return r.json().then(j => Promise.reject(typeof j.detail === 'string' ? j.detail : r.statusText));
-          return r.json();
+          if (!r.ok) return Promise.reject(await failure(r));
+          return r.json().catch(() => Promise.reject(`CodePlugger sent an answer to ${path} that the page couldn't read.`));
         });
     }
     function busy(btn, label) {
@@ -1644,7 +1662,7 @@
         // Seed the state list with the operator's own state when it is empty.
         if (data.state && !getSelectedStates().length) addState(data.state);
       } catch (e) {
-        setError('lookupError', e || 'Lookup failed');
+        setError('lookupError', why(e, 'Lookup failed'));
       } finally {
         idle(qs('#btnLookup'), 'Look Up');
         updateSummary();
@@ -1832,12 +1850,12 @@
             + (r.repeated ? ` Rows already in the shared lists or repeated in the file: ${r.repeated}.` : ''));
           if (r.warning) listMessage(`${f.name}: ${r.warning}`, true);
         } catch (e) {
-          listMessage(`${f.name}: ${typeof e === 'string' ? e : 'Upload failed'}`, true);
+          listMessage(`${f.name}: ${why(e, 'Upload failed')}`, true);
         }
       }
       input.value = ''; input.disabled = false;
       clearResults();
-      loadLists().catch(() => listMessage('Could not read the saved lists.', true));
+      loadLists().catch(e => listMessage(why(e, 'Could not read the saved lists.'), true));
     }
 
     /** Warn, without blocking, when a list for one of the chosen states is out of date. */
@@ -1857,7 +1875,7 @@
       qs('#listMessages').replaceChildren();
       const query = new URLSearchParams({ state: state || '', by });
       try { await api('/api/data/' + kind + '?' + query, { method: 'DELETE' }); clearResults(); await loadLists(); }
-      catch (e) { listMessage(typeof e === 'string' ? e : 'Could not delete the list.', true); }
+      catch (e) { listMessage(why(e, 'Could not delete the list.'), true); }
     }
 
     // -------------------------------------------------------------------------
@@ -1959,7 +1977,7 @@
           if (service === 'tgif' || service === 'freestar') reloadNetworkLists(service === 'freestar');
         }
       } catch (e) {
-        say(typeof e === 'string' ? e : 'That did not work. Pick at most 10 states and try again.', true);
+        say(why(e, 'That did not work. Pick at most 10 states and try again.'), true);
         if (act === 'fetch') await loadPauses();  // a refusal may have started a pause
       }
       idle(button, label);
@@ -2056,7 +2074,7 @@
       clearTimeout(selectionsTimer);
       selectionsTimer = setTimeout(() => {
         api('/api/settings', { method: 'PUT', body: JSON.stringify({ selections: collectSelections() }) })
-          .catch(() => listMessage('Could not save your selections.', true));
+          .catch(e => listMessage(why(e, 'Could not save your selections.'), true));
       }, 1000);
     }
     function restoreSelections(s) {
@@ -2165,7 +2183,7 @@
         if (!networkLists) networkLists = await api('/api/network-talkgroups');
       } catch (e) {
         pane.dataset.loaded = '';
-        pane.innerHTML = '<p class="error">The list could not be loaded. Open the tab again to retry.</p>';
+        pane.innerHTML = `<p class="error">${escapeHtml(why(e, 'The list could not be loaded.'))} Open the tab again to retry.</p>`;
         return;
       }
       const info = networkLists[net], rows = info.talkgroups || [];
@@ -2250,7 +2268,7 @@
         if (!reflectorLists) reflectorLists = await api('/api/reflectors');
       } catch (e) {
         pane.dataset.loaded = '';
-        pane.innerHTML = '<p class="error">The list could not be loaded. Open the tab again to retry.</p>';
+        pane.innerHTML = `<p class="error">${escapeHtml(why(e, 'The list could not be loaded.'))} Open the tab again to retry.</p>`;
         return;
       }
       const rows = (reflectorLists.lists || {})[pane.dataset.kind] || [];
@@ -2322,7 +2340,7 @@
         renderOther();
         show(qs('#otherResults'));
       } catch (e) {
-        setError('otherError', e || 'Search failed');
+        setError('otherError', why(e, 'Search failed'));
       } finally {
         idle(qs('#btnOther'), 'Search other digital repeaters');
         updateSummary();
@@ -2397,12 +2415,13 @@
         repeaterData = data.repeaters || [];
         const notes = [];
         if (data.missing_states.length) notes.push(`No DMR repeaters saved for ${data.missing_states.join(', ')}. Press RadioID’s or RepeaterBook’s “Download repeaters” above.`);
+        (data.problems || []).forEach(p => notes.push(p));
         if (data.out_of_band) notes.push(`${data.out_of_band} repeater${data.out_of_band === 1 ? ' was' : 's were'} left out because a frequency is outside the 2m and 70cm ham bands, usually a wrong offset in the listing.`);
         if (notes.length) setError('searchError', notes.join(' '));
         renderRepeaters();
         show(qs('#repeaterResults'));
       } catch (e) {
-        setError('searchError', e || 'Search failed');
+        setError('searchError', why(e, 'Search failed'));
       } finally {
         idle(qs('#btnSearch'), 'Search DMR repeaters');
         updateSummary();
@@ -2525,7 +2544,7 @@
         show(qs('#analogResults'));
         showAnalogExpiry(data.repeaterbook_until || {}, data.repeaterbook_expired || {});
       } catch (e) {
-        setError('analogError', e || 'Search failed');
+        setError('analogError', why(e, 'Search failed'));
       } finally {
         idle(qs('#btnAnalog'), 'Search analog repeaters');
         updateSummary();
@@ -2612,7 +2631,7 @@
           tbody.appendChild(tr);
         });
       } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="3" class="empty-note">${escapeHtml(String(e || 'Could not load the list'))}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="3" class="empty-note">${escapeHtml(why(e, 'Could not load the list.'))}</td></tr>`;
       }
     }
 
@@ -2631,7 +2650,7 @@
         renderTalkgroups();
         updateSummary();  // saved talkgroups count once the catalog is here
       } catch (e) {
-        setError('tgError', e || 'Failed to load talkgroups');
+        setError('tgError', why(e, 'Failed to load talkgroups'));
       }
     }
 
@@ -2891,8 +2910,8 @@
         say('Hotspot settings read.');
         saveSelectionsSoon();
       } catch (e) {
-        say(typeof e === 'string' ? e : 'Could not read the hotspot.', true);
-        note.textContent = typeof e === 'string' ? e : 'Could not read the hotspot.'; show(note);
+        say(why(e, 'Could not read the hotspot.'), true);
+        note.textContent = why(e, 'Could not read the hotspot.'); show(note);
       } finally {
         idle(button, label);
         updateSummary();
@@ -2984,13 +3003,7 @@
           headers: { 'Content-Type': 'application/json' },
           body
         });
-        if (!resp.ok) {
-          const err = await resp.json().catch(() => ({}));
-          // a refused field comes as a list: name the field, not [object Object]
-          throw typeof err.detail === 'string' ? err.detail
-            : Array.isArray(err.detail) ? err.detail.map(d => `${(d.loc || []).slice(1).join(' ')}: ${d.msg}`).join('; ')
-            : resp.statusText;
-        }
+        if (!resp.ok) throw await failure(resp);
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -3002,14 +3015,17 @@
         a.remove();
         URL.revokeObjectURL(url);
         qs('#btnGenerate').textContent = '✓ Downloaded';
+        const problems = [];   // things that went wrong without stopping the codeplug: also in its README
         const keptError = resp.headers.get('X-Kept-Error');
-        if (keptError) setError('genError', `Downloaded, but not kept in My files: ${keptError}`);
+        if (keptError) problems.push(`not kept in My files: ${keptError}`);
+        try { problems.push(...JSON.parse(resp.headers.get('X-Codeplug-Problems') || '[]')); } catch (e) { /* none */ }
+        if (problems.length) setError('genError', 'Downloaded, but ' + problems.join(' '));
         if (resp.headers.get('X-Kept-File')) loadFiles().catch(() => {});
         showComparison(resp.headers.get('X-Codeplug-Changes'));
         loadLastCodeplug();
         setTimeout(() => { idle(qs('#btnGenerate'), 'Generate & download'); updateSummary(); }, 3000);
       } catch (e) {
-        setError('genError', e || 'Generation failed');
+        setError('genError', why(e, 'Generation failed'));
         idle(qs('#btnGenerate'), 'Generate & download');
         updateSummary();
       }
@@ -3071,7 +3087,7 @@
         await api('/api/auth/password', { method: 'PUT', body: JSON.stringify({ current: qs('#pwCurrent').value, new: qs('#pwNew').value }) });
         qs('#passwordDialog').close();
         alert('Password changed. Other devices signed in to this account have been signed out.');
-      } catch (err) { error.textContent = typeof err === 'string' ? err : 'Could not change the password.'; }
+      } catch (err) { error.textContent = why(err, 'Could not change the password.'); }
     };
 
     function showUsers(list) {
@@ -3136,7 +3152,7 @@
           : await api('/api/users/' + id, { method: 'PATCH', body: JSON.stringify(change) });
         showUsers(r.users);
       } catch (err) {
-        qs('#usersError').textContent = typeof err === 'string' ? err : 'That change did not work.';
+        qs('#usersError').textContent = why(err, 'That change did not work.');
         showUsers((await api('/api/users')).users);  // put the boxes back as they are on the server
       }
     }
@@ -3144,7 +3160,7 @@
     qs('#btnUsers').onclick = async () => {
       qs('#usersError').textContent = '';
       try { showUsers((await api('/api/users')).users); qs('#usersDialog').showModal(); }
-      catch (err) { alert(typeof err === 'string' ? err : 'Could not read the users.'); }
+      catch (err) { alert(why(err, 'Could not read the users.')); }
     };
     qs('#usersClose').onclick = () => qs('#usersDialog').close();
     qs('#addUserForm').onsubmit = async e => {
@@ -3157,13 +3173,14 @@
         showUsers(r.users);
         ['#auName', '#auEmail', '#auPass'].forEach(s => { qs(s).value = ''; });
         qs('#auAdmin').checked = false;
-      } catch (err) { qs('#usersError').textContent = typeof err === 'string' ? err : 'Could not add the user.'; }
+      } catch (err) { qs('#usersError').textContent = why(err, 'Could not add the user.'); }
     };
 
-    loadMe().catch(() => {});
-    loadLists().catch(() => listMessage('Could not read the saved lists.', true));
-    loadFiles().catch(() => fileMessage('Could not read your files.', true));
-    api('/api/keys').then(showKeys).then(loadPauses).catch(() => {});
+    loadMe().catch(e => listMessage(why(e, 'Could not read your account.'), true));
+    loadLists().catch(e => listMessage(why(e, 'Could not read the saved lists.'), true));
+    loadFiles().catch(e => fileMessage(why(e, 'Could not read your files.'), true));
+    api('/api/keys').then(showKeys).then(loadPauses)
+      .catch(e => listMessage(why(e, 'Could not read which keys are saved.'), true, '#sourceMessages'));
     // The lists and files sections stay as they were left: open or closed.
     [['#listsDetails', 'listsOpen'], ['#filesDetails', 'filesOpen']].forEach(([sel, key]) => {
       const box = qs(sel);

@@ -50,8 +50,13 @@ def _fernet() -> Fernet:
 
 
 def _check(name: str, value: str) -> None:
-    if name not in NAMES or not re.fullmatch(r"[!-~]{0,4096}", value):
-        raise ValueError("That does not look like a valid key.")
+    if name not in NAMES:
+        raise ValueError(f"{name!r} isn't a service this app keeps a key for.")
+    if len(value) > 4096:
+        raise ValueError("That key is too long to be a real key (over 4096 characters).")
+    if not re.fullmatch(r"[!-~]*", value):
+        raise ValueError("That key has spaces or characters a key can't have. Copy it again, without spaces or "
+                         "line breaks.")
 
 
 def _store(conn, uid: int, name: str, value: str) -> None:

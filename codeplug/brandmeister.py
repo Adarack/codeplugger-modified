@@ -63,8 +63,9 @@ def get_all_devices(api_key: str = "", force_refresh: bool = False) -> list[dict
     if not force_refresh and _DEVICES_CACHE.exists():
         try:
             return json.loads(_DEVICES_CACHE.read_text())["devices"]
-        except Exception:
-            pass
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"[brandmeister] The saved device list {_DEVICES_CACHE} can't be read ({type(e).__name__}: {e}); "
+                  "it is downloaded again if a key is saved.")
     api_key = api_key or _load_api_key()
     if not api_key and not force_refresh:
         return []
@@ -121,8 +122,9 @@ def get_all_talkgroups(api_key: str = "", force_refresh: bool = False) -> dict[i
         try:
             raw = json.loads(_TALKGROUPS_CACHE.read_text())
             return {int(k): v for k, v in raw.items()}
-        except Exception:
-            pass
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            print(f"[brandmeister] The saved talkgroup list {_TALKGROUPS_CACHE} can't be read ({type(e).__name__}: {e}); "
+                  "it is downloaded again if a key is saved.")
     api_key = api_key or _load_api_key()
     if not api_key and not force_refresh:
         return {}
@@ -145,21 +147,15 @@ def get_device_talkgroups(device_id: int, api_key: str = "") -> list[dict]:
     """
     Fetch the static talkgroup configuration for a specific BM device.
 
-    Returns list of {talkgroup: int, slot: int, repeaterid: int}.
-    Returns [] on any error (device not found, network error).
+    Returns list of {talkgroup: int, slot: int, repeaterid: int}; [] when BrandMeister has no such device.
+    Other failures raise (httpx.HTTPError, ValueError), so the caller can say what went wrong.
 
     Endpoint: GET /v2/device/{id}/talkgroup/
     """
     api_key = api_key or _load_api_key()
-    try:
-        with httpx.Client(timeout=_TIMEOUT) as client:
-            resp = client.get(
-                f"{BM_API_BASE}/device/{device_id}/talkgroup/",
-                headers=_headers(api_key),
-            )
-        if resp.status_code == 404:
-            return []
-        resp.raise_for_status()
-        return resp.json() or []
-    except Exception:
+    with httpx.Client(timeout=_TIMEOUT) as client:
+        resp = client.get(f"{BM_API_BASE}/device/{device_id}/talkgroup/", headers=_headers(api_key))
+    if resp.status_code == 404:
         return []
+    resp.raise_for_status()
+    return resp.json() or []
