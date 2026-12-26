@@ -168,7 +168,12 @@ The page runs top to bottom in one column:
 3. Pick one or more **states** to search
 4. Choose which **networks** you care about (BrandMeister, DMR-MARC, Tristate). **Data downloads** (your own API keys)
    and **Your repeater lists** follow
-5. Press RadioID's **Download repeaters** (and RepeaterBook's, if you have a token), then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater is verified on the BrandMeister network.
+5. Press RadioID's **Download repeaters** (and RepeaterBook's, if you have a token), then search. The app shows every DMR repeater saved for those states — check/uncheck to include or exclude. A green ✓BM badge means the repeater, by callsign and frequency, is on the BrandMeister network.
+   The **Talkgroups (from)** column says where each repeater's talkgroups come from: **BM** (BrandMeister's own settings),
+   **NEDECN** (its pages), **RadioID** (entered by hand, may be old) or **none** (the network's defaults); "→ BM" and
+   "BM when made" mean BrandMeister's own are read when the codeplug is made. Repeaters only BrandMeister lists (linked
+   devices whose town and state it can read) are added, marked **BrandMeister only**, and left unticked. The codeplug's
+   README says where each repeater's talkgroups came from.
    Click **Search Analog Repeaters** to add FM repeaters from your own local database, once you have filled it. They'll be grouped into zones by state and band — for example "IL 2m Analog", "IN 70cm Analog". When one repeater is listed twice, under two towns within 10 miles of each other with the same frequencies and tone, both rows say **Same channel as …** and only one is ticked (the plainer town name); tick the other instead if you like. Identical settings farther apart are usually two repeaters and are left alone.
 6. Under **Talkgroups**, one tab per digital mode the WaveX firmware supports (DMR, NXDN, P25, dPMR, YSF, M17,
    D-STAR). With Baofeng's factory firmware chosen in step 2 only the DMR tab shows, since that firmware does analog, APRS
@@ -188,20 +193,23 @@ The page runs top to bottom in one column:
    and options, is saved with your account and comes back on your next visit (the terms of use aren't).
    The repeater searches in step 5 run again by themselves, and the page warns before making a codeplug without repeaters.
 8. Under **Generate**, choose what to export and whether to keep a copy in My files, check the summary of your codeplug,
-   agree to the terms of use and click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README
+   agree to the terms of use and click **Generate & Download** — you get a ZIP containing the 4 CSV files plus a README.
+   First the app checks the codeplug against the chosen radio's limits (WaveX: 4000 channels, 128 zones, 511 talk group
+   names ...) and, if something wouldn't fit, lists it and asks before downloading, so you can change your picks first
 
 ---
 
 ## Optional: your own API keys
 
 Enter keys under "Data downloads" on the page, then press the download button to fill the local database for the states
-you picked. Downloads run only when you press a button.
+you picked. Downloads run only when you press a button. Under each button the page says how old that data is, when
+RepeaterBook's is deleted, and when it can be downloaded again.
 
 | Site | What you need | What it adds |
 |---|---|---|
-| [RadioID](https://radioid.net/data-access-guide) | A free personal key, needed to download | Repeaters of every kind it lists (*Download repeaters*): DMR with networks and talkgroups, and P25, NXDN and D-STAR. Your own DMR and NXDN IDs, and an optional contact list. Uses RadioID's daily files, not its API. |
+| [RadioID](https://radioid.net/data-access-guide) | A free personal key, needed to download | Repeaters of every kind it lists (*Download repeaters*): DMR with networks and talkgroups, and P25, NXDN and D-STAR. Your own DMR and NXDN IDs, and an optional contact list. Uses RadioID's daily files, not its API. A day-old file is asked for again with its ETag: when RadioID says it hasn't changed, it isn't sent and the saved lists are kept. Only RadioID's version headers are kept for this; the files are still deleted after a day. |
 | [RepeaterBook](https://www.repeaterbook.com/wiki/doku.php?id=api) | Your own token for this app | Repeaters of every kind it lists (*Download repeaters*): FM, DMR, P25, NXDN, System Fusion, D-STAR and M17, with their details. One request a state; deleted after 24 hours |
-| [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and each BrandMeister repeater's static talkgroups as its sysop set them. These come before RadioID's list, which is often old; RadioID's stays when BrandMeister has none or can't be reached. A repeater is matched by callsign and output frequency, and its answer is kept a day |
+| [BrandMeister](https://help.brandmeister.network/hotspots/api-manager/) | Nothing. The lists this app uses are public, so a key is optional. Downloaded at most once a day. | Talkgroup names for the hotspot picker, the ✓BM badge, and each BrandMeister repeater's static talkgroups as its sysop set them. These come before RadioID's list, which is often old; RadioID's stays when BrandMeister has none or can't be reached. A repeater is matched by callsign and output frequency, and its answer is kept a day. Linked repeaters only BrandMeister lists are added to the DMR search |
 | [TGIF Network](https://tgif.network/talkgroups.php) | Nothing | TGIF's talkgroup list for the TGIF tab. Shared; downloaded at most once a day. |
 | [FreeSTAR](https://freestar.network/services/) | Nothing | SystemX's talkgroups for the SystemX tab, and FreeSTAR's NXDN, P25, YSF and M17 destinations for those tabs. Shared; downloaded at most once a day, asking FreeSTAR whether its directory changed (its fair use is 60 requests an hour). |
 | [WPSD](https://wpsd.radio/) (your own hotspot) | Your hotspot's address and an API token made in its dashboard | Step 7's hotspot frequencies (the radio's are the hotspot's the other way round), the TGIF and SystemX dial prefixes from DMRGateway's rewrite rules, your NXDN ID, and which modes are on: a codeplug with channels for a mode that is off on the hotspot gets a warning. The server asks the hotspot (only GETs of its settings; nothing is changed), so it must reach it on your network. Loopback and link-local addresses are refused. |

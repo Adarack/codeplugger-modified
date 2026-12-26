@@ -11,6 +11,7 @@ Use --refresh-bm to force a fresh download.
 
 import json
 import pathlib
+import re
 import time
 import httpx
 
@@ -80,14 +81,19 @@ def get_all_devices(api_key: str = "", force_refresh: bool = False) -> list[dict
     return devices
 
 
+def base_callsign(name: str) -> str:
+    """The callsign at the start of a device name: BrandMeister has names such as "W1HDN Torrington"."""
+    return re.split(r"[\s/,;()]+", (name or "").strip().upper(), maxsplit=1)[0]
+
+
 def build_repeater_index(devices: list[dict]) -> dict[str, list[dict]]:
     """
     Return callsign → [device records] for actual repeaters only (tx != rx).
-    Hotspots (tx == rx) are excluded.
+    Hotspots (tx == rx) are excluded. The key is the callsign alone, without the town some names carry.
     """
     index: dict[str, list[dict]] = {}
     for d in devices:
-        cs = (d.get("callsign") or "").upper().strip()
+        cs = base_callsign(d.get("callsign") or "")
         if not cs:
             continue
         if d.get("tx", "") == d.get("rx", ""):
@@ -97,11 +103,55 @@ def build_repeater_index(devices: list[dict]) -> dict[str, list[dict]]:
 
 
 def is_on_brandmeister(callsign: str, index: dict[str, list[dict]]) -> bool:
-    return callsign.upper() in index
+    return base_callsign(callsign) in index
 
 
 def get_repeater_records(callsign: str, index: dict[str, list[dict]]) -> list[dict]:
-    return index.get(callsign.upper(), [])
+    return index.get(base_callsign(callsign), [])
+
+
+_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
+    "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho",
+    "IL": "Illinois", "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York", "NC": "North Carolina",
+    "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania",
+    "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas",
+    "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington", "WV": "West Virginia",
+    "WI": "Wisconsin", "WY": "Wyoming", "DC": "District of Columbia",
+}
+_STATE_NAMES = {v.casefold(): v for v in _STATES.values()}
+
+
+def place_of(device: dict) -> tuple[str, str] | None:
+    """
+    (town, US state) from a device's city, such as "Vernon,CT" or "Torrington, Connecticut, USA". None when no US
+    state can be read from it: the sysop types this field, so many can't be placed.
+    """
+    parts = [p.strip() for p in str(device.get("city") or "").split(",") if p.strip()]
+    while parts and parts[-1].casefold().strip(".") in ("usa", "us", "united states", "united states of america"):
+        parts.pop()
+    if len(parts) < 2:
+        return None
+    last = parts[-1]
+    state = _STATES.get(last.upper().strip(".")) or _STATE_NAMES.get(last.casefold())
+    if not state:
+        return None
+    town = " ".join(parts[0].split())
+    return (town.title() if town.isupper() or town.islower() else town), state
+
+
+def coordinates(device: dict) -> tuple[float | None, float | None]:
+    """The device's coordinates; BrandMeister's placeholder 50, -3 (and 0, 0) means none were set."""
+    try:
+        lat, lon = float(device.get("lat")), float(device.get("lng"))
+    except (TypeError, ValueError):
+        return None, None
+    if (round(lat), round(lon)) in ((50, -3), (0, 0)) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None, None
+    return lat, lon
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +241,14 @@ def _save_device_cache(cache: dict) -> None:
               f"({type(e).__name__}: {e}); they will be asked again next time.")
 
 
+def cached_device_talkgroups(device_id: int, max_age: float = DEVICE_TGS_MAX_AGE) -> list[dict] | None:
+    """A device's talkgroups as saved less than a day ago, or None; never asks BrandMeister."""
+    saved = _read_device_cache().get(str(device_id))
+    if isinstance(saved, dict) and time.time() - saved.get("at", 0) < max_age and isinstance(saved.get("tgs"), list):
+        return saved["tgs"]
+    return None
+
+
 def get_device_talkgroups(device_id: int, api_key: str = "", max_age: float = DEVICE_TGS_MAX_AGE) -> list[dict]:
     """
     Fetch the static talkgroup configuration for a specific BM device.
@@ -202,10 +260,8 @@ def get_device_talkgroups(device_id: int, api_key: str = "", max_age: float = DE
     Endpoint: GET /v2/device/{id}/talkgroup/
     """
     global _last_device_request
-    cache = _read_device_cache()
-    saved = cache.get(str(device_id))
-    if isinstance(saved, dict) and time.time() - saved.get("at", 0) < max_age and isinstance(saved.get("tgs"), list):
-        return saved["tgs"]
+    if (saved := cached_device_talkgroups(device_id, max_age)) is not None:
+        return saved
     api_key = api_key or _load_api_key()
     if (wait := _last_device_request + _DEVICE_GAP - time.monotonic()) > 0:
         time.sleep(wait)
@@ -221,6 +277,7 @@ def get_device_talkgroups(device_id: int, api_key: str = "", max_age: float = DE
         tgs = resp.json() or []
         if not isinstance(tgs, list):
             raise ValueError(f"BrandMeister's talkgroups for device {device_id} aren't a list")
+    cache = _read_device_cache()
     cache[str(device_id)] = {"at": time.time(), "tgs": tgs}
     _save_device_cache(cache)
     return tgs

@@ -561,6 +561,7 @@
     .mt-1 { margin-top: .5rem; }
     .mb-1 { margin-bottom: .5rem; }
 
+    .dl-age { margin: 4px 0 0; font-size: .85em; }
     .dl-progress { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; }
     .dl-progress progress { flex: 1; max-width: 360px; height: 10px; accent-color: var(--accent, #2563eb); }
     .dl-progress span { font-size: 0.85rem; }
@@ -1011,7 +1012,7 @@
                     <th>CC</th>
                     <th>Network</th>
                     <th>BM</th>
-                    <th class="hide-mobile">Timeslots</th>
+                    <th class="hide-mobile">Talkgroups (from)</th>
                   </tr>
                 </thead>
                 <tbody id="repeaterTbody"></tbody>
@@ -1913,7 +1914,29 @@
     }
 
     /** Sites that asked for a pause turn their download buttons off until it ends, then on again by themselves. */
+    /** Under each download button: how old that data is, when it is deleted, and when it can be downloaded again. */
+    async function loadAges() {
+      let ages;
+      try { ages = await api('/api/download-ages'); } catch (e) { ages = null; }
+      qsa('.source').forEach(el => {
+        const services = [el.dataset.service, ...[...el.querySelectorAll('[data-download]')].map(b => b.dataset.download)];
+        services.forEach(service => {
+          if (!ages || !(service in ages)) return;
+          const button = el.querySelector(service === el.dataset.service ? '[data-act=fetch]:not([data-download])' : `[data-download="${service}"]`);
+          if (!button) return;
+          const row = button.closest('.row');
+          let line = row.nextElementSibling;
+          if (!line || !line.classList.contains('dl-age')) {
+            line = document.createElement('p'); line.className = 'dl-age muted'; row.after(line);
+          }
+          line.textContent = ages[service];
+        });
+      });
+    }
+    setInterval(loadAges, 5 * 60 * 1000);  // "3 h ago" stays right while the page is open
+
     async function loadPauses() {
+      loadAges();
       try { sitePauses = await api('/api/fetch-pauses'); } catch (e) { sitePauses = {}; }
       showKeys(keyStatus);
       clearTimeout(pauseTimer);
@@ -2428,6 +2451,20 @@
       }
     }
 
+    // Where a repeater's talkgroups come from: BrandMeister's and NEDECN's own lists are current, RadioID's may be old
+    const TG_SOURCES = {
+      BrandMeister: ['BM', 'badge-bm', "BrandMeister's own settings for this repeater, as its sysop set them"],
+      NEDECN: ['NEDECN', 'badge-both', "NEDECN's page for this repeater"],
+      RadioID: ['RadioID', 'badge-info', "RadioID's list, entered by hand: it may be old"],
+    };
+    function tgSourceBadge(r) {
+      if (r.bm_later && !r.tg_source)
+        return '<span class="badge badge-bm" title="Talkgroups from: BrandMeister\'s own settings for this repeater, read when the codeplug is made. If it has none, the network\'s defaults are used.">BM when made</span> ';
+      const [text, cls, title] = TG_SOURCES[r.tg_source] || ['none', 'badge-warn', 'No talkgroups are known: the network\'s defaults are used'];
+      const later = r.bm_later ? ' BrandMeister\'s own talkgroups are read when the codeplug is made and replace these.' : '';
+      return `<span class="badge ${cls}" title="Talkgroups from: ${escapeHtml(title + '.' + later)}">${text}${r.bm_later ? ' → BM' : ''}</span> `;
+    }
+
     function renderRepeaters() {
       const tbody = qs('#repeaterTbody');
       tbody.innerHTML = '';
@@ -2440,14 +2477,14 @@
         tr.innerHTML = `
           <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${chosenOr(repeaterChoice, r.key, r.selected) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
-          <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${r.listed_by === 'RepeaterBook' ? '<span class="badge badge-warn" title="Only RepeaterBook lists this DMR repeater: no network or talkgroups are known for it, so its channel has none. Check its talkgroups with the repeater owner.">RepeaterBook only</span>' : ''}${(r.listed_by || '').startsWith('RepeaterBook +') ? '<span class="badge badge-both" title="Frequencies, color code and town from RepeaterBook; network and talkgroups from RadioID">RepeaterBook</span>' : ''}${r.nedecn === 'listed' ? '<span class="badge badge-both" title="On NEDECN\'s own repeater list: details and talkgroups from its NEDECN page">NEDECN</span>' : ''}${r.nedecn === 'not listed' ? '<span class="badge badge-warn" title="RadioID lists this as a NEDECN repeater, but NEDECN\'s own list does not have it. It may be off the air or no longer on NEDECN.">Not on NEDECN\'s list</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
+          <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${r.listed_by === 'BrandMeister' ? '<span class="badge badge-warn" title="Only BrandMeister lists this repeater (a linked device with this town and state). Its talkgroups are read from BrandMeister when the codeplug is made.">BrandMeister only</span>' : ''}${r.listed_by === 'RepeaterBook' ? '<span class="badge badge-warn" title="Only RepeaterBook lists this DMR repeater: no network or talkgroups are known for it, so its channel has none. Check its talkgroups with the repeater owner.">RepeaterBook only</span>' : ''}${(r.listed_by || '').startsWith('RepeaterBook +') ? '<span class="badge badge-both" title="Frequencies, color code and town from RepeaterBook; network and talkgroups from RadioID">RepeaterBook</span>' : ''}${r.nedecn === 'listed' ? '<span class="badge badge-both" title="On NEDECN\'s own repeater list: details and talkgroups from its NEDECN page">NEDECN</span>' : ''}${r.nedecn === 'not listed' ? '<span class="badge badge-warn" title="RadioID lists this as a NEDECN repeater, but NEDECN\'s own list does not have it. It may be off the air or no longer on NEDECN.">Not on NEDECN\'s list</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td>${escapeHtml(r.city)}${milesText(r)}</td>
           <td class="hide-mobile">${escapeHtml(r.state)}</td>
           <td class="hide-mobile">${r.rx_freq.toFixed(4)}</td>
           <td>${r.color_code}</td>
           <td>${escapeHtml(r.network)}</td>
           <td>${r.bm_verified ? '<span class="badge badge-bm">✓ BM</span>' : '<span class="badge badge-warn">—</span>'}</td>
-          <td class="hide-mobile"><span class="muted">${escapeHtml(r.timeslot_summary)}</span></td>
+          <td class="hide-mobile">${tgSourceBadge(r)}<span class="muted">${escapeHtml(r.timeslot_summary)}</span></td>
         `;
         tbody.appendChild(tr);
       });
@@ -2998,6 +3035,21 @@
           name_length: nameLength(),
         });
 
+        // First only ask what the radio couldn't hold, so it can be changed before anything is downloaded
+        busy(qs('#btnGenerate'), 'Checking…');
+        const check = await send('/api/generate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...JSON.parse(body), check_only: true, keep_copy: false }),
+        });
+        if (!check.ok) throw await failure(check);
+        const { limits = [] } = await check.json();
+        if (limits.length && !confirm(`This codeplug has more than the radio holds:\n\n• ${limits.join('\n• ')}`
+                                      + '\n\nDownload it anyway? (Cancel to change your picks first.)')) {
+          idle(qs('#btnGenerate'), 'Generate & download');
+          updateSummary();
+          return;
+        }
+        busy(qs('#btnGenerate'), 'Generating…');
         const resp = await send('/api/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

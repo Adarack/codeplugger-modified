@@ -26,6 +26,7 @@ class Repeater:
     lon: Optional[float] = None
     nedecn: str = ""        # "listed": on NEDECN's own list; "not listed": RadioID says NEDECN but NEDECN does not
     listed_by: str = ""     # "RepeaterBook", "RepeaterBook + RadioID"; blank: RadioID (or NEDECN) alone
+    tg_source: str = ""     # where the talkgroups came from: "BrandMeister", "NEDECN", "RadioID"; blank: none known
 
     @property
     def tx_freq(self) -> float:

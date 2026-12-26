@@ -172,6 +172,85 @@ def paused_until(site: str) -> float:
         conn.close()
 
 
+_AGE_SERVICES = {  # service: (what a row is, kept for a day only, can be downloaded once a day)
+    "radioid": ("state", False, False), "radioid_contacts": ("continent", False, False),
+    "repeaterbook": ("state", True, False), "nedecn": ("", False, True), "brandmeister": ("", False, True),
+    "dvref": ("", False, True), "tgif": ("", False, True), "freestar": ("", False, True),
+}
+
+
+def _ago(seconds: float) -> str:
+    minutes = max(0, round(seconds / 60))
+    if minutes < 1:
+        return "just now"
+    if minutes < 90:
+        return f"{minutes} min ago"
+    hours = round(minutes / 60)
+    return f"{hours} h ago" if hours < 48 else f"{round(hours / 24)} days ago"
+
+
+def _in(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    return f"{minutes} min" if minutes < 90 else f"{round(minutes / 60)} h"
+
+
+def _when(at: float, now: float) -> str:
+    """A time of day, with "tomorrow" or the date when it isn't today."""
+    day, today = time.localtime(at), time.localtime(now)
+    if day[:3] == today[:3]:
+        return _clock(at)
+    if (at - now) < 2 * 86400 and time.localtime(now + 86400)[:3] == day[:3]:
+        return f"{_clock(at)} tomorrow"
+    return f"{_clock(at)} on {time.strftime('%b %d', day)}"
+
+
+def download_ages(now: float | None = None) -> dict[str, str]:
+    """One line for each download box: how old its data is, when it expires, and when it can be downloaded again."""
+    now = time.time() if now is None else now
+    conn = repeater_db.get_connection()
+    try:
+        rows = conn.execute("SELECT service, state, MAX(CASE WHEN ok = 1 THEN at END), MAX(at) FROM downloads "
+                            "GROUP BY service, state").fetchall()
+    finally:
+        conn.close()
+    found: dict[str, list[tuple[str, float | None, float]]] = {}
+    for service, state, good, tried in rows:
+        found.setdefault(service, []).append((state or "", good, tried))
+    out = {}
+    for service, (unit, expires, daily) in _AGE_SERVICES.items():
+        entries = found.get(service, [])
+        good = [(s, g) for s, g, _ in entries if g]
+        tried = max((t for _, _, t in entries), default=0.0)
+        newest = max((g for _, g in good), default=0.0)
+        if not good:
+            text = "Not downloaded yet."
+        elif unit:
+            oldest_state, oldest = min(good, key=lambda sg: sg[1])
+            if len(good) == 1:
+                text = f"Downloaded for 1 {unit} ({oldest_state}), {_ago(now - newest)}."
+            else:
+                text = (f"Downloaded for {len(good)} {unit}s: newest {_ago(now - newest)}, "
+                        f"oldest {_ago(now - oldest)} ({oldest_state}).")
+        else:
+            text = f"Downloaded {_ago(now - newest)}."
+        if expires and good:
+            gone = sorted(s for s, g in good if now - g >= repeater_db.DAY)
+            live = [g for s, g in good if now - g < repeater_db.DAY]
+            if gone:
+                text += f" Deleted after 24 hours for {', '.join(gone)}: download again to use them."
+            if live:
+                text += f" Kept 24 hours: the next is deleted in {_in(min(live) + repeater_db.DAY - now)}."
+        if tried > newest:
+            text += f" The last try, at {_when(tried, now)}, saved nothing."
+        until = paused_until(service) if service in ("repeaterbook", "dvref", *NETWORK_SITES) else 0.0
+        if daily and newest and now - newest < repeater_db.DAY:
+            until = max(until, newest + repeater_db.DAY)
+        if until > now:
+            text += f" Can be downloaded again after {_when(until, now)} (in {_in(until - now)})."
+        out[service] = text
+    return out
+
+
 def _retry_after(value: str, now: float) -> float:
     """Seconds to stay away after a 429: what the site asks for, or an hour if it does not say."""
     try:
@@ -277,10 +356,24 @@ def fetch_states(service: str, states: list[str], progress=_no_progress) -> list
     for i, state in enumerate(states):
         label = f"{state} ({i + 1} of {len(states)})"
         progress(i, len(states), label)
+        since = None
+        if service in ("radioid", "radioid_contacts"):  # RadioID is asked if its file changed since these were saved
+            conn = repeater_db.get_connection()
+            try:
+                since = repeater_db.saved_since(conn, service, kind, state)
+            finally:
+                conn.close()
         try:
-            rows = _with_retries(lambda: fetch(state), label, site, progress, i, len(states))
+            rows = _with_retries(lambda: fetch(state, since=since) if since is not None else fetch(state),
+                                 label, site, progress, i, len(states))
         except Skip as e:
             messages.append({"text": f"{state}: {e}", "error": False})
+            continue
+        except radioid.Unchanged:
+            _log(uid, service, state, True)
+            messages.append({"text": f"{state}: RadioID's list hasn't changed since {_clock(since)} on "
+                                     f"{time.strftime('%b %d', time.localtime(since))}, so it wasn't downloaded "
+                                     f"again. The saved {things} are kept.", "error": False})
             continue
         except (FetchError, httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             text = str(e) if isinstance(e, FetchError) else explain(site, e)
@@ -311,9 +404,22 @@ def fetch_continents(continents: list[str], progress=_no_progress) -> list[dict]
                          "Contacts already saved can be used without one.")
     uid = users.user_id()
     progress(0, len(continents) + 1, "RadioID's user list")
+    conn = repeater_db.get_connection()
+    try:  # asked only if the list changed, when every continent is still saved
+        saved = [repeater_db.saved_since(conn, "radioid_contacts", "radioid_contacts", c) for c in continents]
+    finally:
+        conn.close()
+    since = min(saved) if saved and None not in saved else None
     try:
-        found, unmatched = _with_retries(lambda: radioid.contact_rows_by_continent(continents),
+        found, unmatched = _with_retries(lambda: radioid.contact_rows_by_continent(continents, since=since),
                                          "RadioID's user list", "RadioID", progress, 0, len(continents) + 1)
+    except radioid.Unchanged:
+        for c in continents:
+            _log(uid, "radioid_contacts", c, True)
+        progress(len(continents) + 1, len(continents) + 1, "Done")
+        return [{"text": f"RadioID's user list hasn't changed since {_clock(since)} on "
+                         f"{time.strftime('%b %d', time.localtime(since))}, so it wasn't downloaded again. "
+                         f"The saved contacts for {', '.join(continents)} are kept.", "error": False}]
     except (FetchError, httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         for c in continents:
             _log(uid, "radioid_contacts", c, False)
