@@ -453,6 +453,8 @@ DATA_CREDITS = {
     "dstarinfo": "D-STAR reflectors and what each module is used for: from DSTARInfo's reflector\n"
                  "list, for personal use (Compilation Copyright DSTARInfo).\n"
                  "http://www2.dstarinfo.com/reflectors.aspx",
+    "mygmrs": "GMRS repeaters: from the myGMRS.com exports you uploaded yourself.\n"
+              "https://mygmrs.com/",
     "wpsd": "Hotspot frequencies, dial prefixes and modes: read from your own WPSD hotspot's\n"
             "API when you asked. https://wpsd.radio/",
     "census": "Town locations for distances: US Census Bureau Gazetteer files.\n"
