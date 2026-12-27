@@ -366,7 +366,7 @@ def delete(conn: sqlite3.Connection, uid: int, actor: int) -> None:
     if _active_admins(conn) == {uid}:
         raise AccountError("This is the last admin. Make someone else an admin first.")
     with conn:
-        for table in ("sessions", "user_settings", "user_keys", "codeplug_history"):
+        for table in ("sessions", "user_settings", "user_keys", "codeplug_history", "custom_repeaters"):
             conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (uid,))
         for table in ("fetched_analog", "fetched_digital", "gmrs_repeaters"):
             conn.execute(f"DELETE FROM {table} WHERE added_by = ?", (uid,))
