@@ -57,7 +57,8 @@ def _value(el: ET.Element):
         return None
     kids = list(el)
     kind = el.get(f"{{{_XSI}}}type", "")
-    if el.get(f"{{{_ENC}}}arrayType") is not None or kind.endswith(":Array"):
+    if (el.get(f"{{{_ENC}}}arrayType") is not None or kind.endswith(":Array")
+            or (kids and all(k.tag.rsplit("}", 1)[-1] == "item" for k in kids))):
         return [_value(k) for k in kids]
     if kids:
         return {k.tag.rsplit("}", 1)[-1]: _value(k) for k in kids}
@@ -129,7 +130,7 @@ class Session:
             code = (fault.findtext("faultcode") or "").strip()
             text = (fault.findtext("faultstring") or "").strip() or "no reason given"
             if code.upper() == "AUTH" or re.search(r"password|username|login|subscri|premium|key", text, re.I):
-                raise RRError(f"RadioReference refused the sign-in: {text}. Check your username and password, and that "
+                raise RRError(f"RadioReference refused the sign-in: {text.strip().rstrip(".")}. Check your username and password, and that "
                               f"your RadioReference Premium subscription is active.")
             raise RRError(f"RadioReference answered {method} with an error: {text}.")
         r.raise_for_status()
@@ -224,6 +225,30 @@ def _number(v):
         return None
 
 
+def _tag_text(s: Session, tags, cache: dict) -> str:
+    """A frequency's tags as "Law Dispatch, Fire-Tac". Takes a list, one tag on its own, or tags given only by
+    number (their names then come from one getTag call a download)."""
+    if isinstance(tags, dict):
+        tags = tags.get("item", tags)
+    if not isinstance(tags, list):
+        tags = [tags] if tags else []
+    names = []
+    for t in tags:
+        text = str(t.get("tagDescr") or "").strip() if isinstance(t, dict) else ""
+        tid = t.get("tagId") if isinstance(t, dict) else t
+        if not text and tid not in (None, ""):
+            if "tags" not in cache:
+                try:
+                    cache["tags"] = {str(x.get("tagId")): str(x.get("tagDescr") or "").strip()
+                                     for x in s.call("getTag", id=0) or [] if isinstance(x, dict)}
+                except RRError:
+                    cache["tags"] = {}
+            text = cache["tags"].get(str(tid), "")
+        if text and text not in names:
+            names.append(text)
+    return ", ".join(names)[:120]
+
+
 def _modes(s: Session, cache: dict) -> dict:
     if "modes" not in cache:
         cache["modes"] = {str(m.get("mode")): str(m.get("modeName") or "") for m in s.call("getMode", mode=0) or []}
@@ -244,8 +269,7 @@ def _freq_row(s: Session, f: dict, where: dict, cache: dict) -> dict | None:
     if not kind or (band == "air") != (kind == "AM"):
         return None
     tone = tone_of(f.get("tone"))
-    tags = ", ".join(str(t.get("tagDescr") or "").strip() for t in f.get("tags") or [] if isinstance(t, dict)
-                     and t.get("tagDescr"))
+    tags = _tag_text(s, f.get("tags"), cache)
     return {**where, "kind": "conv", "fid": f.get("fid"), "rx_freq": out_mhz, "input": _number(f.get("in")),
             "mode": kind, "tone": tone.get("tone", ""), "nac": str(f.get("nac") or tone.get("nac") or ""),
             "ran": tone.get("ran"), "tone_text": str(f.get("tone") or "").strip()[:20],
@@ -317,8 +341,15 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
     where = {"ctid": county["ctid"], "county": name, "state": county["state"], "source": name,
              "lat": _number(info.get("lat")), "lon": _number(info.get("lon"))}
     rows = _cats(s, info.get("cats"), where, cache, progress, progress)
-    if agencies:
-        for agency in info.get("agencyList") or []:
+    agency_list, trs_list = info.get("agencyList") or [], info.get("trsList") or []
+    statewide = re.fullmatch(r"statewide", name, re.I) is not None
+    if statewide:   # RadioReference lists statewide frequencies under the state's own agencies and systems
+        stid = county.get("stid") or state_ids(s).get(county["state"])
+        state = (s.call("getStateInfo", stid=stid) or {}) if stid else {}
+        agency_list = list(agency_list) + list(state.get("agencyList") or [])
+        trs_list = list(trs_list) + list(state.get("trsList") or [])
+    if agencies or statewide:
+        for agency in agency_list:
             if not isinstance(agency, dict) or not agency.get("aid"):
                 continue
             a = s.call("getAgencyInfo", aid=agency["aid"]) or {}
@@ -326,7 +357,7 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
                   "lat": _number(a.get("lat")) or where["lat"], "lon": _number(a.get("lon")) or where["lon"]}
             rows += _cats(s, a.get("cats"), aw, cache, progress, progress)
     if trunked:
-        for system in info.get("trsList") or []:
+        for system in trs_list:
             if isinstance(system, dict) and system.get("sid"):
                 progress(f"{name}: {system.get('sName') or 'trunked system'}")
                 rows += _trunk_rows(s, system, county["ctid"], where, cache)
