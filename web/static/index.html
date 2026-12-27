@@ -1940,8 +1940,10 @@
             const named = /_([A-Za-z]{2})\.kml$/i.exec(f.name);
             const state = named ? named[1].toUpperCase() : (prompt(`Which state is ${f.name} for? (e.g. MA)`) || '').trim();
             if (!state) { listMessage(`${f.name}: not added, as its state wasn't given.`, true); continue; }
+            // owners' notes can hold pictures (most of a big state's file): they're never used, so they aren't sent
+            const text = (await f.text()).replace(/data:image\/[\w.+-]+;base64,[A-Za-z0-9+\/=\s]*/gi, '');
             const r = await api('/api/data?state=' + encodeURIComponent(state),
-                                { method: 'PUT', headers: { 'Content-Type': 'application/vnd.google-earth.kml+xml' }, body: f });
+                                { method: 'PUT', headers: { 'Content-Type': 'application/vnd.google-earth.kml+xml' }, body: text });
             listMessage(`${f.name}: ${r.saved} GMRS repeaters saved for ${r.state}.`
               + (r.unusable ? ` Left out, not on a GMRS repeater frequency: ${r.unusable}.` : ''));
             continue;
