@@ -24,8 +24,10 @@ affiliated with or endorsed by RepeaterBook. With your own RepeaterBook token, *
 RepeaterBook lists for a state (FM, DMR, P25, NXDN, System Fusion, D-STAR and M17) with its details: tones, use,
 operational status, landmark, notes, EmComm and linked nodes. RepeaterBook is the first source for what it lists
 (frequencies, offset, color code, town and location); RadioID adds DMR networks and talkgroups. Downloads are limited by
-RepeaterBook's terms (10 a day, one a state a day) and deleted after 24 hours; channels in codeplugs you made, and kept in
-My files, stay. You can also upload a CSV exported from RepeaterBook's website for analog repeaters.
+RepeaterBook's terms (10 a day and one a state a day, for each account) and deleted after 24 hours; channels in codeplugs
+you made, and kept in My files, stay. You can also upload a CSV exported from RepeaterBook's website for analog repeaters.
+RepeaterBook's data, downloaded or uploaded, is seen only by the account that added it: RepeaterBook's terms allow no
+redistribution.
 
 Other sources: RadioID (DMR, P25, NXDN and D-STAR repeaters, IDs and contacts), BrandMeister, NEDECN, DVRef, TGIF,
 FreeSTAR, DSTARInfo and your own WPSD hotspot; see [Credits and Data Sources](#credits-and-data-sources).
@@ -371,15 +373,21 @@ With sign-in off (`CODEPLUGGER_AUTH=none`, the default), anyone who can open the
 use, replace or remove its keys: keep the app on your own network, or turn sign-in on (below). With sign-in off you can
 also set keys in the environment, which takes priority: `RADIOID_API_KEY`, `REPEATERBOOK_API_TOKEN` and `BM_API_KEY`.
 
-**Shared lists.** Everything downloaded or uploaded is shared by everyone using the app, and searching it or making a
-codeplug needs no key. A key is needed only to ask a site for a new download, and each download uses the key of the
-person who asked: RepeaterBook and RadioID need one, NEDECN and BrandMeister don't. The download limits above are for
-the whole app, not for each person, and BrandMeister's talkgroups can be downloaded once a day. "Your repeater lists"
-shows who uploaded each list, or who last asked for a download. Anyone can delete their own uploads; only an admin can
-delete a list a site sent or someone else uploaded. An upload never changes a repeater a site sent or someone else
-uploaded: such rows are counted as already in the shared lists. A new download replaces only that site's rows for the
-state, so uploads stay. RadioID CSVs uploaded before accounts can't be told apart from downloads, so they count as a
-site's; RepeaterBook CSVs uploaded then become the first account's.
+**Shared lists, except RepeaterBook's.** Everything downloaded or uploaded is shared by everyone using the app, and
+searching it or making a codeplug needs no key, with one exception: RepeaterBook's data. This app is approved by
+RepeaterBook as a distributed client: each person uses their own token, and RepeaterBook allows no redistribution. So
+RepeaterBook repeaters, downloaded or uploaded as a CSV, are seen and used only by the account that added them, and are
+deleted with that account. Its limits (10 requests a day, one per state a day) count for each account; requests from the
+app stay 15 seconds apart, and a pause RepeaterBook asks for holds for everyone. A key is needed only to ask a site for a
+new download, and each download uses the key of the person who asked: RepeaterBook and RadioID need one, NEDECN and
+BrandMeister don't. The other download limits are for the whole app, and BrandMeister's talkgroups can be downloaded
+once a day. "Your repeater lists" shows who uploaded each list, or who last asked for a download. Anyone can delete their
+own uploads and RepeaterBook downloads; only an admin can delete a list a site sent or someone else uploaded. An upload
+never changes a repeater a site sent or someone else uploaded: such rows are counted as already in the shared lists. A
+new download replaces only that site's rows for the state (for RepeaterBook, only your own), so uploads stay. RadioID
+CSVs uploaded before accounts can't be told apart from downloads, so they count as a site's; RepeaterBook CSVs uploaded
+then become the first account's. RepeaterBook downloads from before this change become the account that last downloaded
+that state.
 
 ## Optional: sign-in and several users
 

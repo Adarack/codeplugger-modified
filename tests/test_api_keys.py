@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from codeplug import brandmeister, keys, radioid as radioid_files, repeater_db
-from codeplug import fetchers
+from codeplug import fetchers, users
 from codeplug.defaults import network_prefix
 from web.app import app
 
@@ -323,6 +323,58 @@ def test_daily_limit_counts_every_request_and_survives_delete(site, clock):
     assert len(site.seen) == 11
 
 
+def test_each_account_has_its_own_repeaterbook_limits_and_data(site, clock, monkeypatch):
+    """RepeaterBook approved this app as a distributed client: each account uses its own token, gets its own 10
+    requests a day and one per state, and sees only what it downloaded itself (no redistribution)."""
+    site.answer = pages(book())
+    save("repeaterbook", "rbuapp_owner")
+    assert "1 repeaters saved" in texts(fetch("repeaterbook"))
+    conn = repeater_db.get_connection()
+    owner = users.owner_id(conn)
+    with conn:
+        alice = conn.execute("INSERT INTO users (username) VALUES ('alice')").lastrowid
+    conn.close()
+    monkeypatch.setattr(users, "for_request", lambda scope: alice)
+    vermont = {"locations": [{"city": "", "state": "Vermont"}]}
+    assert client.post("/api/search-analog", json=vermont).json()["repeaters"] == []   # the owner's are not hers
+    assert "repeaterbook_api" not in {d["kind"] for d in client.get("/api/data").json()["lists"]}
+    assert client.get("/api/download-ages").json()["repeaterbook"] == "Not downloaded yet."
+    assert fetch("repeaterbook").status_code == 400                                      # her own token is needed
+    save("repeaterbook", "rbuapp_alice")
+    site.answer = pages(book(Callsign="W1ALI"))
+    assert "1 repeaters saved" in texts(fetch("repeaterbook"))                          # Vermont again: her own
+    assert site.seen[-1].headers["X-RB-App-Token"] == "rbuapp_alice"
+    found = client.post("/api/search-analog", json=vermont).json()["repeaters"]
+    assert [r["callsign"] for r in found] == ["W1ALI"]
+    fetch("repeaterbook", {"states": TEN[1:]})                                           # 9 more: 10 in all
+    assert "limit of 10" in texts(fetch("repeaterbook", {"states": ["Texas"]}))
+    monkeypatch.setattr(users, "for_request", lambda scope: owner)
+    found = client.post("/api/search-analog", json=vermont).json()["repeaters"]
+    assert [r["callsign"] for r in found] == ["W1AAA"]                                  # hers replaced none of his
+    assert "saved" in texts(fetch("repeaterbook", {"states": ["Maine"]}))               # his limit is his own
+    conn = repeater_db.get_connection()
+    users.delete(conn, alice, owner)                                                     # her data goes with her
+    assert conn.execute("SELECT COUNT(*) FROM fetched_analog WHERE added_by = ?", (alice,)).fetchone()[0] == 0
+    conn.close()
+
+
+def test_repeaterbook_data_from_before_belongs_to_who_downloaded_it(tmp_path):
+    path = tmp_path / "old.db"
+    conn = repeater_db.get_connection(path)
+    with conn:
+        conn.execute("DELETE FROM migrations WHERE name = 'repeaterbook-data-belongs-to-its-downloader'")
+        conn.execute("INSERT INTO fetched_analog (callsign, state, rx_freq, tx_freq) VALUES ('W1OLD', 'Vermont', 146.94, 146.34)")
+        conn.execute("INSERT INTO repeaterbook_requests (requested_at, state) VALUES (1000, 'Vermont')")
+        conn.execute("INSERT INTO downloads (at, user_id, service, state, ok) VALUES (1001, 7, 'repeaterbook', 'Vermont', 1)")
+    conn.close()
+    conn = repeater_db.get_connection(path)
+    assert conn.execute("SELECT added_by FROM fetched_analog").fetchone()[0] == 7
+    assert conn.execute("SELECT user_id FROM repeaterbook_requests").fetchone()[0] == 7
+    assert repeater_db.repeaterbook_limits(conn, "Vermont", 1002, owner=7)[1:] == (1, True)
+    assert repeater_db.repeaterbook_limits(conn, "Vermont", 1002, owner=8)[1:] == (0, False)
+    conn.close()
+
+
 def test_failed_requests_count_too(site):
     site.answer = lambda request: httpx.Response(500)
     save("repeaterbook")
@@ -497,9 +549,11 @@ def test_repeaterbook_data_is_credited_in_results_and_codeplug(site):
     site.answer = pages(book())
     save("repeaterbook")
     fetch("repeaterbook")
+    me = users.user_id()
     conn = repeater_db.get_connection()
     for source, call, rx in (("upload:repeaterbook", "W1UPL", 147.0), ("pdf:x", "W1PDF", 147.3)):
         repeater_db.insert_repeater(conn, source=source, callsign=call, city=call, state="Vermont", rx_freq=rx, tx_freq=rx + .6)
+    conn.execute("UPDATE repeaters SET added_by = ? WHERE callsign = 'W1UPL'", (me,))  # the owner's upload
     conn.commit()
     conn.close()
     where = [{"city": "", "state": "Vermont"}]
@@ -984,7 +1038,8 @@ def test_download_ages_say_how_old_each_list_is(site):
                                    (now - 25 * 3600, "repeaterbook", "Maine", 1),
                                    (now - 2 * 3600, "brandmeister", "", 1),
                                    (now - 600, "dvref", "", 0)):
-        repeater_db.log_download(conn, None, service, state, bool(ok), now=at)
+        repeater_db.log_download(conn, users.user_id(), service, state, bool(ok), now=at)
+    repeater_db.log_download(conn, 999, "repeaterbook", "Ohio", True, now=now - 60)  # someone else's: not counted
     conn.close()
     ages = client.get("/api/download-ages").json()
     assert set(ages) >= {"radioid", "radioid_contacts", "repeaterbook", "nedecn", "brandmeister", "dvref", "tgif",

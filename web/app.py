@@ -1066,7 +1066,8 @@ def search_analog(req: SearchAnalogRequest):
 # Uploads use PUT and DELETE: a browser will not let another website send those here.
 @app.get("/api/data")
 def list_data():
-    """Everyone's saved lists. Anyone can delete their own uploads; only an admin can delete the rest."""
+    """The saved lists: everyone's, except RepeaterBook's, which each account sees only its own of. Anyone can delete
+    their own; only an admin can delete the rest."""
     uid = users.user_id()
     admin = users.is_admin(uid)
     conn = repeater_db.get_connection()
@@ -1129,7 +1130,9 @@ def delete_data(kind: str, state: Optional[str] = None, by: Optional[str] = Quer
     else:
         raise HTTPException(status_code=400, detail=f"Whose rows to delete wasn't understood ({by!r}): "
                                                     "use \"site\" or an account's number.")
-    if kind not in repeater_db.UPLOADABLE and owner is not repeater_db.ANYONE:
+    if kind in repeater_db.PRIVATE and owner is None:
+        owner = uid   # RepeaterBook's rows always belong to an account: "site" means your own download
+    elif kind not in repeater_db.UPLOADABLE and kind not in repeater_db.PRIVATE and owner is not repeater_db.ANYONE:
         owner = None  # these lists only come from a site
     if not admin and owner != uid:
         raise HTTPException(status_code=403, detail="Only an admin can delete a list downloaded from a site "
