@@ -2060,6 +2060,7 @@
         el.querySelector('[data-act=remove]').classList.toggle('hidden', from !== 'saved');
         const until = sitePauses[service] ? new Date(sitePauses[service] * 1000) : null;
         el.querySelectorAll('[data-act=fetch]').forEach(b => {
+          if (b.dataset.dl) return;  // running or queued: the queue looks after it
           if (until) {  // the site asked for a pause: no request before it ends
             b.disabled = true;
             b.title = `Waiting for the site's limits. Try again after ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
@@ -2126,10 +2127,94 @@
       return () => { clearInterval(timer); box.remove(); };
     }
 
+    // Downloads run one at a time (the server allows one), so a click while one runs joins a queue: you can press
+    // the next button straight away. The states and continents are taken when you click. Click a queued button
+    // again to take it out of the queue.
+    const downloadQueue = [];
+    let downloading = null;
+    const say = (text, isError) => listMessage(text, isError, '#sourceMessages');
+
+    function showQueue() {
+      downloadQueue.forEach((job, i) => {
+        job.button.disabled = false;
+        job.button.textContent = `Queued (${i + 1}) · click to cancel`;
+        job.button.title = 'Waiting for the download before it. Click to take it out of the queue.';
+      });
+    }
+
+    function queueDownload(button) {
+      const queued = downloadQueue.findIndex(job => job.button === button);
+      if (queued >= 0) {  // a second click cancels
+        const [job] = downloadQueue.splice(queued, 1);
+        delete button.dataset.dl; button.textContent = job.label;
+        showQueue(); showKeys(keyStatus);
+        return;
+      }
+      if (button.dataset.dl) return;  // already running
+      const service = button.dataset.download || button.closest('.source').dataset.service;
+      const continents = service === 'radioid_contacts' ? pickedContinents('#downloadContinents') : [];
+      const whole = ['brandmeister', 'dvref', 'tgif', 'freestar', 'dstarinfo'].includes(service);
+      const body = JSON.stringify({ states: whole || continents.length ? [] : getSelectedStates(), continents });
+      if (!downloading && !downloadQueue.length) qs('#sourceMessages').replaceChildren();
+      button.dataset.dl = 'queued';
+      downloadQueue.push({ button, service, body, continents, label: button.dataset.label || button.textContent });
+      button.dataset.label = downloadQueue.at(-1).label;
+      showQueue();
+      if (!downloading) downloading = runQueue().finally(() => { downloading = null; });
+    }
+
+    async function runQueue() {
+      while (downloadQueue.length) {
+        const job = downloadQueue.shift();
+        showQueue();
+        await runDownload(job);
+      }
+    }
+
+    /** The server answers 409 while a download runs (another tab or account): wait for it, then ask again. */
+    async function fetchWhenFree(service, body) {
+      for (let tries = 0; ; tries++) {
+        const r = await send('/api/fetch/' + service, { method: 'PUT', body, headers: { 'Content-Type': 'application/json' } });
+        if (r.status === 409 && tries < 120) { await new Promise(ok => setTimeout(ok, 5000)); continue; }  // up to 10 minutes
+        if (r.status === 401) { location.reload(); throw 'Sign in first.'; }
+        if (!r.ok) throw await failure(r);
+        return r.json().catch(() => Promise.reject('CodePlugger sent an answer to the download that the page couldn\'t read.'));
+      }
+    }
+
+    async function runDownload({ button, service, body, continents, label }) {
+      button.dataset.dl = 'running';
+      busy(button, 'Working…');
+      try {
+        const stop = trackProgress(button);
+        let messages;
+        try { ({ messages } = await fetchWhenFree(service, body)); }
+        finally { stop(); }
+        messages.forEach(m => say(m.text, m.error));
+        await loadPauses();
+        clearResults();
+        await loadLists();
+        if (['radioid', 'repeaterbook', 'nedecn'].includes(service) && getSelectedStates().length) searchAgain();  // the lists again, with your ticks
+        if (service === 'radioid_contacts' && messages.some(m => !m.error)) {
+          if (continents.length) continents.forEach(c => { const box = qs(`#includeContinents input[value="${c}"]`); if (box && !box.disabled) box.checked = true; });
+          else qs('#includeContacts').checked = true;
+        }
+        if (service === 'brandmeister') await loadTalkgroups();
+        if (service === 'tgif' || service === 'freestar') reloadNetworkLists(service === 'freestar');
+        if (service === 'dvref' || service === 'dstarinfo') reloadNetworkLists(true);
+      } catch (e) {
+        say(why(e, 'That did not work. Pick at most 10 states and try again.'), true);
+        await loadPauses();  // a refusal may have started a pause
+      }
+      delete button.dataset.dl;
+      idle(button, label);
+      showKeys(keyStatus);  // idle() turned the button on: a missing key or a pause turns it off again
+    }
+
     async function sourceAction(button) {
       const service = button.dataset.download || button.closest('.source').dataset.service;
       const act = button.dataset.act, label = button.textContent, input = qs('#key-' + service);
-      const say = (text, isError) => listMessage(text, isError, '#sourceMessages');
+      if (act === 'fetch') return queueDownload(button);
       if (act === 'remove' && !confirm('Remove this key?')) return;
       qs('#sourceMessages').replaceChildren();
       busy(button, 'Working…');
@@ -2143,33 +2228,12 @@
         } else if (act === 'remove') {
           showKeys(await api('/api/keys/' + service, { method: 'DELETE' }));
           say('Key removed.');
-        } else {
-          const continents = service === 'radioid_contacts' ? pickedContinents('#downloadContinents') : [];
-          const whole = ['brandmeister', 'dvref', 'tgif', 'freestar', 'dstarinfo'].includes(service);
-          const body = JSON.stringify({ states: whole || continents.length ? [] : getSelectedStates(), continents });
-          const stop = trackProgress(button);
-          let messages;
-          try { ({ messages } = await api('/api/fetch/' + service, { method: 'PUT', body })); }
-          finally { stop(); }
-          messages.forEach(m => say(m.text, m.error));
-          await loadPauses();
-          clearResults();
-          await loadLists();
-          if (['radioid', 'repeaterbook', 'nedecn'].includes(service) && getSelectedStates().length) searchAgain();  // the lists again, with your ticks
-          if (service === 'radioid_contacts' && messages.some(m => !m.error)) {
-            if (continents.length) continents.forEach(c => { const box = qs(`#includeContinents input[value="${c}"]`); if (box && !box.disabled) box.checked = true; });
-            else qs('#includeContacts').checked = true;
-          }
-          if (service === 'brandmeister') await loadTalkgroups();
-          if (service === 'tgif' || service === 'freestar') reloadNetworkLists(service === 'freestar');
-          if (service === 'dvref' || service === 'dstarinfo') reloadNetworkLists(true);
         }
       } catch (e) {
-        say(why(e, 'That did not work. Pick at most 10 states and try again.'), true);
-        if (act === 'fetch') await loadPauses();  // a refusal may have started a pause
+        say(why(e, 'That did not work.'), true);
       }
       idle(button, label);
-      showKeys(keyStatus);  // idle() turned the button on: a missing key or a pause turns it off again
+      showKeys(keyStatus);
     }
     qsa('.source button[data-act]').forEach(b => { b.onclick = () => sourceAction(b); });  // not Read hotspot settings: it has its own
 
