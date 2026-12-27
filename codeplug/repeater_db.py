@@ -258,6 +258,24 @@ CREATE TABLE IF NOT EXISTS gmrs_repeaters (
 );
 CREATE INDEX IF NOT EXISTS idx_gmrs_owner ON gmrs_repeaters(added_by, state);
 
+-- Repeaters each user adds by hand, of any mode (FM, DMR, P25, NXDN, YSF, DSTAR, M17, GMRS). Only their own account
+-- sees them. settings: the mode's own values as JSON (tones, color code, network, talkgroups, NAC, RAN, DG-IDs ...).
+CREATE TABLE IF NOT EXISTS custom_repeaters (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL,
+    mode        TEXT    NOT NULL,
+    name        TEXT    NOT NULL,
+    callsign    TEXT    NOT NULL DEFAULT '',
+    city        TEXT    NOT NULL DEFAULT '',
+    state       TEXT    NOT NULL,
+    rx_freq     REAL    NOT NULL,
+    tx_freq     REAL    NOT NULL,
+    settings    TEXT    NOT NULL DEFAULT '{}',
+    created_at  REAL    NOT NULL,
+    updated_at  REAL    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_custom_owner ON custom_repeaters(user_id, state, mode);
+
 -- Each account's own files (user_files.py): generated codeplugs and uploaded radio files, kept on disk
 CREATE TABLE IF NOT EXISTS user_files (
     id         INTEGER PRIMARY KEY,
@@ -574,6 +592,59 @@ def gmrs_in(conn: sqlite3.Connection, states: list[str], owner=ME) -> list[dict]
     return [dict(r) for r in conn.execute(
         f"SELECT * FROM gmrs_repeaters WHERE added_by IS ? AND LOWER(state) IN ({marks}) ORDER BY state, name, rx_freq",
         (_me(owner), *[s.lower() for s in states]))]
+
+
+CUSTOM_MAX = 500  # repeaters an account may add by hand
+
+
+def _custom_row(r: sqlite3.Row) -> dict:
+    out = dict(r)
+    try:
+        out["settings"] = json.loads(out["settings"] or "{}")
+    except ValueError:
+        out["settings"] = {}
+    return out
+
+
+def custom_repeaters(conn: sqlite3.Connection, states: list[str] | None = None, modes: tuple = (), owner=ME) -> list[dict]:
+    """This account's own repeaters, all or only those in these states and modes, by state, mode and name."""
+    sql, params = "SELECT * FROM custom_repeaters WHERE user_id IS ?", [_me(owner)]
+    if states is not None:
+        sql += f" AND LOWER(state) IN ({','.join('?' * len(states)) or 'NULL'})"
+        params += [s.lower() for s in states]
+    if modes:
+        sql += f" AND mode IN ({','.join('?' * len(modes))})"
+        params += list(modes)
+    return [_custom_row(r) for r in conn.execute(sql + " ORDER BY state, mode, name, rx_freq", params)]
+
+
+def save_custom(conn: sqlite3.Connection, row: dict, rid: int | None = None, owner=ME) -> dict | None:
+    """Add one of this account's repeaters, or change it (rid); None if rid isn't theirs. ValueError when full."""
+    owner, now = _me(owner), time.time()
+    values = {**{k: row.get(k, "") for k in ("mode", "name", "callsign", "city", "state")},
+              "rx_freq": row["rx_freq"], "tx_freq": row["tx_freq"], "settings": json.dumps(row.get("settings") or {}),
+              "user_id": owner, "now": now, "id": rid}
+    with conn:
+        if rid is None:
+            if conn.execute("SELECT COUNT(*) FROM custom_repeaters WHERE user_id IS ?", (owner,)).fetchone()[0] >= CUSTOM_MAX:
+                raise ValueError(f"You have {CUSTOM_MAX} repeaters of your own, the most an account can keep. "
+                                 "Delete some first.")
+            rid = conn.execute(
+                """INSERT INTO custom_repeaters (user_id, mode, name, callsign, city, state, rx_freq, tx_freq, settings,
+                                                 created_at, updated_at)
+                   VALUES (:user_id, :mode, :name, :callsign, :city, :state, :rx_freq, :tx_freq, :settings, :now, :now)""",
+                values).lastrowid
+        elif not conn.execute(
+                """UPDATE custom_repeaters SET mode = :mode, name = :name, callsign = :callsign, city = :city,
+                   state = :state, rx_freq = :rx_freq, tx_freq = :tx_freq, settings = :settings, updated_at = :now
+                   WHERE id = :id AND user_id IS :user_id""", values).rowcount:
+            return None
+    return _custom_row(conn.execute("SELECT * FROM custom_repeaters WHERE id = ?", (rid,)).fetchone())
+
+
+def delete_custom(conn: sqlite3.Connection, rid: int, owner=ME) -> bool:
+    with conn:
+        return conn.execute("DELETE FROM custom_repeaters WHERE id = ? AND user_id IS ?", (rid, _me(owner))).rowcount > 0
 
 
 DAY = 24 * 3600

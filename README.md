@@ -36,6 +36,12 @@ GMRS is not an amateur band: transmitting on it needs an FCC GMRS licence and a 
 the DM-32UV is sold as an amateur radio. So before a codeplug with GMRS channels is made, the page shows a separate
 warning that they are for monitoring, which you must confirm.
 
+**Your own repeaters**, of any mode (FM, DMR, P25, NXDN, System Fusion, D-STAR, M17 and GMRS): add a repeater no list
+has, or correct one, under step 5's *Your own repeaters*, with its mode's settings (tones; color code, network and
+talkgroups; NAC; RAN; DG-IDs; module; CAN). Only you see them. Each joins its mode's list in step 5 (for a state you
+chose), marked *Yours* and ticked, and takes the place of a listed repeater with the same callsign and output. P25,
+NXDN, System Fusion, D-STAR and M17 ones go into the WaveX export only, like the listed ones.
+
 Every repeater table has a **Miles** column whenever a location is set (step 4's *Measure from*): click it to sort every
 state's repeaters by distance. Sorting a table never changes the codeplug's order.
 

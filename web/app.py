@@ -35,7 +35,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, Fil
 from urllib.parse import urlsplit
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
@@ -316,6 +316,8 @@ class AnalogRepeaterInfo(BaseModel):
     same_channel: List[str] = []  # other listings in the state the radio can't tell apart: same frequencies and tone
     details: RepeaterDetails = RepeaterDetails()
     link: str = ""  # its RepeaterBook page
+    custom: bool = False   # one the user added by hand
+    rx_tone: str = "None"  # a custom one's receive tone (tone squelch), which the codeplug always uses
 
 
 class SearchAnalogRequest(DistanceLimit):
@@ -345,6 +347,7 @@ class DigitalRepeaterInput(BaseModel):
     tx_freq: float = Field(gt=0, lt=2000)
     settings: Dict[str, Optional[str]] = Field(default={})   # nac, ran, dgid_up, dgid_down, dsc, can
     details: RepeaterDetails = RepeaterDetails()
+    name: str = Field(default="", max_length=40)   # one of your own: the name you gave it
 
 
 _TONE = r"^(None|\d{2,3}\.\d|D\d{3}[NI])$"
@@ -960,7 +963,8 @@ class DigitalRepeaterInfo(BaseModel):
     distance_miles: Optional[float] = None
     details: RepeaterDetails = RepeaterDetails()
     link: str = ""
-    listed_by: List[str] = []   # RepeaterBook, RadioID: each must be credited where it is shown
+    listed_by: List[str] = []   # RepeaterBook, RadioID: each must be credited where it is shown; "Yours": added by hand
+    name: str = ""              # the name you gave one of your own
 
 
 @app.post("/api/search-digital")
@@ -977,6 +981,11 @@ def search_digital(req: SearchAnalogRequest):
     conn = repeater_db.get_connection()
     try:
         states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
+        # your own first: a listed repeater with the same mode, callsign, output and state joins yours, which wins
+        for r in repeater_db.custom_repeaters(conn, states, _CUSTOM_DIGITAL):
+            found.append({**r, "lat": None, "lon": None, "details": {}, "listed_by": ["Yours"],
+                          "where": (r["mode"], r["callsign"].upper(), round(r["rx_freq"], 3), r["state"].lower()),
+                          "town": r["city"].strip().lower(), "custom_name": r["name"]})
         for st in states:
             for source, rows in (("RepeaterBook", repeater_db.fetched_digital_in(conn, st)),
                                  ("RadioID", repeater_db.radioid_digital_in(conn, st))):
@@ -993,7 +1002,8 @@ def search_digital(req: SearchAnalogRequest):
                 for same_town in (True, False):   # same-town pairs first, so another site can't take a row's match
                     for row in (rows if same_town else left):
                         have = next((h for h in found if h["where"] == row["where"] and source not in h["listed_by"]
-                                     and (h["town"] == row["town"] or not same_town)), None)
+                                     and (h["town"] == row["town"] or not same_town or "Yours" in h["listed_by"])),
+                                    None)
                         if not have:
                             if same_town:
                                 left.append(row)
@@ -1018,7 +1028,7 @@ def search_digital(req: SearchAnalogRequest):
             callsign=row["callsign"], city=row["city"] or "", state=row["state"], rx_freq=row["rx_freq"],
             tx_freq=row["tx_freq"], distance_miles=distance, listed_by=row["listed_by"],
             settings={k: (None if v in (None, "") else str(v)) for k, v in row["settings"].items()},
-            details=d, link=user_lists.repeaterbook_link(d.model_dump())))
+            details=d, link=user_lists.repeaterbook_link(d.model_dump()), name=row.get("custom_name", "")))
     out.sort(key=lambda r: (r.mode, r.state, r.rx_freq))
     return {"repeaters": out, "repeaterbook_until": kept["until"], "repeaterbook_expired": kept["expired"]}
 
@@ -1039,7 +1049,7 @@ def search_analog(req: SearchAnalogRequest):
     distance_of = _distances(req)
 
     def _add(city: str, state: str, callsign: str, rx: float, tx: float, ctcss: str, region: str,
-             from_repeaterbook: bool, lat=None, lon=None, details=None):
+             from_repeaterbook: bool, lat=None, lon=None, details=None, custom=None):
         # Deduplicate by callsign, frequency and town (catches the same repeater saved twice).
         # Fall back to freq+state when callsign is unknown, so same-frequency
         # repeaters in different states are NOT collapsed into one.
@@ -1057,15 +1067,24 @@ def search_analog(req: SearchAnalogRequest):
                     "callsign": callsign, "rx": rx, "tx": tx,
                     "ctcss": ctcss or "None", "region": region,
                     "from_repeaterbook": from_repeaterbook, "where": places.coordinates(lat, lon),
-                    "details": details or {}})
+                    "details": details or {}, "custom": custom})
+
+    # --- Your own FM repeaters first: a listed one with the same callsign and output in that state is left out ---
+    unique_states = list(dict.fromkeys(loc.state for loc in req.locations))
+    mine = _custom_in(unique_states, "FM")
+    yours = {(r["callsign"].upper(), round(r["rx_freq"], 4), r["state"].lower()) for r in mine if r["callsign"]}
+    for r in mine:
+        _add(r["city"] or r["name"], r["state"], r["callsign"], r["rx_freq"], r["tx_freq"],
+             r["settings"].get("tx_tone", "None"), r["city"], False, custom=r)
 
     # --- Source 1: local database ---
     try:
         conn = repeater_db.get_connection()
-        unique_states = list(dict.fromkeys(loc.state for loc in req.locations))
         for st in unique_states:
             db_rows = repeater_db.search_analog(conn, state=st)
             for r in db_rows:
+                if r.callsign and (r.callsign.upper(), round(r.rx_freq, 4), (r.state or st).lower()) in yours:
+                    continue   # you added this one yourself
                 _add(r.city or st, r.state or st, r.callsign, r.rx_freq, r.tx_freq,
                      r.ctcss_encode or "None", r.city or st,
                      r.source in repeater_db.REPEATERBOOK_SOURCES, r.lat, r.lon, r.details)
@@ -1084,11 +1103,13 @@ def search_analog(req: SearchAnalogRequest):
     results: list[AnalogRepeaterInfo] = []
     for i, (e, name) in enumerate(zip(raw, names)):
         details = _repeater_details(e["details"])
+        mine_row = e["custom"]
         results.append(AnalogRepeaterInfo(
-            name=name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
+            custom=bool(mine_row), rx_tone=mine_row["settings"].get("rx_tone", "None") if mine_row else "None",
+            name=mine_row["name"] if mine_row else name, callsign=e["callsign"], rx_freq=e["rx"], tx_freq=e["tx"],
             ctcss_encode=e["ctcss"], county_name=e["region"], state=e["state"],
             # closed and private repeaters start unticked, like ones the radio can't tell apart
-            selected=i not in same["unticked"] and details.use not in ("CLOSED", "PRIVATE"),
+            selected=bool(mine_row) or (i not in same["unticked"] and details.use not in ("CLOSED", "PRIVATE")),
             from_repeaterbook=e["from_repeaterbook"],
             also_dmr=bool(e["callsign"]) and _mode_key(e["callsign"], e["rx"]) in dmr_keys,
             distance_miles=e["distance"], same_channel=same["others"].get(i, []),
@@ -1104,6 +1125,135 @@ def search_analog(req: SearchAnalogRequest):
     return {"repeaters": results, "repeaterbook_until": kept["until"], "repeaterbook_expired": kept["expired"]}
 
 
+# ---------------------------------------------------------------------------
+# Repeaters you add by hand, of any mode. Only your account sees them; they join the matching list in step 5,
+# marked "Yours" and ticked, and replace a listed repeater with the same mode, callsign and output in that state.
+# ---------------------------------------------------------------------------
+CUSTOM_MODES = ("FM", "DMR", "P25", "NXDN", "YSF", "DSTAR", "M17", "GMRS")
+_CUSTOM_DIGITAL = ("P25", "NXDN", "YSF", "DSTAR", "M17")
+
+
+class CustomTalkgroup(BaseModel):
+    id: int = Field(ge=1, le=16776415)
+    slot: Literal[1, 2] = 1
+    name: str = Field(default="", max_length=16)
+
+
+class CustomRepeater(BaseModel):
+    mode: Literal["FM", "DMR", "P25", "NXDN", "YSF", "DSTAR", "M17", "GMRS"]
+    name: str = Field(min_length=1, max_length=40)
+    callsign: str = Field(default="", max_length=12, pattern=r"^[A-Za-z0-9/ ]*$")
+    city: str = Field(default="", max_length=60)
+    state: str
+    rx_freq: float = Field(gt=0, lt=2000)   # the repeater's output: what the radio receives
+    tx_freq: float = Field(gt=0, lt=2000)   # its input: what the radio transmits on
+    rx_tone: str = Field(default="None", pattern=_TONE)   # FM, GMRS: tone squelch
+    tx_tone: str = Field(default="None", pattern=_TONE)   # FM, GMRS: the tone the repeater needs
+    color_code: int = Field(default=1, ge=0, le=15)       # DMR
+    network: str = Field(default="", max_length=40)       # DMR
+    talkgroups: List[CustomTalkgroup] = Field(default=[], max_length=64)   # DMR
+    nac: str = Field(default="", pattern=r"^([0-9A-Fa-f]{1,3})?$")        # P25
+    ran: Optional[int] = Field(default=None, ge=0, le=63)                   # NXDN
+    tg: Optional[int] = Field(default=None, ge=1, le=65519)                 # P25, NXDN: the talk group to call
+    dgid_up: Optional[int] = Field(default=None, ge=0, le=99)               # YSF: sent
+    dgid_down: Optional[int] = Field(default=None, ge=0, le=99)             # YSF: listened to
+    module: str = Field(default="", pattern=r"^[A-Ea-e]?$")                 # D-STAR
+    can: Optional[int] = Field(default=None, ge=0, le=15)                   # M17
+
+    @model_validator(mode="after")
+    def _fits_its_mode(self):
+        self.name, self.callsign, self.city = self.name.strip(), self.callsign.strip().upper(), self.city.strip()
+        if self.state not in _STATE_ABBREV:
+            raise ValueError(f"unknown state {self.state!r}")
+        self.rx_freq, self.tx_freq = round(self.rx_freq, 5), round(self.tx_freq, 5)
+        if self.mode == "GMRS":
+            if round(self.rx_freq, 3) not in mygmrs.REPEATER_OUTPUTS:
+                raise ValueError("a GMRS repeater's output is one of 462.550, 462.575 ... 462.725 MHz")
+        elif not user_lists.in_ham_bands(self.rx_freq, self.tx_freq):
+            raise ValueError("both frequencies must be in the 2 m (144-148 MHz) or 70 cm (420-450 MHz) band, "
+                             "which the DM-32UV can use")
+        if self.mode in ("DMR", "DSTAR") and not self.callsign:
+            raise ValueError(f"a {'D-STAR' if self.mode == 'DSTAR' else 'DMR'} repeater needs its callsign")
+        return self
+
+    def settings(self) -> dict:
+        """What is kept for its mode."""
+        m = self.mode
+        if m in ("FM", "GMRS"):
+            return {"rx_tone": self.rx_tone, "tx_tone": self.tx_tone}
+        if m == "DMR":
+            return {"color_code": self.color_code, "network": self.network.strip(),
+                    "talkgroups": [t.model_dump() for t in self.talkgroups]}
+        raw = {"P25": {"nac": self.nac.upper(), "tg": self.tg}, "NXDN": {"ran": self.ran, "tg": self.tg},
+               "YSF": {"dgid_up": self.dgid_up, "dgid_down": self.dgid_down}, "DSTAR": {"module": self.module.upper()},
+               "M17": {"can": self.can}}[m]
+        return {k: str(v) for k, v in raw.items() if v not in (None, "")}
+
+
+@app.get("/api/custom-repeaters")
+def list_custom():
+    conn = repeater_db.get_connection()
+    try:
+        return {"repeaters": repeater_db.custom_repeaters(conn), "max": repeater_db.CUSTOM_MAX}
+    finally:
+        conn.close()
+
+
+def _save_custom(body: CustomRepeater, rid: Optional[int]):
+    conn = repeater_db.get_connection()
+    try:
+        saved = repeater_db.save_custom(conn, {**body.model_dump(include={"mode", "name", "callsign", "city", "state",
+                                                                         "rx_freq", "tx_freq"}),
+                                               "settings": body.settings()}, rid)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        conn.close()
+    if saved is None:
+        raise HTTPException(status_code=404, detail="That repeater isn't one of yours, or it was deleted.")
+    return saved
+
+
+@app.post("/api/custom-repeaters")
+def add_custom(body: CustomRepeater):
+    return _save_custom(body, None)
+
+
+@app.put("/api/custom-repeaters/{rid}")
+def change_custom(rid: int, body: CustomRepeater):
+    return _save_custom(body, rid)
+
+
+@app.delete("/api/custom-repeaters/{rid}")
+def remove_custom(rid: int):
+    conn = repeater_db.get_connection()
+    try:
+        if not repeater_db.delete_custom(conn, rid):
+            raise HTTPException(status_code=404, detail="That repeater isn't one of yours, or it was deleted.")
+    finally:
+        conn.close()
+    return {"removed": 1}
+
+
+def _custom_in(states: list[str], *modes: str) -> list[dict]:
+    conn = repeater_db.get_connection()
+    try:
+        return repeater_db.custom_repeaters(conn, states, modes)
+    finally:
+        conn.close()
+
+
+def _custom_dmr(row: dict) -> Repeater:
+    s = row["settings"]
+    return Repeater(
+        callsign=row["callsign"], city=row["city"], state=row["state"], country="United States", rx_freq=row["rx_freq"],
+        offset=round(row["tx_freq"] - row["rx_freq"], 5), color_code=int(s.get("color_code", 1)),
+        network=s.get("network") or "", status="on-air",
+        talkgroups=[Talkgroup(id=int(t["id"]), timeslot=int(t.get("slot", 1)), description=t.get("name", ""))
+                    for t in s.get("talkgroups") or []],
+        listed_by="Yours", tg_source="Yours" if s.get("talkgroups") else "")
+
+
 @app.post("/api/search-gmrs")
 def search_gmrs(req: SearchAnalogRequest):
     """Your GMRS repeaters (your own myGMRS exports) in the chosen states: nearest first when your location is known."""
@@ -1112,9 +1262,18 @@ def search_gmrs(req: SearchAnalogRequest):
     conn = repeater_db.get_connection()
     try:
         rows = repeater_db.gmrs_in(conn, states)
+        mine = repeater_db.custom_repeaters(conn, states, ("GMRS",))
     finally:
         conn.close()
     out = []
+    for r in mine:   # your own, first
+        distance = distance_of(r["city"], r["state"]) if distance_of else None
+        if _too_far(distance, req):
+            continue
+        s = r["settings"]
+        out.append(GmrsInfo(key=f"custom:{r['id']}", name=r["name"], state=r["state"], rx_freq=r["rx_freq"],
+                            tx_freq=r["tx_freq"], rx_tone=s.get("rx_tone", "None"), tx_tone=s.get("tx_tone", "None"),
+                            access="Yours", distance_miles=distance))
     for r in rows:
         distance = distance_of("", r["state"], r["lat"], r["lon"]) if distance_of else None
         if _too_far(distance, req):
@@ -1126,7 +1285,7 @@ def search_gmrs(req: SearchAnalogRequest):
             updated=r["updated"], notes=r["notes"], link=mygmrs.link(r["mygmrs_id"]), distance_miles=distance))
     if distance_of:
         out.sort(key=lambda g: (g.distance_miles is None, g.distance_miles or 0, g.state, g.name))
-    missing = [s for s in states if not any(r["state"].lower() == s.lower() for r in rows)]
+    missing = [s for s in states if not any(r["state"].lower() == s.lower() for r in rows + mine)]
     return {"repeaters": out, "missing_states": missing}
 
 
@@ -1634,9 +1793,13 @@ def _repeaters_in(state: str) -> list[Repeater]:
     conn = repeater_db.get_connection()
     try:
         saved = _with_nedecn(state, repeater_db.search_uploaded_dmr(conn, state), repeater_db.nedecn_in(conn, state))
-        return _with_repeaterbook(saved, repeater_db.fetched_digital_in(conn, state, "DMR"))
+        saved = _with_repeaterbook(saved, repeater_db.fetched_digital_in(conn, state, "DMR"))
+        mine = [_custom_dmr(r) for r in repeater_db.custom_repeaters(conn, [state], ("DMR",))]
     finally:
         conn.close()
+    # your own repeaters replace a listed one with the same callsign and output
+    yours = {_mode_key(r.callsign, r.rx_freq) for r in mine}
+    return mine + [r for r in saved if _mode_key(r.callsign, r.rx_freq) not in yours]
 
 
 def _with_repeaterbook(saved: list[Repeater], listed: list[dict]) -> list[Repeater]:
@@ -1752,8 +1915,8 @@ def search_repeaters(req: SearchRepeatersRequest):
             if not user_lists.in_ham_bands(r.rx_freq, r.tx_freq):
                 out_of_band += 1  # lists saved before this check was added can still hold them
                 continue
-            if req.networks and not network_groups(r.network) & set(req.networks):
-                continue
+            if req.networks and r.listed_by != "Yours" and not network_groups(r.network) & set(req.networks):
+                continue   # your own are listed whatever networks are chosen
             key = _repeater_key(r)
             if distance_of:
                 distances[key] = distance_of(r.city, r.state, r.lat, r.lon)
@@ -1778,6 +1941,8 @@ def search_repeaters(req: SearchRepeatersRequest):
     on_bm: set[int] = set()
     names = bm_catalog_mod.load_tg_names() if bm_index else {}
     for r in all_repeaters:
+        if r.listed_by == "Yours":
+            continue   # the talkgroups you gave are kept
         devices = brandmeister.devices_for(r.callsign, r.rx_freq, bm_index) if bm_index else []
         if not devices:
             continue
@@ -2069,8 +2234,8 @@ def generate(req: GenerateRequest):
     bm_failed = False
     if bm_index:
         for rep in repeaters:
-            if rep.nedecn == "listed":
-                continue  # NEDECN's own pages give its talkgroups
+            if rep.nedecn == "listed" or rep.listed_by == "Yours":
+                continue  # NEDECN's own pages give its talkgroups; your own repeaters keep the ones you gave
             bm_records = brandmeister.devices_for(rep.callsign, rep.rx_freq, bm_index)
             if not bm_records:
                 continue

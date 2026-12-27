@@ -872,8 +872,9 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                     break
                 town = str(row.get("city") or "").strip()
                 # one repeater site often has several (a 2 m and a 70 cm module): the frequency tells them apart
-                name = (f"{row['callsign']} {row['rx_freq']:.3f}" if names_used[(row["callsign"], town)] > 1
-                        else f"{row['callsign']} {town}".strip())
+                name = (str(row.get("name") or "").strip()   # the name you gave one of your own
+                        or (f"{row['callsign']} {row['rx_freq']:.3f}" if names_used[(row["callsign"], town)] > 1
+                            else f"{row['callsign']} {town}".strip()))
                 rec, why = wavex_repeater_record(row, name, power)
                 if rec is None:
                     unsure.append(f"{row['callsign']} ({label}) left out: {why}")

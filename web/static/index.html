@@ -211,7 +211,7 @@
       font-size: .84rem;
       color: var(--text-dim);
     }
-    input[type="text"], input[type="number"], input[type="password"], select {
+    input[type="text"], input[type="number"], input[type="password"], select, textarea {
       width: 100%;
       padding: .55rem .7rem;
       border: 1px solid var(--border-strong);
@@ -222,8 +222,8 @@
       color: var(--text);
       transition: border-color .15s, box-shadow .15s;
     }
-    input::placeholder { color: var(--text-faint); }
-    input:focus, select:focus {
+    input::placeholder, textarea::placeholder { color: var(--text-faint); }
+    input:focus, select:focus, textarea:focus {
       outline: none;
       border-color: var(--accent);
       box-shadow: var(--focus);
@@ -1158,6 +1158,67 @@
           </div>
           <div id="gmrsError" class="error hidden"></div>
         </div>
+
+        <details id="customDetails" style="margin-top:1rem" ontoggle="if (this.open) loadCustom()">
+          <summary style="cursor:pointer;font-size:.88rem;font-weight:600;color:var(--text-dim)">
+            Your own repeaters <span id="customCount"></span>
+          </summary>
+          <p class="muted mt-1" style="margin-bottom:.5rem">Add a repeater no list has, or correct one: only you see
+            them. Each joins the list for its mode above (in a state you chose), marked <em>Yours</em> and ticked, and
+            takes the place of a listed repeater with the same callsign and output there. P25, NXDN, System Fusion,
+            D-STAR and M17 repeaters go into the WaveX export only.</p>
+          <div class="row">
+            <div><label for="cMode">Mode</label>
+              <select id="cMode" onchange="showCustomFields()">
+                <option value="FM">Analog FM</option><option value="DMR">DMR</option><option value="P25">P25</option>
+                <option value="NXDN">NXDN</option><option value="YSF">System Fusion (YSF)</option>
+                <option value="DSTAR">D-STAR</option><option value="M17">M17</option><option value="GMRS">GMRS (listen only)</option>
+              </select></div>
+            <div><label for="cName">Name on the radio</label><input type="text" id="cName" maxlength="40" placeholder="e.g. Boxford"></div>
+            <div><label for="cCall">Callsign</label><input type="text" id="cCall" maxlength="12" placeholder="e.g. W1ABC"></div>
+          </div>
+          <div class="row">
+            <div><label for="cCity">Town</label><input type="text" id="cCity" maxlength="60"></div>
+            <div><label for="cState">State</label><select id="cState"></select></div>
+            <div><label for="cRx">Output, MHz (the radio receives)</label><input type="text" id="cRx" inputmode="decimal" placeholder="146.940"></div>
+            <div><label for="cTx">Input, MHz (the radio transmits)</label><input type="text" id="cTx" inputmode="decimal" placeholder="146.340"></div>
+          </div>
+          <div class="row custom-f" data-modes="FM GMRS">
+            <div><label for="cTxTone">Tone the repeater needs (sent)</label><input type="text" id="cTxTone" maxlength="6" placeholder="100.0, D023N or blank"></div>
+            <div><label for="cRxTone">Tone it sends (tone squelch)</label><input type="text" id="cRxTone" maxlength="6" placeholder="blank: hear everything"></div>
+          </div>
+          <div class="row custom-f" data-modes="DMR">
+            <div><label for="cCc">Color code</label><input type="number" id="cCc" min="0" max="15" value="1"></div>
+            <div><label for="cNet">Network</label><input type="text" id="cNet" maxlength="40" placeholder="e.g. BrandMeister"></div>
+          </div>
+          <div class="custom-f" data-modes="DMR">
+            <label for="cTgs">Talkgroups: one a line, <code>slot, number, name</code> (e.g. <code>2, 3125, Mass</code>)</label>
+            <textarea id="cTgs" rows="4" style="width:100%" placeholder="1, 91, Worldwide&#10;2, 3125, Mass"></textarea>
+          </div>
+          <div class="row custom-f" data-modes="P25"><div><label for="cNac">NAC (hex)</label><input type="text" id="cNac" maxlength="3" placeholder="293"></div></div>
+          <div class="row custom-f" data-modes="NXDN"><div><label for="cRan">RAN (0-63)</label><input type="number" id="cRan" min="0" max="63"></div></div>
+          <div class="row custom-f" data-modes="P25 NXDN"><div><label for="cTg">Talk group to call</label><input type="number" id="cTg" min="1" max="65519" placeholder="blank: 1"></div></div>
+          <div class="row custom-f" data-modes="YSF">
+            <div><label for="cDgUp">DG-ID sent (0-99)</label><input type="number" id="cDgUp" min="0" max="99"></div>
+            <div><label for="cDgDown">DG-ID listened to (0: all)</label><input type="number" id="cDgDown" min="0" max="99"></div>
+          </div>
+          <div class="row custom-f" data-modes="DSTAR"><div><label for="cModule">Module</label>
+            <select id="cModule"><option value="">Usual for the band</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option></select></div></div>
+          <div class="row custom-f" data-modes="M17"><div><label for="cCan">CAN (0-15)</label><input type="number" id="cCan" min="0" max="15"></div></div>
+          <p class="gmrs-warning custom-f" data-modes="GMRS">GMRS channels are for listening only: the DM-32UV isn't certified for GMRS.</p>
+          <div style="display:flex;gap:.6rem;margin-top:.6rem">
+            <button onclick="saveCustom()" id="btnCustom">Add repeater</button>
+            <button class="secondary hidden" id="btnCustomCancel" onclick="resetCustom()">Cancel editing</button>
+          </div>
+          <div id="customError" class="error hidden"></div>
+          <div class="scroll-box mt-1">
+            <table class="repeater-table">
+              <thead><tr><th>Mode</th><th>Name</th><th>Callsign</th><th>Output</th><th class="hide-mobile">Input</th>
+                <th>Settings</th><th class="hide-mobile">Town, state</th><th><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="customTbody"></tbody>
+            </table>
+          </div>
+        </details>
       </section>
 
       <dialog id="gmrsDialog" aria-labelledby="gmrsDialogTitle">
@@ -2153,7 +2214,7 @@
       if (cb.classList.contains('rep-cb')) {
         const r = repeaterData[cb.dataset.idx]; if (r) setChoice(repeaterChoice, r.key, cb.checked, !!r.selected);
       } else if (cb.classList.contains('other-cb')) {
-        const r = otherData[cb.dataset.idx]; if (r) setChoice(otherChoice, r.key, cb.checked, false);
+        const r = otherData[cb.dataset.idx]; if (r) setChoice(otherChoice, r.key, cb.checked, otherDefault(r));
       } else if (cb.classList.contains('gmrs-cb')) {
         const r = gmrsData[cb.dataset.idx]; if (r) setChoice(gmrsChoice, r.key, cb.checked, true);
       } else {
@@ -2470,6 +2531,7 @@
       if (r.mode === 'DSTAR') return s.module ? `Module ${s.module}` : '';
       return '';
     }
+    const otherDefault = r => (r.listed_by || []).includes('Yours');   // your own start ticked, the rest unticked
     async function searchOther() {
       clearError('otherError');
       const states = getSelectedStates();
@@ -2499,10 +2561,10 @@
       otherData.forEach((r, idx) => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td><input type="checkbox" class="other-cb" data-idx="${idx}" ${chosenOr(otherChoice, r.key, false) ? 'checked' : ''}
+          <td><input type="checkbox" class="other-cb" data-idx="${idx}" ${chosenOr(otherChoice, r.key, otherDefault(r)) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)} ${OTHER_LABEL[r.mode] || r.mode}"></td>
           <td>${escapeHtml(OTHER_LABEL[r.mode] || r.mode)}</td>
-          <td><strong>${escapeHtml(r.callsign)}</strong>${(r.listed_by || []).length === 1 && r.listed_by[0] === 'RadioID' ? '<span class="badge badge-info">RadioID</span>' : ''}${rbDetails(r)}</td>
+          <td><strong>${escapeHtml(r.name || r.callsign)}</strong>${(r.listed_by || []).includes('Yours') ? '<span class="badge badge-both" title="One you added under “Your own repeaters”">Yours</span>' : ''}${(r.listed_by || []).length === 1 && r.listed_by[0] === 'RadioID' ? '<span class="badge badge-info">RadioID</span>' : ''}${rbDetails(r)}</td>
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
           <td>${escapeHtml(otherSetting(r)) || '<span class="muted">—</span>'}</td>
@@ -2510,7 +2572,7 @@
           ${milesCell(r)}`;
         tbody.appendChild(tr);
       });
-      qs('#selectAllOther').checked = otherData.every(r => chosenOr(otherChoice, r.key, false));
+      qs('#selectAllOther').checked = otherData.every(r => chosenOr(otherChoice, r.key, otherDefault(r)));
       const by = new Set(otherData.flatMap(r => r.listed_by || []));
       qs('#otherCredit').innerHTML = [by.has('RepeaterBook') && 'Data courtesy of <a href="https://www.repeaterbook.com/">RepeaterBook.com</a>.',
         by.has('RadioID') && 'Repeater data from <a href="https://radioid.net/">RadioID.net</a>.'].filter(Boolean).join(' ');
@@ -2525,8 +2587,123 @@
       return checkedInListOrder('.other-cb:checked').map(cb => {
         const r = otherData[parseInt(cb.dataset.idx)];
         return { mode: r.mode, callsign: r.callsign, city: r.city, state: r.state, rx_freq: r.rx_freq, tx_freq: r.tx_freq,
-                 settings: r.settings, details: r.details || {} };
+                 settings: r.settings, details: r.details || {}, name: r.name || '' };
       });
+    }
+
+    // Repeaters you add by hand, of any mode: they join the matching list above, marked "Yours"
+    let customData = [], customEditing = null;
+    const CUSTOM_LABEL = { FM: 'FM', DMR: 'DMR', P25: 'P25', NXDN: 'NXDN', YSF: 'YSF', DSTAR: 'D-STAR', M17: 'M17', GMRS: 'GMRS' };
+    function showCustomFields() {
+      const mode = qs('#cMode').value;
+      qsa('.custom-f').forEach(el => el.classList.toggle('hidden', !el.dataset.modes.split(' ').includes(mode)));
+    }
+    function customSetting(r) {
+      const s = r.settings || {};
+      if (r.mode === 'FM' || r.mode === 'GMRS')
+        return [s.tx_tone && s.tx_tone !== 'None' && `sends ${s.tx_tone}`, s.rx_tone && s.rx_tone !== 'None' && `squelch ${s.rx_tone}`].filter(Boolean).join(' · ');
+      if (r.mode === 'DMR') return `CC ${s.color_code}${s.network ? ' · ' + s.network : ''} · ${(s.talkgroups || []).length} talkgroups`;
+      return otherSetting(r);
+    }
+    async function loadCustom() {
+      if (!qs('#cState').options.length) {
+        qs('#cState').innerHTML = '<option value="">— choose state —</option>' + [...qs('#stateSelect').options]
+          .filter(o => o.value).map(o => `<option>${escapeHtml(o.value)}</option>`).join('');
+        resetCustom();
+      }
+      if (customEditing === null && !qs('#cState').value) { const st = getSelectedStates()[0]; if (st) qs('#cState').value = st; }
+      try {
+        customData = (await api('/api/custom-repeaters')).repeaters || [];
+        renderCustom();
+      } catch (e) { setError('customError', why(e, 'Could not read your repeaters.')); }
+    }
+    function renderCustom() {
+      qs('#customCount').textContent = customData.length ? `(${customData.length})` : '';
+      const tbody = qs('#customTbody');
+      tbody.innerHTML = customData.length ? '' : '<tr><td colspan="8" class="empty-note">None yet.</td></tr>';
+      customData.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${CUSTOM_LABEL[r.mode]}</td><td><strong>${escapeHtml(r.name)}</strong></td><td>${escapeHtml(r.callsign)}</td>
+          <td>${r.rx_freq.toFixed(4)}</td><td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
+          <td>${escapeHtml(customSetting(r)) || '<span class="muted">—</span>'}</td>
+          <td class="hide-mobile"><span class="muted">${escapeHtml([r.city, r.state].filter(Boolean).join(', '))}</span></td>
+          <td style="white-space:nowrap"><button class="secondary" onclick="editCustom(${r.id})">Edit</button>
+            <button class="secondary" onclick="deleteCustom(${r.id})" aria-label="Delete ${escapeHtml(r.name)}">Delete</button></td>`;
+        tbody.appendChild(tr);
+      });
+    }
+    function resetCustom() {
+      customEditing = null;
+      ['#cName', '#cCall', '#cCity', '#cRx', '#cTx', '#cTxTone', '#cRxTone', '#cNet', '#cTgs', '#cNac', '#cRan', '#cTg',
+       '#cDgUp', '#cDgDown', '#cCan'].forEach(id => { qs(id).value = ''; });
+      qs('#cCc').value = 1; qs('#cModule').value = '';
+      const st = getSelectedStates()[0]; qs('#cState').value = st || '';
+      qs('#btnCustom').textContent = 'Add repeater';
+      hide(qs('#btnCustomCancel'));
+      showCustomFields();
+    }
+    function editCustom(id) {
+      const r = customData.find(x => x.id === id); if (!r) return;
+      resetCustom();
+      customEditing = id;
+      const s = r.settings || {};
+      qs('#cMode').value = r.mode; qs('#cName').value = r.name; qs('#cCall').value = r.callsign; qs('#cCity').value = r.city;
+      qs('#cState').value = r.state; qs('#cRx').value = r.rx_freq; qs('#cTx').value = r.tx_freq;
+      const tone = t => t && t !== 'None' ? t : '';
+      qs('#cTxTone').value = tone(s.tx_tone); qs('#cRxTone').value = tone(s.rx_tone);
+      qs('#cCc').value = s.color_code ?? 1; qs('#cNet').value = s.network || '';
+      qs('#cTgs').value = (s.talkgroups || []).map(t => `${t.slot}, ${t.id}${t.name ? ', ' + t.name : ''}`).join('\n');
+      qs('#cNac').value = s.nac || ''; qs('#cRan').value = s.ran ?? ''; qs('#cTg').value = s.tg || '';
+      qs('#cDgUp').value = s.dgid_up ?? ''; qs('#cDgDown').value = s.dgid_down ?? '';
+      qs('#cModule').value = s.module || ''; qs('#cCan').value = s.can ?? '';
+      qs('#btnCustom').textContent = 'Save changes';
+      show(qs('#btnCustomCancel'));
+      showCustomFields();
+      qs('#cName').focus();
+    }
+    function customBody() {
+      const num = id => { const v = qs(id).value.trim(); return v === '' ? null : Number(v); };
+      const tone = id => { const v = qs(id).value.trim().toUpperCase(); return !v ? 'None' : /^\d{2,3}(\.\d)?$/.test(v) ? Number(v).toFixed(1) : /^D?\d{3}[NI]?$/.test(v) ? 'D' + v.replace(/^D/, '').slice(0, 3) + (/I$/.test(v) ? 'I' : 'N') : v; };
+      const tgs = [];
+      for (const line of qs('#cTgs').value.split('\n').map(l => l.trim()).filter(Boolean)) {
+        const [slot, id, ...name] = line.split(',').map(x => x.trim());
+        if (!/^[12]$/.test(slot) || !/^\d+$/.test(id || '')) throw new Error(`Talkgroup line not understood: "${line}". Use: slot, number, name`);
+        tgs.push({ slot: Number(slot), id: Number(id), name: name.join(',').slice(0, 16) });
+      }
+      return { mode: qs('#cMode').value, name: qs('#cName').value.trim(), callsign: qs('#cCall').value.trim(),
+               city: qs('#cCity').value.trim(), state: qs('#cState').value, rx_freq: num('#cRx'), tx_freq: num('#cTx'),
+               tx_tone: tone('#cTxTone'), rx_tone: tone('#cRxTone'), color_code: num('#cCc') ?? 1, network: qs('#cNet').value.trim(),
+               talkgroups: tgs, nac: qs('#cNac').value.trim(), ran: num('#cRan'), tg: num('#cTg'), dgid_up: num('#cDgUp'),
+               dgid_down: num('#cDgDown'), module: qs('#cModule').value, can: num('#cCan') };
+    }
+    async function saveCustom() {
+      clearError('customError');
+      let body;
+      try { body = customBody(); } catch (e) { setError('customError', e.message); return; }
+      if (!body.state) { setError('customError', 'Choose the state the repeater is in.'); return; }
+      if (body.rx_freq === null) { setError('customError', 'Give the output frequency.'); return; }
+      if (body.tx_freq === null) body.tx_freq = body.rx_freq;   // simplex
+      busy(qs('#btnCustom'), 'Saving…');
+      try {
+        await api(customEditing === null ? '/api/custom-repeaters' : `/api/custom-repeaters/${customEditing}`,
+                  { method: customEditing === null ? 'POST' : 'PUT', body: JSON.stringify(body) });
+        resetCustom();
+        await loadCustom();
+        if (getSelectedStates().length) searchAgain();
+      } catch (e) {
+        setError('customError', why(e, 'Could not save the repeater.'));
+      } finally {
+        idle(qs('#btnCustom'), customEditing === null ? 'Add repeater' : 'Save changes');
+      }
+    }
+    async function deleteCustom(id) {
+      const r = customData.find(x => x.id === id);
+      if (!r || !confirm(`Delete your repeater ${r.name}?`)) return;
+      try {
+        await api(`/api/custom-repeaters/${id}`, { method: 'DELETE' });
+        await loadCustom();
+        if (getSelectedStates().length) searchAgain();
+      } catch (e) { setError('customError', why(e, 'Could not delete it.')); }
     }
 
     // GMRS repeaters from the user's own myGMRS exports: every chosen state in one list, ticked unless unticked before
@@ -2574,7 +2751,7 @@
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
           <td>${escapeHtml(gmrsTone(r.rx_tone, r.rx_tone_text))} / ${escapeHtml(gmrsTone(r.tx_tone, r.tx_tone_text))}</td>
-          <td>${restricted ? `<span class="badge badge-warn">${escapeHtml(r.access)}</span>` : escapeHtml(r.access)}</td>
+          <td>${r.access === 'Yours' ? '<span class="badge badge-both">Yours</span>' : restricted ? `<span class="badge badge-warn">${escapeHtml(r.access)}</span>` : escapeHtml(r.access)}</td>
           <td class="hide-mobile">${escapeHtml(r.state)}</td>
           ${milesCell(r)}
           <td class="hide-mobile" data-sort="${escapeHtml(r.updated.replace(/^(\d\d)\/(\d\d)\/(\d{4})$/, '$3-$1-$2'))}">${escapeHtml(r.updated)}</td>`;
@@ -2741,7 +2918,7 @@
         tr.innerHTML = `
           <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${chosenOr(repeaterChoice, r.key, r.selected) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
-          <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${r.listed_by === 'BrandMeister' ? '<span class="badge badge-warn" title="Only BrandMeister lists this repeater (a linked device with this town and state). Its talkgroups are read from BrandMeister when the codeplug is made.">BrandMeister only</span>' : ''}${r.listed_by === 'RepeaterBook' ? '<span class="badge badge-warn" title="Only RepeaterBook lists this DMR repeater: no network or talkgroups are known for it, so its channel has none. Check its talkgroups with the repeater owner.">RepeaterBook only</span>' : ''}${(r.listed_by || '').startsWith('RepeaterBook +') ? '<span class="badge badge-both" title="Frequencies, color code and town from RepeaterBook; network and talkgroups from RadioID">RepeaterBook</span>' : ''}${r.nedecn === 'listed' ? '<span class="badge badge-both" title="On NEDECN\'s own repeater list: details and talkgroups from its NEDECN page">NEDECN</span>' : ''}${r.nedecn === 'not listed' ? '<span class="badge badge-warn" title="RadioID lists this as a NEDECN repeater, but NEDECN\'s own list does not have it. It may be off the air or no longer on NEDECN.">Not on NEDECN\'s list</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
+          <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${r.listed_by === 'Yours' ? '<span class="badge badge-both" title="One you added under “Your own repeaters”">Yours</span>' : ''}${r.listed_by === 'BrandMeister' ? '<span class="badge badge-warn" title="Only BrandMeister lists this repeater (a linked device with this town and state). Its talkgroups are read from BrandMeister when the codeplug is made.">BrandMeister only</span>' : ''}${r.listed_by === 'RepeaterBook' ? '<span class="badge badge-warn" title="Only RepeaterBook lists this DMR repeater: no network or talkgroups are known for it, so its channel has none. Check its talkgroups with the repeater owner.">RepeaterBook only</span>' : ''}${(r.listed_by || '').startsWith('RepeaterBook +') ? '<span class="badge badge-both" title="Frequencies, color code and town from RepeaterBook; network and talkgroups from RadioID">RepeaterBook</span>' : ''}${r.nedecn === 'listed' ? '<span class="badge badge-both" title="On NEDECN\'s own repeater list: details and talkgroups from its NEDECN page">NEDECN</span>' : ''}${r.nedecn === 'not listed' ? '<span class="badge badge-warn" title="RadioID lists this as a NEDECN repeater, but NEDECN\'s own list does not have it. It may be off the air or no longer on NEDECN.">Not on NEDECN\'s list</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td>${escapeHtml(r.city)}</td>
           <td class="hide-mobile">${escapeHtml(r.state)}</td>
           <td class="hide-mobile">${r.rx_freq.toFixed(4)}</td>
@@ -2770,14 +2947,16 @@
     // ticks are back in the lists: else a codeplug would be made without any repeaters. Generate waits for it.
     let searching = null;
     function searchAgain() {
-      const mode = qs('#exportMode').value;
-      searching = (async () => {
+      const mode = qs('#exportMode').value, before = searching;
+      const run = (async () => {
+        if (before) await before.catch(() => {});   // one search at a time: an older answer mustn't land last
         if (mode !== 'analog' && qsa('.net-cb:checked').length) await searchRepeaters();
         if (mode !== 'digital') await searchAnalog();
         if (mode !== 'digital') await searchGmrs();
         if (mode !== 'analog' && qs('#firmware').value === 'wavex') await searchOther();
-      })().finally(() => { searching = null; updateSummary(); });
-      return searching;
+      })().finally(() => { if (searching === run) searching = null; updateSummary(); });
+      searching = run;
+      return run;
     }
 
     /** What the codeplug will lack that you may not mean to leave out; shown, and asked about before generating. */
@@ -2883,7 +3062,7 @@
         tr.innerHTML = `
           <td><input type="checkbox" class="analog-cb" data-idx="${idx}" ${chosenOr(analogChoice, analogKey(r), r.selected !== false) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.name)}"></td>
-          <td><strong>${escapeHtml(r.name)}</strong>${rbDetails(r)}${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same output, input and tone as ${escapeHtml(r.same_channel.join(', '))}: the radio can't tell them apart, so only one is ticked. Usually one repeater listed twice. Tick the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
+          <td><strong>${escapeHtml(r.name)}</strong>${r.custom ? '<span class="badge badge-both" title="One you added under “Your own repeaters”">Yours</span>' : ''}${rbDetails(r)}${r.also_dmr ? '<span class="badge badge-both" title="The same callsign and frequency is in your DMR list">Also DMR</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same output, input and tone as ${escapeHtml(r.same_channel.join(', '))}: the radio can't tell them apart, so only one is ticked. Usually one repeater listed twice. Tick the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
           <td class="hide-mobile">${escapeHtml(r.callsign)}</td>
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
@@ -2908,8 +3087,9 @@
         const d = r.details || {};
         return { name: r.name, callsign: r.callsign, rx_freq: r.rx_freq,
                  tx_freq: r.tx_freq, ctcss_encode: r.ctcss_encode,
-                 ctcss_decode: qs('#useRxTone').checked && d.rx_tone ? d.rx_tone : 'None',
-                 state: r.state || '', town: r.county_name || '', from_repeaterbook: r.from_repeaterbook, details: d };
+                 ctcss_decode: r.custom ? (r.rx_tone || 'None') : qs('#useRxTone').checked && d.rx_tone ? d.rx_tone : 'None',
+                 // your own keep the name you gave them (no town: the server names the rest by town)
+                 state: r.state || '', town: r.custom ? '' : r.county_name || '', from_repeaterbook: r.from_repeaterbook, details: d };
       });
     }
 
@@ -3506,6 +3686,7 @@
 
     prepareSortable(document);   // the tables already on the page; the TGIF/SystemX and reflector tabs do theirs
     loadMe().catch(e => listMessage(why(e, 'Could not read your account.'), true));
+    loadCustom().catch(() => {});   // the count by "Your own repeaters", and its state list
     loadLists().catch(e => listMessage(why(e, 'Could not read the saved lists.'), true));
     loadFiles().catch(e => fileMessage(why(e, 'Could not read your files.'), true));
     api('/api/keys').then(showKeys).then(loadPauses)
