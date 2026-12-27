@@ -619,6 +619,11 @@
     .continent-pick label.world { font-weight: 600; }
     .files-table td .note { color: var(--text-dim); font-size: .8rem; }
     .files-table td.num { white-space: nowrap; }
+  /* the Miles column shows only when a location is set (step 4's "Measure from") */
+  body.no-origin .miles-col { display: none; }
+  .gmrs-warning { border-left: 4px solid #b45309; padding: .5rem .75rem; background: rgba(180, 83, 9, .08); }
+  dialog#gmrsDialog { max-width: 34rem; border-radius: 8px; border: 1px solid #b45309; padding: 1.2rem 1.4rem; }
+  dialog#gmrsDialog::backdrop { background: rgba(0, 0, 0, .45); }
 </style>
 </head>
 <body>
@@ -979,13 +984,15 @@
         <details id="listsDetails" class="collapsible">
         <summary><h2>Your repeater lists <span id="listsBadge" class="muted lists-badge"></span>
           <span class="optional-tag">Optional</span></h2></summary>
-        <p class="step-hint" style="margin-left:0">Add CSV files you downloaded: RepeaterBook for analog repeaters, RadioID for DMR.
+        <p class="step-hint" style="margin-left:0">Add CSV files you downloaded: RepeaterBook for analog repeaters, RadioID for DMR,
+          and myGMRS.com KML exports for GMRS repeaters (one state a file, named as myGMRS names it, e.g.
+          <code>myGMRS_repeaters_MA.kml</code>).
           On <a href="https://www.repeaterbook.com/repeaters/downloads/rbplus_exporter.php">RepeaterBook's export page</a>, choose
           <strong>CSV</strong> under <strong>Maps and data</strong>.
           They are kept in this app's own database. Adding a newer file updates the repeaters in it and keeps the rest.
-          RepeaterBook files are seen only by the account that added them; RadioID files are shared with everyone.</p>
+          RepeaterBook and myGMRS files are seen only by the account that added them; RadioID files are shared with everyone.</p>
         <label for="listFiles">Choose CSV files</label>
-        <input type="file" id="listFiles" accept=".csv,text/csv" multiple onchange="uploadLists(this)">
+        <input type="file" id="listFiles" accept=".csv,text/csv,.kml,application/vnd.google-earth.kml+xml" multiple onchange="uploadLists(this)">
         <div id="listMessages" class="mt-1" role="status"></div>
         <div id="listSummary"></div>
         <p class="muted">Check that each site allows your use, and don't share the results. Data courtesy of
@@ -1006,6 +1013,8 @@
                   onclick="switchRepeaterTab('analog')">Analog FM</button>
           <button role="tab" id="tabOtherBtn" aria-selected="false" aria-controls="paneOther" data-firmware="wavex"
                   onclick="switchRepeaterTab('other')">Other digital</button>
+          <button role="tab" id="tabGmrsBtn" aria-selected="false" aria-controls="paneGmrs"
+                  onclick="switchRepeaterTab('gmrs')">GMRS (listen only)</button>
         </div>
 
         <div id="paneDigital" role="tabpanel" aria-labelledby="tabDigitalBtn">
@@ -1031,6 +1040,7 @@
                     <th>Network</th>
                     <th>BM</th>
                     <th class="hide-mobile">Talkgroups (from)</th>
+                    <th class="miles-col">Miles</th>
                   </tr>
                 </thead>
                 <tbody id="repeaterTbody"></tbody>
@@ -1063,6 +1073,7 @@
                     <th class="hide-mobile">TX Freq</th>
                     <th>CTCSS</th>
                     <th class="hide-mobile">County</th>
+                    <th class="miles-col">Miles</th>
                   </tr>
                 </thead>
                 <tbody id="analogTbody"></tbody>
@@ -1097,6 +1108,7 @@
                     <th class="hide-mobile">TX Freq</th>
                     <th>Setting</th>
                     <th class="hide-mobile">Town</th>
+                    <th class="miles-col">Miles</th>
                   </tr>
                 </thead>
                 <tbody id="otherTbody"></tbody>
@@ -1106,7 +1118,63 @@
           </div>
           <div id="otherError" class="error hidden"></div>
         </div>
+
+        <div id="paneGmrs" role="tabpanel" aria-labelledby="tabGmrsBtn" class="hidden">
+          <p class="gmrs-warning mb-1"><strong>Listen only.</strong> GMRS is not an amateur band: transmitting on it
+            needs an FCC GMRS licence and a radio certified for GMRS (Part 95E). The DM-32UV is sold as an amateur radio,
+            so use these channels to monitor. You'll be asked to confirm this before the codeplug is made.</p>
+          <p class="muted mb-1">GMRS repeaters from your own myGMRS.com exports: on
+            <a href="https://mygmrs.com/reports" target="_blank" rel="noopener">myGMRS's Reports page</a>, export a
+            state as <strong>KML</strong> and add the file under “Your repeater lists” (one file a state; only you see
+            them). Every state you chose goes into one list, zones <em>GMRS</em>, <em>GMRS2</em> … of 64, in the order
+            shown here: nearest first when a location is set. Each channel gets the repeater's output and input
+            (+5 MHz) and both tones myGMRS lists.</p>
+          <button onclick="searchGmrs()" id="btnGmrs">Search GMRS repeaters</button>
+          <div id="gmrsResults" class="hidden">
+            <div class="table-toolbar">
+              <input type="text" id="gmrsFilter" placeholder="Filter by name, state, access or frequency…"
+                     oninput="filterTable('gmrsTbody', this.value)" aria-label="Filter GMRS repeaters">
+              <span class="count-pill" id="gmrsCount">0 selected</span>
+            </div>
+            <div class="scroll-box">
+              <table class="repeater-table">
+                <thead>
+                  <tr>
+                    <th><input type="checkbox" id="selectAllGmrs" onchange="toggleAllGmrs()" aria-label="Select all GMRS repeaters"></th>
+                    <th>Name</th>
+                    <th>Output</th>
+                    <th class="hide-mobile">Input</th>
+                    <th>Tones (out / in)</th>
+                    <th>Access</th>
+                    <th class="hide-mobile">State</th>
+                    <th class="miles-col">Miles</th>
+                    <th class="hide-mobile">Updated</th>
+                  </tr>
+                </thead>
+                <tbody id="gmrsTbody"></tbody>
+              </table>
+            </div>
+            <p class="muted">GMRS repeater data from your own <a href="https://mygmrs.com/">myGMRS.com</a> exports.</p>
+          </div>
+          <div id="gmrsError" class="error hidden"></div>
+        </div>
       </section>
+
+      <dialog id="gmrsDialog" aria-labelledby="gmrsDialogTitle">
+        <h3 id="gmrsDialogTitle" style="margin-top:0">GMRS channels: listen only</h3>
+        <p>This codeplug will have <strong id="gmrsDialogCount">0</strong> GMRS channels, with their transmit
+          frequencies and tones as myGMRS lists them.</p>
+        <p>GMRS is not an amateur band. Transmitting on GMRS needs an FCC GMRS licence <em>and</em> a radio certified
+          for GMRS (FCC Part 95E). The Baofeng DM-32UV is sold as an amateur radio and is not certified for GMRS, so
+          don't transmit on these channels: they are for monitoring only.</p>
+        <label style="display:block;margin:.8rem 0"><input type="checkbox" id="gmrsDialogAgree"
+          onchange="qs('#gmrsDialogBuild').disabled = !this.checked">
+          I understand: I'll use the GMRS channels only to listen, and I'm responsible for how I use my radio.</label>
+        <div style="display:flex;gap:.6rem;justify-content:flex-end">
+          <button type="button" class="secondary" onclick="qs('#gmrsDialog').close('cancel')">Cancel</button>
+          <button type="button" id="gmrsDialogBuild" disabled onclick="qs('#gmrsDialog').close('build')">Build the codeplug</button>
+        </div>
+      </dialog>
 
       <!-- STEP 5 -->
       <section class="step" id="step5">
@@ -1252,6 +1320,10 @@
             <span class="summary-value pending" id="sumAnalog">—</span>
           </div>
           <div class="summary-row">
+            <span class="summary-label">GMRS repeaters</span>
+            <span class="summary-value pending" id="sumGmrs">—</span>
+          </div>
+          <div class="summary-row">
             <span class="summary-label">Talkgroups (DMR hotspot)</span>
             <span class="summary-value pending" id="sumHotspot">—</span>
           </div>
@@ -1364,7 +1436,7 @@
       return { origin: qs('#origin').value.trim(), max_miles: Math.max(0, parseInt(qs('#maxMiles').value, 10) || 0),
                hide_unknown: qs('#hideUnknown').checked };
     }
-    function saveDistance() { saveSettings(distanceLimit()); }
+    function saveDistance() { showMiles(); saveSettings(distanceLimit()); }
     function nameLength() {
       const n = parseInt(qs('#nameLength').value, 10);
       return Number.isInteger(n) ? Math.min(16, Math.max(8, n)) : 12;
@@ -1454,10 +1526,13 @@
       if (open && open.classList.contains('hidden')) switchModeTab('dmr');
       if (!wavex && qs('#tabOtherBtn').getAttribute('aria-selected') === 'true') switchRepeaterTab('digital');
     }
-    function milesText(r) {
-      if (r.distance_miles === null || r.distance_miles === undefined) return qs('#origin').value.trim() ? ' <span class="muted">· ? mi</span>' : '';
-      return ` <span class="muted">· ${Math.round(r.distance_miles)} mi</span>`;
+    /** The Miles cell: sorts by distance (unknown ones last); hidden while no location is set. */
+    function milesCell(r) {
+      const d = r.distance_miles;
+      return d === null || d === undefined ? '<td class="miles-col" data-sort=""><span class="muted">?</span></td>'
+        : `<td class="miles-col" data-sort="${d}">${Math.round(d)}</td>`;
     }
+    function showMiles() { document.body.classList.toggle('no-origin', !qs('#origin').value.trim()); }
     // -------------------------------------------------------------------------
     // My files
     // -------------------------------------------------------------------------
@@ -1554,6 +1629,7 @@
       let saved = { dmr_id: null, states: [] };
       try { saved = await api('/api/settings'); } catch (e) { listMessage(why(e, 'Could not read your saved DMR ID and states.'), true); }
       qs('#origin').value = saved.origin || '';
+      showMiles();
       qs('#maxMiles').value = saved.max_miles || '';
       qs('#hideUnknown').checked = saved.hide_unknown !== false;
       qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
@@ -1746,7 +1822,8 @@
     // Your repeater lists
     // -------------------------------------------------------------------------
     const LIST_NAMES = { repeaterbook: 'RepeaterBook (analog)', radioid: 'RadioID (DMR)',
-      repeaterbook_api: 'RepeaterBook download (analog)', radioid_contacts: 'RadioID contacts', nedecn: 'NEDECN list (DMR)' };
+      repeaterbook_api: 'RepeaterBook download (analog)', radioid_contacts: 'RadioID contacts', nedecn: 'NEDECN list (DMR)',
+      mygmrs: 'myGMRS (GMRS)' };
 
     let savedLists = [], staleDays = 30;
 
@@ -1859,6 +1936,16 @@
       input.disabled = true;
       for (const f of files) {
         try {
+          if (/\.kml$/i.test(f.name)) {   // a myGMRS export: one state, named in the file name (myGMRS_repeaters_MA.kml)
+            const named = /_([A-Za-z]{2})\.kml$/i.exec(f.name);
+            const state = named ? named[1].toUpperCase() : (prompt(`Which state is ${f.name} for? (e.g. MA)`) || '').trim();
+            if (!state) { listMessage(`${f.name}: not added, as its state wasn't given.`, true); continue; }
+            const r = await api('/api/data?state=' + encodeURIComponent(state),
+                                { method: 'PUT', headers: { 'Content-Type': 'application/vnd.google-earth.kml+xml' }, body: f });
+            listMessage(`${f.name}: ${r.saved} GMRS repeaters saved for ${r.state}.`
+              + (r.unusable ? ` Left out, not on a GMRS repeater frequency: ${r.unusable}.` : ''));
+            continue;
+          }
           const r = await api('/api/data', { method: 'PUT', headers: { 'Content-Type': 'text/csv' }, body: f });
           listMessage(`${f.name}: ${r.saved} repeaters saved.`
             + (r.unusable ? ` Rows left out because details are missing, the radio cannot use them, or a RepeaterBook entry is digital only: ${r.unusable}.` : '')
@@ -2065,6 +2152,8 @@
         const r = repeaterData[cb.dataset.idx]; if (r) setChoice(repeaterChoice, r.key, cb.checked, !!r.selected);
       } else if (cb.classList.contains('other-cb')) {
         const r = otherData[cb.dataset.idx]; if (r) setChoice(otherChoice, r.key, cb.checked, false);
+      } else if (cb.classList.contains('gmrs-cb')) {
+        const r = gmrsData[cb.dataset.idx]; if (r) setChoice(gmrsChoice, r.key, cb.checked, true);
       } else {
         const r = analogData[cb.dataset.idx]; if (r) setChoice(analogChoice, analogKey(r), cb.checked, r.selected !== false);
       }
@@ -2077,7 +2166,7 @@
     document.addEventListener('change', e => {
       const el = e.target;
       if (el.classList.contains('tg-cb')) noteTg(el);
-      else if (el.classList.contains('rep-cb') || el.classList.contains('analog-cb') || el.classList.contains('other-cb')) noteRow(el);
+      else if (['rep-cb', 'analog-cb', 'other-cb', 'gmrs-cb'].some(c => el.classList.contains(c))) noteRow(el);
       if (el.closest('main') && !el.closest('#agreeBox')) saveSelectionsSoon();
     });
     document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq, #hsTxFreq')) saveSelectionsSoon(); });
@@ -2095,6 +2184,7 @@
         repeaters: Object.fromEntries(repeaterChoice),
         analog: Object.fromEntries(analogChoice),
         other_digital: Object.fromEntries(otherChoice),
+        gmrs: Object.fromEntries(gmrsChoice),
         power: qs('#power').value,
         hotspot_freq: qs('#hsFreq').value.trim(),
         hotspot_tx_freq: qs('#hsTxFreq').value.trim(),
@@ -2130,6 +2220,7 @@
       for (const [k, v] of Object.entries(s.repeaters || {})) repeaterChoice.set(k, !!v);
       for (const [k, v] of Object.entries(s.analog || {})) analogChoice.set(k, !!v);
       for (const [k, v] of Object.entries(s.other_digital || {})) otherChoice.set(k, !!v);
+      for (const [k, v] of Object.entries(s.gmrs || {})) gmrsChoice.set(k, !!v);
       if (['High', 'Middle', 'Low'].includes(s.power)) qs('#power').value = s.power;
       if (s.hotspot_freq) qs('#hsFreq').value = s.hotspot_freq;
       if (typeof s.hotspot_tx_freq === 'string') qs('#hsTxFreq').value = s.hotspot_tx_freq;
@@ -2357,7 +2448,7 @@
     // -------------------------------------------------------------------------
     function switchRepeaterTab(which) {
       for (const [tab, pane, name] of [['#tabDigitalBtn', '#paneDigital', 'digital'], ['#tabAnalogBtn', '#paneAnalog', 'analog'],
-                                       ['#tabOtherBtn', '#paneOther', 'other']]) {
+                                       ['#tabOtherBtn', '#paneOther', 'other'], ['#tabGmrsBtn', '#paneGmrs', 'gmrs']]) {
         qs(tab).setAttribute('aria-selected', String(which === name));
         qs(pane).classList.toggle('hidden', which !== name);
       }
@@ -2399,7 +2490,7 @@
       const tbody = qs('#otherTbody');
       tbody.innerHTML = '';
       if (!otherData.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">No P25, NXDN, System Fusion, D-STAR or M17 repeaters saved for those states. Press RadioID’s or RepeaterBook’s “Download repeaters” in Data downloads (RepeaterBook’s are deleted after 24 hours).</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-note">No P25, NXDN, System Fusion, D-STAR or M17 repeaters saved for those states. Press RadioID’s or RepeaterBook’s “Download repeaters” in Data downloads (RepeaterBook’s are deleted after 24 hours).</td></tr>';
         qs('#otherCredit').innerHTML = '';
         return;
       }
@@ -2413,7 +2504,8 @@
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
           <td>${escapeHtml(otherSetting(r)) || '<span class="muted">—</span>'}</td>
-          <td class="hide-mobile"><span class="muted">${escapeHtml(r.city)}, ${escapeHtml(r.state)}</span>${milesText(r)}</td>`;
+          <td class="hide-mobile"><span class="muted">${escapeHtml(r.city)}, ${escapeHtml(r.state)}</span></td>
+          ${milesCell(r)}`;
         tbody.appendChild(tr);
       });
       qs('#selectAllOther').checked = otherData.every(r => chosenOr(otherChoice, r.key, false));
@@ -2432,6 +2524,85 @@
         const r = otherData[parseInt(cb.dataset.idx)];
         return { mode: r.mode, callsign: r.callsign, city: r.city, state: r.state, rx_freq: r.rx_freq, tx_freq: r.tx_freq,
                  settings: r.settings, details: r.details || {} };
+      });
+    }
+
+    // GMRS repeaters from the user's own myGMRS exports: every chosen state in one list, ticked unless unticked before
+    let gmrsData = [];
+    const gmrsChoice = new Map();
+    const gmrsTone = (code, text) => code !== 'None' ? code : (text && text !== 'Unlisted' ? text : '—');
+    async function searchGmrs() {
+      clearError('gmrsError');
+      const states = getSelectedStates();
+      if (!states.length) { setError('gmrsError', 'Add at least one state first'); return; }
+      busy(qs('#btnGmrs'), 'Searching…');
+      try {
+        const data = await api('/api/search-gmrs', { method: 'POST',
+          body: JSON.stringify({ locations: states.map(s => ({ city: '', state: s })), ...distanceLimit() }) });
+        gmrsData = data.repeaters || [];
+        renderGmrs(data.missing_states || []);
+        show(qs('#gmrsResults'));
+      } catch (e) {
+        setError('gmrsError', why(e, 'Search failed'));
+      } finally {
+        idle(qs('#btnGmrs'), 'Search GMRS repeaters');
+        updateSummary();
+      }
+    }
+    function renderGmrs(missing = []) {
+      const tbody = qs('#gmrsTbody');
+      tbody.innerHTML = '';
+      if (!gmrsData.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-note">No GMRS repeaters for those states. Export each state as KML on myGMRS.com’s Reports page and add the files under “Your repeater lists”.</td></tr>';
+        return;
+      }
+      if (missing.length) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td colspan="9" class="empty-note">No myGMRS export added for ${escapeHtml(missing.join(', '))}.</td>`;
+        tbody.appendChild(tr);
+      }
+      gmrsData.forEach((r, idx) => {
+        const tr = document.createElement('tr');
+        const restricted = /members|permission/i.test(r.access);
+        tr.innerHTML = `
+          <td><input type="checkbox" class="gmrs-cb" data-idx="${idx}" ${chosenOr(gmrsChoice, r.key, true) ? 'checked' : ''}
+                     aria-label="Include ${escapeHtml(r.name)}"></td>
+          <td><strong>${escapeHtml(r.name)}</strong>${r.status && r.status !== 'Online' ? `<span class="badge badge-warn">${escapeHtml(r.status)}</span>` : ''}
+            ${r.notes || r.link ? `<span class="rb-detail muted"${r.notes ? ` title="${escapeHtml(r.notes)}"` : ''}>${r.link ? `<a href="${escapeHtml(r.link)}" target="_blank" rel="noopener">myGMRS</a>` : ''}${r.notes ? ' · notes ⓘ' : ''}</span>` : ''}</td>
+          <td>${r.rx_freq.toFixed(4)}</td>
+          <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
+          <td>${escapeHtml(gmrsTone(r.rx_tone, r.rx_tone_text))} / ${escapeHtml(gmrsTone(r.tx_tone, r.tx_tone_text))}</td>
+          <td>${restricted ? `<span class="badge badge-warn">${escapeHtml(r.access)}</span>` : escapeHtml(r.access)}</td>
+          <td class="hide-mobile">${escapeHtml(r.state)}</td>
+          ${milesCell(r)}
+          <td class="hide-mobile" data-sort="${escapeHtml(r.updated.replace(/^(\d\d)\/(\d\d)\/(\d{4})$/, '$3-$1-$2'))}">${escapeHtml(r.updated)}</td>`;
+        tbody.appendChild(tr);
+      });
+      qs('#selectAllGmrs').checked = gmrsData.every(r => chosenOr(gmrsChoice, r.key, true));
+    }
+    function toggleAllGmrs() {
+      const checked = qs('#selectAllGmrs').checked;
+      qsa('#gmrsTbody tr:not(.filtered-out) .gmrs-cb').forEach(cb => { cb.checked = checked; noteRow(cb); });
+      updateSummary();
+    }
+    function getSelectedGmrs() {
+      if (qs('#exportMode').value === 'digital') return [];
+      return checkedInListOrder('.gmrs-cb:checked').map(cb => {
+        const r = gmrsData[parseInt(cb.dataset.idx)];
+        return { name: r.name, state: r.state, rx_freq: r.rx_freq, tx_freq: r.tx_freq, rx_tone: r.rx_tone,
+                 tx_tone: r.tx_tone, access: r.access, status: r.status, updated: r.updated, notes: r.notes, link: r.link };
+      });
+    }
+    /** The listen-only warning: resolves true only when the user ticks it and presses "Build the codeplug". */
+    function confirmGmrs(count) {
+      const dlg = qs('#gmrsDialog');
+      qs('#gmrsDialogCount').textContent = count;
+      qs('#gmrsDialogAgree').checked = false;
+      qs('#gmrsDialogBuild').disabled = true;
+      dlg.returnValue = '';
+      return new Promise(resolve => {
+        dlg.addEventListener('close', () => resolve(dlg.returnValue === 'build'), { once: true });
+        dlg.showModal();
       });
     }
 
@@ -2560,7 +2731,7 @@
       const tbody = qs('#repeaterTbody');
       tbody.innerHTML = '';
       if (!repeaterData.length) {
-        tbody.innerHTML = '<tr><td colspan="9" class="empty-note">No repeaters found for those states and networks.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="10" class="empty-note">No repeaters found for those states and networks.</td></tr>';
         return;
       }
       repeaterData.forEach((r, idx) => {
@@ -2569,13 +2740,14 @@
           <td><input type="checkbox" class="rep-cb" data-idx="${idx}" ${chosenOr(repeaterChoice, r.key, r.selected) ? 'checked' : ''}
                      aria-label="Include ${escapeHtml(r.callsign)}"></td>
           <td><strong>${escapeHtml(r.callsign)}</strong>${r.also_fm ? '<span class="badge badge-both" title="The same callsign and frequency is in your analog list">Also FM</span>' : ''}${r.listed_by === 'BrandMeister' ? '<span class="badge badge-warn" title="Only BrandMeister lists this repeater (a linked device with this town and state). Its talkgroups are read from BrandMeister when the codeplug is made.">BrandMeister only</span>' : ''}${r.listed_by === 'RepeaterBook' ? '<span class="badge badge-warn" title="Only RepeaterBook lists this DMR repeater: no network or talkgroups are known for it, so its channel has none. Check its talkgroups with the repeater owner.">RepeaterBook only</span>' : ''}${(r.listed_by || '').startsWith('RepeaterBook +') ? '<span class="badge badge-both" title="Frequencies, color code and town from RepeaterBook; network and talkgroups from RadioID">RepeaterBook</span>' : ''}${r.nedecn === 'listed' ? '<span class="badge badge-both" title="On NEDECN\'s own repeater list: details and talkgroups from its NEDECN page">NEDECN</span>' : ''}${r.nedecn === 'not listed' ? '<span class="badge badge-warn" title="RadioID lists this as a NEDECN repeater, but NEDECN\'s own list does not have it. It may be off the air or no longer on NEDECN.">Not on NEDECN\'s list</span>' : ''}${(r.same_channel || []).length ? `<span class="badge badge-warn" title="Same town, frequency and color code as ${escapeHtml(r.same_channel.join(', '))}. A radio can't tell them apart: usually one repeater listed twice, or one listing out of date. Keep the one you use.">Same channel as ${escapeHtml(r.same_channel.join(', '))}</span>` : ''}</td>
-          <td>${escapeHtml(r.city)}${milesText(r)}</td>
+          <td>${escapeHtml(r.city)}</td>
           <td class="hide-mobile">${escapeHtml(r.state)}</td>
           <td class="hide-mobile">${r.rx_freq.toFixed(4)}</td>
           <td>${r.color_code}</td>
           <td>${escapeHtml(r.network)}</td>
           <td>${r.bm_verified ? '<span class="badge badge-bm">✓ BM</span>' : '<span class="badge badge-warn">—</span>'}</td>
           <td class="hide-mobile">${tgSourceBadge(r)}<span class="muted">${escapeHtml(r.timeslot_summary)}</span></td>
+          ${milesCell(r)}
         `;
         tbody.appendChild(tr);
       });
@@ -2600,6 +2772,7 @@
       searching = (async () => {
         if (mode !== 'analog' && qsa('.net-cb:checked').length) await searchRepeaters();
         if (mode !== 'digital') await searchAnalog();
+        if (mode !== 'digital') await searchGmrs();
         if (mode !== 'analog' && qs('#firmware').value === 'wavex') await searchOther();
       })().finally(() => { searching = null; updateSummary(); });
       return searching;
@@ -2700,7 +2873,7 @@
       tbody.innerHTML = '';
       qs('#analogCredit').classList.toggle('hidden', !analogData.some(r => r.from_repeaterbook));
       if (!analogData.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty-note">Your local database has no analog repeaters for those states. Download them with a RepeaterBook token, or add a RepeaterBook CSV under “Your repeater lists”.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-note">Your local database has no analog repeaters for those states. Download them with a RepeaterBook token, or add a RepeaterBook CSV under “Your repeater lists”.</td></tr>';
         return;
       }
       analogData.forEach((r, idx) => {
@@ -2713,7 +2886,8 @@
           <td>${r.rx_freq.toFixed(4)}</td>
           <td class="hide-mobile">${r.tx_freq.toFixed(4)}</td>
           <td>${r.ctcss_encode === 'None' ? '<span class="muted">CSQ</span>' : escapeHtml(r.ctcss_encode)}</td>
-          <td class="hide-mobile"><span class="muted">${escapeHtml(r.county_name)}</span>${milesText(r)}</td>
+          <td class="hide-mobile"><span class="muted">${escapeHtml(r.county_name)}</span></td>
+          ${milesCell(r)}
         `;
         tbody.appendChild(tr);
       });
@@ -2913,7 +3087,7 @@
       if (!getSelectedStates().length) b.push('Add at least one state');
       const mode = qs('#exportMode').value;
       const digital = qsa('.rep-cb:checked').length + [...hotspotChosen].filter(id => tgKnown(id)).length + getManualTgs().length;
-      const analog = qsa('.analog-cb:checked').length;
+      const analog = qsa('.analog-cb:checked').length + qsa('.gmrs-cb:checked').length;
       if (mode !== 'analog' && !qsa('.net-cb:checked').length) b.push('Select at least one network');
       if (mode === 'digital' && !digital) b.push('Select at least one DMR repeater or talkgroup');
       else if (mode === 'analog' && !analog) b.push('Select at least one analog repeater');
@@ -2965,6 +3139,11 @@
       });
       channels += anaChecked.length;
       zones += Math.ceil(anaChecked.length / 64);
+      const gmrsChecked = mode === 'digital' ? 0 : qsa('.gmrs-cb:checked').length;
+      channels += gmrsChecked;
+      zones += Math.ceil(gmrsChecked / 64);
+      qs('#gmrsCount').textContent = `${qsa('.gmrs-cb:checked').length} of ${gmrsData.length} selected`;
+      set('sumGmrs', gmrsChecked ? `${gmrsChecked} of ${gmrsData.length} (listen only)` : '—', gmrsChecked > 0);
       if (tgChecked) { channels += tgChecked + 1; zones += Math.ceil((tgChecked + 1) / 64); }
       qs('#sumChannels').textContent = channels;
       qs('#sumZones').textContent = zones;
@@ -2979,7 +3158,7 @@
         stepFw: qs('#firmware').value !== 'wavex' || !!wavexProject || keptProjectId() !== null,
         step2: states.length > 0,
         step3: qsa('.net-cb:checked').length > 0,
-        step4: repChecked.length > 0 || anaChecked.length > 0,
+        step4: repChecked.length > 0 || anaChecked.length > 0 || gmrsChecked > 0,
         step5: tgChecked > 0,
         step6: true,
         step7: qs('#agreeBox').checked,
@@ -3082,6 +3261,8 @@
       if (blockers.length) { setError('genError', blockers[0]); return; }
       const warnings = collectWarnings();
       if (warnings.length && !confirm(warnings.join('\n\n') + '\n\nGenerate anyway?')) return;
+      const gmrs = getSelectedGmrs();
+      if (gmrs.length && !await confirmGmrs(gmrs.length)) return;   // its own warning, every time: listen only
 
       const dmrId = parseInt(qs('#dmrId').value, 10);
       const states = getSelectedStates();
@@ -3120,6 +3301,8 @@
           network_prefix: networkPrefixes(),
           selected_analog: getSelectedAnalog(),
           selected_digital: getSelectedOther(),
+          selected_gmrs: gmrs,
+          gmrs_listen_only: gmrs.length > 0,
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           hotspot_tx_freq: parseFloat(qs('#hsTxFreq').value) || 0,
           power: qs('#power').value,

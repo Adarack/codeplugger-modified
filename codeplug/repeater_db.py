@@ -234,6 +234,30 @@ CREATE TABLE IF NOT EXISTS downloads (
 );
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);
 
+-- GMRS repeaters from the myGMRS.com KML exports each user uploads (mygmrs.py), one state a file. Only the account
+-- that uploaded them sees them. Tones are the codeplug's spelling ("110.9", "D413N", "None").
+CREATE TABLE IF NOT EXISTS gmrs_repeaters (
+    id            INTEGER PRIMARY KEY,
+    added_by      INTEGER NOT NULL,
+    state         TEXT    NOT NULL,
+    mygmrs_id     INTEGER,
+    name          TEXT    NOT NULL,
+    rx_freq       REAL    NOT NULL,
+    tx_freq       REAL    NOT NULL,
+    rx_tone       TEXT    NOT NULL DEFAULT 'None',
+    tx_tone       TEXT    NOT NULL DEFAULT 'None',
+    rx_tone_text  TEXT    NOT NULL DEFAULT '',
+    tx_tone_text  TEXT    NOT NULL DEFAULT '',
+    status        TEXT    NOT NULL DEFAULT '',
+    access        TEXT    NOT NULL DEFAULT '',
+    updated       TEXT    NOT NULL DEFAULT '',
+    notes         TEXT    NOT NULL DEFAULT '',
+    lat           REAL,
+    lon           REAL,
+    imported_at   TEXT    DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_gmrs_owner ON gmrs_repeaters(added_by, state);
+
 -- Each account's own files (user_files.py): generated codeplugs and uploaded radio files, kept on disk
 CREATE TABLE IF NOT EXISTS user_files (
     id         INTEGER PRIMARY KEY,
@@ -396,13 +420,14 @@ UPLOADS = {
     "repeaterbook_api": ("fetched_analog", "1 = 1"),
     "radioid_contacts": ("contacts", "1 = 1"),
     "nedecn": ("nedecn_repeaters", "1 = 1"),
+    "mygmrs": ("gmrs_repeaters", "1 = 1"),
 }
 # Lists people can upload. Each row notes who uploaded it; rows a site sent have no one.
 # The other lists only ever come from a site.
-UPLOADABLE = ("repeaterbook", "radioid")
+UPLOADABLE = ("repeaterbook", "radioid", "mygmrs")
 # RepeaterBook's data, uploaded or downloaded, is seen only by the account that added it (RepeaterBook's approval:
 # a distributed client, each user's own token, no redistribution). Its rows always name that account.
-PRIVATE = ("repeaterbook", "repeaterbook_api")
+PRIVATE = ("repeaterbook", "repeaterbook_api", "mygmrs")  # myGMRS: each user's own exports
 ME = object()  # the account of the current request (users.user_id())
 
 
@@ -524,6 +549,31 @@ def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict], added_by:
         else:
             conn.executemany(_INSERT_DMR.format(verb="IGNORE"), _dmr_values(rows, added_by))
         return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {mine}", (added_by,)).fetchone()[0] - before
+
+
+def save_gmrs(conn: sqlite3.Connection, state: str, rows: list[dict], owner=ME) -> int:
+    """One account's myGMRS export for a state: it replaces what that account had for the state. Returns how many."""
+    owner = _me(owner)
+    with conn:
+        conn.execute("DELETE FROM gmrs_repeaters WHERE added_by IS ? AND LOWER(state) = LOWER(?)", (owner, state))
+        conn.executemany(
+            """INSERT INTO gmrs_repeaters (added_by, state, mygmrs_id, name, rx_freq, tx_freq, rx_tone, tx_tone,
+                                          rx_tone_text, tx_tone_text, status, access, updated, notes, lat, lon)
+               VALUES (:added_by, :state, :mygmrs_id, :name, :rx_freq, :tx_freq, :rx_tone, :tx_tone, :rx_tone_text,
+                       :tx_tone_text, :status, :access, :updated, :notes, :lat, :lon)""",
+            [{**r, "added_by": owner, "state": state} for r in rows])
+        return conn.execute("SELECT COUNT(*) FROM gmrs_repeaters WHERE added_by IS ? AND LOWER(state) = LOWER(?)",
+                            (owner, state)).fetchone()[0]
+
+
+def gmrs_in(conn: sqlite3.Connection, states: list[str], owner=ME) -> list[dict]:
+    """This account's GMRS repeaters in these states, by state and name."""
+    if not states:
+        return []
+    marks = ",".join("?" * len(states))
+    return [dict(r) for r in conn.execute(
+        f"SELECT * FROM gmrs_repeaters WHERE added_by IS ? AND LOWER(state) IN ({marks}) ORDER BY state, name, rx_freq",
+        (_me(owner), *[s.lower() for s in states]))]
 
 
 DAY = 24 * 3600

@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, wpsd, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, mygmrs, wpsd, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
@@ -347,6 +347,43 @@ class DigitalRepeaterInput(BaseModel):
     details: RepeaterDetails = RepeaterDetails()
 
 
+_TONE = r"^(None|\d{2,3}\.\d|D\d{3}[NI])$"
+
+
+class GmrsInfo(BaseModel):
+    """One of the account's GMRS repeaters (its myGMRS exports), as /api/search-gmrs lists it."""
+    key: str
+    name: str
+    state: str
+    rx_freq: float
+    tx_freq: float
+    rx_tone: str
+    tx_tone: str
+    rx_tone_text: str = ""
+    tx_tone_text: str = ""
+    status: str = ""
+    access: str = ""
+    updated: str = ""
+    notes: str = ""
+    link: str = ""
+    distance_miles: Optional[float] = None
+
+
+class GmrsInput(BaseModel):
+    """A ticked GMRS repeater: a full channel (both tones), in the GMRS zones."""
+    name: str = Field(min_length=1, max_length=80)
+    state: str = Field(default="", max_length=40)
+    rx_freq: float = Field(ge=462.5, le=462.75)
+    tx_freq: float = Field(ge=467.5, le=467.75)
+    rx_tone: str = Field(default="None", pattern=_TONE)
+    tx_tone: str = Field(default="None", pattern=_TONE)
+    access: str = Field(default="", max_length=60)
+    status: str = Field(default="", max_length=40)
+    updated: str = Field(default="", max_length=20)
+    notes: str = Field(default="", max_length=mygmrs.NOTES_MAX)
+    link: str = Field(default="", max_length=80, pattern=r"^(https://mygmrs\.com/repeater/\d+)?$")
+
+
 class GenerateRequest(BaseModel):
     dmr_id: int
     nxdn_id: int = Field(0, ge=0, le=65519)   # 0: none; for WaveX (when the project has none) and RadioFoundry
@@ -361,6 +398,10 @@ class GenerateRequest(BaseModel):
     selected_analog: List[AnalogRepeaterInput] = []
     # WaveX: RepeaterBook's P25, NXDN, YSF, D-STAR and M17 repeaters ticked in step 5, a zone per state and mode
     selected_digital: List[DigitalRepeaterInput] = Field(default=[], max_length=2000)
+    # GMRS repeaters from the user's myGMRS exports, in "GMRS" zones. They need gmrs_listen_only: the page's warning
+    # that the radio isn't certified for GMRS, so the channels are for listening, confirmed by the user
+    selected_gmrs: List[GmrsInput] = Field(default=[], max_length=1000)
+    gmrs_listen_only: bool = False
     hotspot_freq: float = Field(default=433.550, gt=0)      # the hotspot's output: the radio listens here
     hotspot_tx_freq: float = Field(default=0.0, ge=0)       # a duplex hotspot's input, where the radio transmits; 0: simplex
     power: str = "High"
@@ -1063,6 +1104,32 @@ def search_analog(req: SearchAnalogRequest):
     return {"repeaters": results, "repeaterbook_until": kept["until"], "repeaterbook_expired": kept["expired"]}
 
 
+@app.post("/api/search-gmrs")
+def search_gmrs(req: SearchAnalogRequest):
+    """Your GMRS repeaters (your own myGMRS exports) in the chosen states: nearest first when your location is known."""
+    states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
+    distance_of = _distances(req)
+    conn = repeater_db.get_connection()
+    try:
+        rows = repeater_db.gmrs_in(conn, states)
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        distance = distance_of("", r["state"], r["lat"], r["lon"]) if distance_of else None
+        if _too_far(distance, req):
+            continue
+        out.append(GmrsInfo(
+            key=f"{r['state']}|{r['mygmrs_id'] or r['name']}|{r['rx_freq']:.4f}", name=r["name"], state=r["state"],
+            rx_freq=r["rx_freq"], tx_freq=r["tx_freq"], rx_tone=r["rx_tone"], tx_tone=r["tx_tone"],
+            rx_tone_text=r["rx_tone_text"], tx_tone_text=r["tx_tone_text"], status=r["status"], access=r["access"],
+            updated=r["updated"], notes=r["notes"], link=mygmrs.link(r["mygmrs_id"]), distance_miles=distance))
+    if distance_of:
+        out.sort(key=lambda g: (g.distance_miles is None, g.distance_miles or 0, g.state, g.name))
+    missing = [s for s in states if not any(r["state"].lower() == s.lower() for r in rows)]
+    return {"repeaters": out, "missing_states": missing}
+
+
 # Uploads use PUT and DELETE: a browser will not let another website send those here.
 @app.get("/api/data")
 def list_data():
@@ -1085,8 +1152,8 @@ def list_data():
 
 
 @app.put("/api/data")
-async def upload_data(request: Request):
-    """Add a RepeaterBook or RadioID CSV, sent as the request body, to the local database."""
+async def upload_data(request: Request, state: Optional[str] = Query(default=None, max_length=40)):
+    """Add a RepeaterBook or RadioID CSV, or a myGMRS KML export (with ?state=), sent as the request body."""
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
@@ -1094,6 +1161,26 @@ async def upload_data(request: Request):
             raise HTTPException(status_code=413, detail="This file is larger than 12 MB.")
 
     uid = users.user_id()
+
+    if bytes(raw[:2000]).lstrip().lower().startswith((b"<?xml", b"<kml")):
+        code = places.state_code(state or "")
+        name = next((n for n, c in _STATE_ABBREV.items() if c == code), "")
+        if not name:
+            raise HTTPException(status_code=400, detail="Which state is this myGMRS file for? Its name should end "
+                                                        "with the state, as myGMRS names it: myGMRS_repeaters_MA.kml.")
+
+        def save_kml():
+            rows, unusable = mygmrs.parse_kml(bytes(raw))
+            conn = repeater_db.get_connection()
+            try:
+                return {"kind": "mygmrs", "state": name, "saved": repeater_db.save_gmrs(conn, name, rows, uid),
+                        "unusable": unusable, "repeated": 0, "warning": ""}
+            finally:
+                conn.close()
+        try:
+            return await run_in_threadpool(save_kml)
+        except mygmrs.GmrsError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     def work():
         kind, rows, unusable, warning = user_lists.parse(bytes(raw))
@@ -1322,6 +1409,41 @@ def fetch_progress():
 
 
 _LIMIT_WORDS = re.compile(r"left out|holds|show as numbers|more than", re.I)
+
+
+def _add_gmrs(codeplug, req: "GenerateRequest") -> None:
+    """The ticked GMRS repeaters, in the order listed, as full channels in zones GMRS, GMRS2 ... of 64."""
+    if not req.selected_gmrs:
+        return
+    taken = {c.name for c in codeplug.channels}
+    names = []
+    for g in req.selected_gmrs:
+        base = re.sub(r"\s+", " ", g.name).strip()[:req.name_length] or f"GMRS {g.rx_freq:.3f}"[:req.name_length]
+        name, n = base, 2
+        while name in taken:
+            name = f"{base[:req.name_length - len(str(n))]}{n}"
+            n += 1
+        taken.add(name)
+        names.append(name)
+        codeplug.channels.append(Channel(
+            name=name, channel_type="Analog", rx_freq=g.rx_freq, tx_freq=g.tx_freq, color_code=0, timeslot=1,
+            tx_contact="None", rx_group="None", power=req.power, dmr_id=req.callsign,
+            ctcss_decode=g.rx_tone, ctcss_encode=g.tx_tone))
+        parts = [x for x in (g.access, g.status, g.rx_tone != "None" and f"sends {g.rx_tone}",
+                             g.tx_tone != "None" and f"needs {g.tx_tone}", g.updated and f"listing updated {g.updated}")
+                 if x]
+        lines = [f"- {name}: {g.name} {g.rx_freq:.4f}{', ' + g.state if g.state else ''}"
+                 + (": " + "; ".join(parts) if parts else "")]
+        if g.notes:
+            lines.append(f"    Notes: {g.notes}")
+        if g.link:
+            lines.append(f"    {g.link}")
+        codeplug.gmrs_details.append("\n".join(lines))
+    for page, start in enumerate(range(0, len(names), 64)):
+        codeplug.zones.append(Zone(name="GMRS" + (str(page + 1) if page else ""), channels=names[start:start + 64]))
+    codeplug.notes.append(f"GMRS: {len(names)} channels from your myGMRS exports, in zone"
+                          f"{'s GMRS ...' if len(names) > 64 else ' GMRS'}. LISTEN ONLY: the DM-32UV isn't certified "
+                          "for GMRS (FCC Part 95E), so don't transmit on these channels.")
 
 
 def _limits(codeplug, req: "GenerateRequest") -> list[str]:
@@ -1889,6 +2011,10 @@ def generate(req: GenerateRequest):
     # Leave out whatever the chosen export does not include.
     if req.export == "digital":
         req.selected_analog = []
+        req.selected_gmrs = []
+    if req.selected_gmrs and not req.gmrs_listen_only:
+        raise HTTPException(status_code=400, detail="GMRS channels are added only after you confirm the warning that "
+                                                    "they are for listening: the DM-32UV isn't certified for GMRS.")
     elif req.export == "analog":
         req.selected_repeaters, req.hotspot_tg_ids, req.manual_hotspot_tgs, req.network_tgs = [], [], [], {}
         req.include_contacts = False
@@ -1919,7 +2045,8 @@ def generate(req: GenerateRequest):
     ]
 
     other_digital = req.firmware == "wavex" and req.export != "analog" and bool(req.selected_digital)
-    if (not repeaters and not req.selected_analog and not req.hotspot_tg_ids and not req.manual_hotspot_tgs
+    if (not repeaters and not req.selected_analog and not req.selected_gmrs and not req.hotspot_tg_ids
+            and not req.manual_hotspot_tgs
             and not any(req.network_tgs.values()) and not other_digital):
         raise HTTPException(status_code=400, detail={"both": "No repeaters or talkgroups selected",
             "digital": "No DMR repeaters or talkgroups selected", "analog": "No analog repeaters selected"}[req.export])
@@ -2183,6 +2310,8 @@ def generate(req: GenerateRequest):
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
                 zone_name = _zone_title([f"{st} {band} Analog", f"{st} {band} FM"], suffix, req.name_length)
                 codeplug.zones.append(Zone(name=zone_name, channels=page))
+
+    _add_gmrs(codeplug, req)
 
     warnings = codeplug.validate()
     if warnings:

@@ -106,13 +106,23 @@ class Codeplug:
     notes: list[str] = field(default_factory=list)  # for the README's NOTES, such as talkgroups left out
     # RepeaterBook's details of the repeaters in the codeplug (nodes, emergency nets, use, notes, its page): README lines
     repeater_details: list[str] = field(default_factory=list)
+    # The GMRS repeaters from the user's myGMRS exports: README lines, with the listening-only warning
+    gmrs_details: list[str] = field(default_factory=list)
 
     def details_section(self) -> str:
-        """The README's REPEATER DETAILS section ("" when there are none)."""
-        if not self.repeater_details:
-            return ""
-        return ("\n\nREPEATER DETAILS (Data courtesy of RepeaterBook.com)\n"
-                "----------------------------------------------------\n" + "\n".join(self.repeater_details) + "\n")
+        """The README's REPEATER DETAILS and GMRS sections ("" when there are none)."""
+        out = ""
+        if self.repeater_details:
+            out += ("\n\nREPEATER DETAILS (Data courtesy of RepeaterBook.com)\n"
+                    "----------------------------------------------------\n" + "\n".join(self.repeater_details) + "\n")
+        if self.gmrs_details:
+            out += ("\n\nGMRS REPEATERS (from your own myGMRS.com exports): LISTEN ONLY\n"
+                    "--------------------------------------------------------------\n"
+                    "GMRS is not an amateur band. Transmitting on it needs an FCC GMRS licence and a\n"
+                    "radio certified for GMRS (Part 95E); the DM-32UV is sold as an amateur radio. These\n"
+                    "channels are for monitoring. Zones: GMRS, GMRS2 ...\n"
+                    + "\n".join(self.gmrs_details) + "\n")
+        return out
 
     # The radio's own DMR ID, exported as dmr_id.csv.  Channel.dmr_id is a
     # *name* reference into that table, so the two must stay in sync.

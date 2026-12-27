@@ -29,6 +29,16 @@ you made, and kept in My files, stay. You can also upload a CSV exported from Re
 RepeaterBook's data, downloaded or uploaded, is seen only by the account that added it: RepeaterBook's terms allow no
 redistribution.
 
+**GMRS repeaters, for listening only**, from your own [myGMRS.com](https://mygmrs.com/reports) KML exports (one file a
+state; only you see them). Every chosen state goes into one list, zones *GMRS*, *GMRS2* … of 64, in the order the page
+shows: nearest first when a location is set. Each channel gets the repeater's output and input (+5 MHz) and both tones.
+GMRS is not an amateur band: transmitting on it needs an FCC GMRS licence and a radio certified for GMRS (Part 95E), and
+the DM-32UV is sold as an amateur radio. So before a codeplug with GMRS channels is made, the page shows a separate
+warning that they are for monitoring, which you must confirm.
+
+Every repeater table has a **Miles** column whenever a location is set (step 4's *Measure from*): click it to sort every
+state's repeaters by distance. Sorting a table never changes the codeplug's order.
+
 Other sources: RadioID (DMR, P25, NXDN and D-STAR repeaters, IDs and contacts), BrandMeister, NEDECN, DVRef, TGIF,
 FreeSTAR, DSTARInfo and your own WPSD hotspot; see [Credits and Data Sources](#credits-and-data-sources).
 
@@ -713,6 +723,9 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 
 - **[TGIF Network](https://tgif.network/)** — TGIF's public talkgroup list, downloaded when you press the button. No TGIF data is included here.
 
+- **[myGMRS.com](https://mygmrs.com/)** — GMRS repeaters, from the KML exports each user downloads from myGMRS's
+  Reports page and uploads themselves. The app never downloads from myGMRS, and one user's exports are never shown to
+  another. No myGMRS data is included here.
 - **[DSTARInfo](http://www2.dstarinfo.com/reflectors.aspx)** — D-STAR reflectors and what each module is used for, from DSTARInfo's reflector list (information provided for personal use only; Compilation Copyright DSTARInfo), downloaded when you press the button. No DSTARInfo data is included here.
 - **[FreeSTAR Network](https://freestar.network/services/)** — SystemX talkgroups and FreeSTAR's NXDN, P25, YSF and M17 destinations, from the FreeSTAR Network API (GPL-3.0-or-later), downloaded when you press the button. The app shortens names to fit the radio. No FreeSTAR data is included here.
 

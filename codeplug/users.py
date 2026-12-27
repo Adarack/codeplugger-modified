@@ -356,7 +356,8 @@ def update(conn: sqlite3.Connection, uid: int, actor: int, *, is_admin: bool | N
 
 
 def delete(conn: sqlite3.Connection, uid: int, actor: int) -> None:
-    """Delete an account with its settings, keys and sessions, and its RepeaterBook data (no one else may see it).
+    """Delete an account with its settings, keys and sessions, and its RepeaterBook and myGMRS data (no one else may
+    see it).
     Its RadioID uploads stay; an admin can delete them."""
     if uid == actor:
         raise AccountError("You can't delete your own account. Ask another admin.")
@@ -367,7 +368,7 @@ def delete(conn: sqlite3.Connection, uid: int, actor: int) -> None:
     with conn:
         for table in ("sessions", "user_settings", "user_keys", "codeplug_history"):
             conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (uid,))
-        for table in ("fetched_analog", "fetched_digital"):
+        for table in ("fetched_analog", "fetched_digital", "gmrs_repeaters"):
             conn.execute(f"DELETE FROM {table} WHERE added_by = ?", (uid,))
         conn.execute("DELETE FROM repeaters WHERE source = 'upload:repeaterbook' AND added_by = ?", (uid,))
         conn.execute("DELETE FROM users WHERE id = ?", (uid,))
