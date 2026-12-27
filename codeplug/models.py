@@ -59,6 +59,11 @@ class Channel:
     # Analog-only fields
     ctcss_decode: str = "None"
     ctcss_encode: str = "None"
+    narrow: bool = False          # 12.5 kHz FM
+    # Receive only: the radio can't transmit on it (RadioReference's scanner channels)
+    rx_only: bool = False
+    # WaveX only: record fields that replace the FM/DMR ones (P25, NXDN or AM channels); other exports leave it out
+    wavex: dict | None = None
 
 
 @dataclass

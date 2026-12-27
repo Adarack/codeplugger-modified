@@ -13,7 +13,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from . import brandmeister, dmr_networks, dstarinfo, dvref, keys, radioid, repeater_db, user_lists, users
+from . import brandmeister, dmr_networks, dstarinfo, dvref, keys, radioid, radioreference, repeater_db, user_lists, users
 
 MAX_STATES = 10
 REPEATERBOOK_DAILY_REQUESTS = 10  # in any 24 hours, except those refused as too many
@@ -176,7 +176,7 @@ _AGE_SERVICES = {  # service: (what a row is, kept for a day only, can be downlo
     "radioid": ("state", False, False), "radioid_contacts": ("continent", False, False),
     "repeaterbook": ("state", True, False), "nedecn": ("", False, True), "brandmeister": ("", False, True),
     "dvref": ("", False, True), "tgif": ("", False, True), "freestar": ("", False, True),
-    "dstarinfo": ("", False, True),
+    "dstarinfo": ("", False, True), "radioreference": ("county", True, False),
 }
 
 
@@ -210,10 +210,10 @@ def download_ages(now: float | None = None) -> dict[str, str]:
     now = time.time() if now is None else now
     uid = users.user_id()
     conn = repeater_db.get_connection()
-    try:  # RepeaterBook's downloads are each account's own: only this account's count
+    try:  # RepeaterBook's and RadioReference's downloads are each account's own: only this account's count
         rows = conn.execute("SELECT service, state, MAX(CASE WHEN ok = 1 THEN at END), MAX(at) FROM downloads "
-                            "WHERE service != 'repeaterbook' OR user_id IS ? GROUP BY service, state",
-                            (uid,)).fetchall()
+                            "WHERE service NOT IN ('repeaterbook', 'radioreference') OR user_id IS ? "
+                            "GROUP BY service, state", (uid,)).fetchall()
     finally:
         conn.close()
     found: dict[str, list[tuple[str, float | None, float]]] = {}
@@ -689,3 +689,42 @@ def fetch_dstarinfo(progress=_no_progress) -> list[dict]:
         conn.close()
     return [{"text": f"{len(found)} D-STAR reflector modules saved from DSTARInfo, for the D-STAR tab under Talkgroups.",
              "error": False}]
+
+
+def fetch_radioreference(counties: list[dict], username: str, password: str, agencies: bool, trunked: bool,
+                         progress=_no_progress) -> list[dict]:
+    """RadioReference's frequencies for these counties, with the user's own login (used here, never saved), into
+    that account's own list. Each county replaces the account's last copy of it; all are deleted after 24 hours."""
+    uid = users.user_id()
+    try:
+        session = radioreference.Session(username, password)
+    except radioreference.RRError as e:
+        return [{"text": str(e), "error": True}]
+    out, total = [], len(counties)
+    for i, county in enumerate(counties[:radioreference.MAX_COUNTIES]):
+        label = f"{county.get('name') or county['ctid']}, {county['state']}"
+        progress(i, total, label)
+        try:
+            rows = radioreference.county_rows(session, county, agencies, trunked,
+                                              lambda text: progress(i, total, f"{label}: {text}"))
+        except (radioreference.RRError, httpx.HTTPError) as e:
+            text = (str(e) if isinstance(e, radioreference.RRError) else explain("RadioReference", e))
+            _log(uid, "radioreference", label, False, text)
+            out.append({"text": f"{label}: {text}" + (" The counties after it weren't downloaded." if i + 1 < total else ""),
+                        "error": True})
+            break
+        conn = repeater_db.get_connection()
+        try:
+            saved = repeater_db.save_rr(conn, county["ctid"], rows, uid)
+            repeater_db.log_download(conn, uid, "radioreference", label, True)
+        finally:
+            conn.close()
+        kinds = {}
+        for r in rows:
+            k = "trunked control channels" if r["kind"] == "trunk" else r["mode"].replace("FMN", "FM")
+            kinds[k] = kinds.get(k, 0) + 1
+        out.append({"text": f"{label}: {saved} frequencies saved from RadioReference"
+                            + (f" ({', '.join(f'{n} {k}' for k, n in kinds.items())})" if kinds else "")
+                            + ". Only you see them; they're deleted after 24 hours.", "error": False})
+    progress(total, total, f"Done: {session.requests} requests to RadioReference")
+    return out

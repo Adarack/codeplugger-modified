@@ -1,0 +1,269 @@
+"""RadioReference: each user's own login (never saved), their own frequencies, receive-only channels in every export."""
+import csv
+import io
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from codeplug import radioreference, repeater_db, users
+from web.app import app
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_wavex import project  # noqa: E402
+
+client = TestClient(app)
+PASSWORD = "not-a-real-password-7731"
+
+
+def item(kind, **fields):
+    inner = "".join(_xml(k, v) for k, v in fields.items())
+    return f'<item xsi:type="tns:{kind}">{inner}</item>'
+
+
+def _xml(name, value):
+    if isinstance(value, list):
+        return (f'<{name} xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="tns:x[{len(value)}]">'
+                + "".join(value) + f"</{name}>")
+    if isinstance(value, bool):
+        raise TypeError
+    kind = "xsd:int" if isinstance(value, int) else "xsd:decimal" if isinstance(value, float) else "xsd:string"
+    return f'<{name} xsi:type="{kind}">{value}</{name}>'
+
+
+def answer(method, body):
+    return (f'<?xml version="1.0" encoding="utf-8"?><SOAP-ENV:Envelope '
+            f'SOAP-ENV:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/" '
+            f'xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+            f'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+            f'xmlns:SOAP-ENC="http://schemas.xmlsoap.org/soap/encoding/" xmlns:tns="http://api.radioreference.com/soap2">'
+            f'<SOAP-ENV:Body><ns1:{method}Response xmlns:ns1="http://api.radioreference.com/soap2">{body}'
+            f'</ns1:{method}Response></SOAP-ENV:Body></SOAP-ENV:Envelope>')
+
+
+def freq(fid, out, mode, tone="", alpha="", tag="Fire Dispatch", enc=0, **more):
+    return item("freq", fid=fid, out=out, **{"in": 0.0}, callsign="", descr=f"{alpha} desc", alpha=alpha, tone=tone,
+                colorCode=more.get("cc", ""), tg=more.get("tg", ""), slot=more.get("slot", ""), mode=mode, enc=enc,
+                tags=[item("tag", tagId=1, tagDescr=tag)], lastUpdated="2026-01-02T00:00:00")
+
+
+ANSWERS = {
+    "getCountryInfo": '<return xsi:type="tns:CountryInfo"><coid xsi:type="xsd:int">1</coid>'
+        + _xml("stateList", [item("State", stid=25, stateName="Massachusetts", stateCode="MA")]) + "</return>",
+    "getStateInfo": '<return xsi:type="tns:StateInfo">' + _xml("countyList", [
+        item("County", ctid=1234, countyName="Hampden", countyHeader=""),
+        item("County", ctid=1235, countyName="Hampshire", countyHeader="")]) + "</return>",
+    "getCountyInfo": '<return xsi:type="tns:CountyInfo"><ctid xsi:type="xsd:int">1234</ctid>'
+        '<countyName xsi:type="xsd:string">Hampden</countyName><lat xsi:type="xsd:decimal">42.1</lat>'
+        '<lon xsi:type="xsd:decimal">-72.6</lon>'
+        + _xml("cats", [item("cat", cid=1, cName="Springfield", subcats=[item("subcat", scid=11, scName="Fire",
+                                                                              lat=42.1, lon=-72.59)])])
+        + _xml("agencyList", [item("Agency", aid=77, aName="Westover ARB", aType=3)])
+        + _xml("trsList", [item("TrsListDef", sid=500, sName="Mass Fire P25", sType=8, sFlavor=1, sVoice=1),
+                           item("TrsListDef", sid=501, sName="Old Moto", sType=1, sFlavor=1, sVoice=1)])
+        + "</return>",
+    "getSubcatFreqs": '<return xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="tns:freq[6]">'
+        + freq(1, 154.43, "FM", "100.0 PL", "SFD Disp")
+        + freq(2, 155.88, "FMN", "244 DPL", "SFD Tac", tag="Fire-Tac")
+        + freq(3, 460.5, "P25", "293 NAC", "SFD P25")
+        + freq(4, 453.1, "P25E", "", "Secret")             # encrypted mode: out
+        + freq(5, 33.5, "FM", "", "Low band")              # the radio can't receive it: out
+        + freq(6, 158.9, "FM", "", "Fully enc", enc=2)     # fully encrypted: out
+        + freq(7, 442.0, "DMR", "", "SFD DMR", cc="3", tg="3125", slot="2")
+        + "</return>",
+    "getAgencyInfo": '<return xsi:type="tns:AgencyInfo"><agencyName xsi:type="xsd:string">Westover ARB</agencyName>'
+        + _xml("cats", [item("cat", cid=2, cName="Westover", subcats=[item("subcat", scid=12, scName="Tower")])])
+        + "</return>",
+    "getTrsType": '<return xsi:type="SOAP-ENC:Array">' + item("trsTypeDef", sType=8, sTypeDescr="Project 25 Phase I")
+        + item("trsTypeDef", sType=1, sTypeDescr="Motorola Type II Smartnet") + "</return>",
+    "getTrsSites": '<return xsi:type="SOAP-ENC:Array">' + item(
+        "TrsSite", siteId=1, sid=500, siteNumber=3, siteDescr="Mount Tom", nac="5A1", siteCtid=1234, tdma_cc=0,
+        lat=42.2, lon=-72.6, siteFreqs=[item("TrsSiteFreq", lcn=1, freq=154.1, use="c", colorCode="", ch_id=""),
+                                        item("TrsSiteFreq", lcn=2, freq=154.2, use="a", colorCode="", ch_id=""),
+                                        item("TrsSiteFreq", lcn=3, freq=154.3, use="", colorCode="", ch_id="")]) + "</return>",
+}
+AGENCY_FREQS = '<return xsi:type="SOAP-ENC:Array">' + freq(20, 124.6, "AM", "", "BAF Tower", tag="Aircraft") + "</return>"
+
+
+@pytest.fixture
+def rr(monkeypatch):
+    """Fake RadioReference: answers by SOAP method; .seen holds (method, body) of each request."""
+    monkeypatch.setenv(radioreference.APPKEY_ENV, "test-app-key")
+    monkeypatch.setattr(radioreference, "SPACING", 0.0)
+    monkeypatch.setattr(radioreference.Session.__init__, "__defaults__", (None, 0.0, radioreference.MAX_REQUESTS))
+    seen = []
+
+    def handle(self, request):
+        method = request.headers["SOAPAction"].strip('"').rsplit("#", 1)[1]
+        body = request.content.decode()
+        seen.append((method, body))
+        if "<password" in body and "wrong" in body:
+            text = ('<?xml version="1.0"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">'
+                    '<SOAP-ENV:Body><SOAP-ENV:Fault><faultcode>AUTH</faultcode><faultstring>Invalid username or '
+                    'password</faultstring></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>')
+        elif method == "getSubcatFreqs" and "<scid xsi:type=\"xsd:int\">12<" in body:
+            text = answer(method, AGENCY_FREQS)
+        else:
+            text = answer(method, ANSWERS[method])
+        return httpx.Response(200, text=text, request=request)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    return seen
+
+
+@pytest.fixture
+def two_accounts(monkeypatch):
+    conn = repeater_db.get_connection()
+    owner = users.owner_id(conn)
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO users (username) VALUES ('alice')")
+        alice = conn.execute("SELECT id FROM users WHERE username = 'alice'").fetchone()[0]
+        conn.execute("DELETE FROM rr_freqs")
+        conn.execute("DELETE FROM downloads WHERE service = 'radioreference'")
+    conn.close()
+
+    def be(uid):
+        monkeypatch.setattr(users, "for_request", lambda scope: uid)
+    be(owner)
+    return be, owner, alice
+
+
+HAMPDEN = {"ctid": 1234, "name": "Hampden", "state": "Massachusetts"}
+
+
+def download(password=PASSWORD, **more):
+    return client.put("/api/fetch/radioreference", json={
+        "counties": [HAMPDEN], "rr_username": "kq9i", "rr_password": password, **more})
+
+
+def search():
+    return client.post("/api/search-scanner", json={"locations": [{"city": "", "state": "Massachusetts"}]}).json()
+
+
+def test_tones_and_modes():
+    assert radioreference.tone_of("100.0 PL") == {"tone": "100.0"}
+    assert radioreference.tone_of("244 DPL") == {"tone": "D244N"}
+    assert radioreference.tone_of("293 NAC") == {"nac": "293"} == radioreference.tone_of("NAC 293")
+    assert radioreference.tone_of("RAN 1") == {"ran": 1}
+    assert radioreference.tone_of("CSQ") == {}
+    assert [radioreference.kind_of(m) for m in ("FM", "FMN", "AM", "P25", "P25E", "DE", "DMR", "NXDN", "Telm")] == \
+        ["FM", "FMN", "AM", "P25", "", "", "DMR", "NXDN", ""]
+
+
+def test_no_app_key_no_download(rr, two_accounts, monkeypatch):
+    monkeypatch.delenv(radioreference.APPKEY_ENV)
+    assert client.get("/api/radioreference/status").json()["configured"] is False
+    r = download()
+    assert r.status_code == 200 and "no RadioReference application key" in r.json()["messages"][0]["text"]
+    assert rr == []
+
+
+def test_counties_are_asked_with_the_users_login(rr, two_accounts):
+    r = client.post("/api/radioreference/counties", json={"username": "kq9i", "password": PASSWORD,
+                                                          "states": ["Massachusetts"]})
+    assert r.status_code == 200
+    assert r.json()["counties"] == [{"ctid": 1234, "name": "Hampden", "state": "Massachusetts"},
+                                    {"ctid": 1235, "name": "Hampshire", "state": "Massachusetts"}]
+    method, body = rr[0]
+    assert method == "getCountryInfo" and "<appKey" in body and "test-app-key" in body and PASSWORD in body
+    assert all(PASSWORD not in json.dumps(x) for x in r.json()["counties"])
+
+
+def test_a_refused_login_says_so(rr, two_accounts):
+    r = download(password="wrong")
+    text = r.json()["messages"][0]["text"]
+    assert r.json()["messages"][0]["error"] and "Invalid username or password" in text and "Premium" in text
+
+
+def test_download_keeps_what_the_radio_can_receive_privately_and_never_the_password(rr, two_accounts, tmp_path):
+    be, owner, alice = two_accounts
+    r = download(rr_trunked=True)
+    msg = r.json()["messages"][0]
+    assert not msg["error"] and "Only you see them" in msg["text"]
+    rows = search()["frequencies"]
+    got = {(f["alpha"], f["mode"], f["kind"]) for f in rows}
+    assert ("SFD Disp", "FM", "conv") in got and ("SFD Tac", "FMN", "conv") in got and ("SFD P25", "P25", "conv") in got
+    assert ("SFD DMR", "DMR", "conv") in got and ("BAF Tower", "AM", "conv") in got      # an agency's, the air band
+    assert not {"Secret", "Low band", "Fully enc"} & {f["alpha"] for f in rows}
+    trunk = [f for f in rows if f["kind"] == "trunk"]
+    assert sorted(f["rx_freq"] for f in trunk) == [154.1, 154.2]                         # control + alternate only
+    assert all(f["mode"] == "P25" and f["nac"] == "5A1" for f in trunk)                   # not the Motorola system
+    p25 = next(f for f in rows if f["alpha"] == "SFD P25")
+    assert p25["nac"] == "293" and next(f for f in rows if f["alpha"] == "SFD Tac")["tone"] == "D244N"
+    # the password is nowhere in the database
+    conn = repeater_db.get_connection()
+    try:
+        dump = "\n".join(conn.iterdump())
+    finally:
+        conn.close()
+    assert PASSWORD not in dump and "test-app-key" not in dump
+    be(alice)                                   # another account sees none of it
+    assert search()["frequencies"] == []
+    be(owner)
+    conn = repeater_db.get_connection()          # deleted after 24 hours
+    with conn:
+        conn.execute("UPDATE rr_freqs SET imported_at = datetime('now', '-25 hours')")
+    conn.close()
+    conn = repeater_db.get_connection()
+    conn.close()
+    assert search()["frequencies"] == []
+
+
+def scanner_rows():
+    keep = ("county", "state", "source", "category", "subcategory", "kind", "rx_freq", "mode", "tone", "nac", "ran",
+            "alpha", "descr", "tags", "color_code", "tg", "slot", "system")
+    return [{k: f[k] for k in keep} for f in search()["frequencies"]]
+
+
+def generate(scanner, **more):
+    return client.post("/api/generate", json={
+        "dmr_id": 3179879, "callsign": "KQ9I", "city": "", "state": "Massachusetts",
+        "locations": [{"city": "", "state": "Massachusetts"}], "networks": [], "selected_repeaters": [],
+        "hotspot_tg_ids": [], "selected_scanner": scanner, **more})
+
+
+def test_factory_export_is_receive_only_fm_and_dmr(rr, two_accounts):
+    download(rr_trunked=True)
+    scanner = scanner_rows()
+    r = generate(scanner)
+    assert r.status_code == 400 and "receive only" in r.json()["detail"]
+    r = generate(scanner, scanner_listen_only=True)
+    assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    channels = list(csv.DictReader(io.StringIO(z.read(next(n for n in z.namelist() if n.endswith("channels.csv"))).decode())))
+    mine = {c["Channel Name"]: c for c in channels if c["Channel Name"].startswith(("SFD", "BAF"))}
+    assert set(mine) == {"SFD Disp", "SFD Tac", "SFD DMR"}                     # P25, AM, trunked: WaveX only
+    assert all(c["Forbid TX"] == "1" for c in mine.values())
+    assert mine["SFD Tac"]["Band Width"] == "12.5KHz" and mine["SFD Disp"]["CTC/DCS Decode"] == "100.0"
+    zones = z.read(next(n for n in z.namelist() if n.endswith("zones.csv"))).decode()
+    assert "Hampden Fire" in zones
+    readme = next(z.read(n).decode() for n in z.namelist() if n.lower().startswith("readme"))
+    assert "receive-only channels" in readme and "WaveX can" in readme and "RadioReference.com Database" in readme
+
+
+def test_wavex_takes_p25_air_band_and_trunked_control_channels(rr, two_accounts):
+    download(rr_trunked=True)
+    r = generate(scanner_rows(), scanner_listen_only=True, firmware="wavex", wavex_project=project())
+    assert r.status_code == 200, r.text
+    proj = json.loads(zipfile.ZipFile(io.BytesIO(r.content)).read("wavex_project.json"))
+    recs = {rec["name"]: rec for rec in proj["records"]}
+    assert all(recs[n]["tx"] == 0 for n in recs if n.startswith(("SFD", "BAF", "Mass")))   # receive only
+    assert recs["SFD P25"]["mode"] == 3 and recs["SFD P25"]["rxTone"] == 0x8000 | 0x293
+    assert recs["BAF Tower"]["mode"] == 100                                     # AM
+    assert recs["SFD Tac"]["wide"] is False and recs["SFD DMR"]["cc"] == 3 and recs["SFD DMR"]["ts"] == 2
+    zones = {z["name"] for z in proj["zones"]}
+    assert {"Hampden Fire", "Hampden Air", "Mass Fire P2 TRS"} <= zones
+
+
+def test_radiofoundry_channels_are_receive_only(rr, two_accounts):
+    download()
+    r = generate(scanner_rows(), scanner_listen_only=True, firmware="radiofoundry")
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    yaml_text = z.read(next(n for n in z.namelist() if n.endswith((".yaml", ".yml")))).decode()
+    block = yaml_text.split("name: \"SFD Disp\"", 1)[1].split("  - ", 1)[0]
+    assert "rxOnly: true" in block and "bandwidth: Wide" in block
+    assert "SFD P25" not in yaml_text                     # P25 from RadioReference: WaveX only

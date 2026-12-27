@@ -115,7 +115,7 @@ def _digital_channel_row(no: int, ch: Channel) -> list:
         "None",                         # Emergency System
         ch.squelch,
         "Digital",                      # APRS Report Type
-        0,                              # Forbid TX
+        1 if ch.rx_only else 0,         # Forbid TX
         1,                              # APRS Receive
         0,                              # Forbid Talkaround
         0,                              # Auto Scan
@@ -154,13 +154,13 @@ def _analog_channel_row(no: int, ch: Channel) -> list:
         f"{ch.rx_freq:.5f}",
         f"{ch.tx_freq:.5f}",
         ch.power,
-        "25KHz",
+        "12.5KHz" if ch.narrow else "25KHz",
         "None",
         "Allow TX",
         "None",
         3,                              # Squelch
         "Off",                          # APRS Report Type
-        0,
+        1 if ch.rx_only else 0,         # Forbid TX
         0,                              # APRS Receive — off for analog
         0,                              # Forbid Talkaround
         0,
@@ -455,6 +455,8 @@ DATA_CREDITS = {
                  "http://www2.dstarinfo.com/reflectors.aspx",
     "mygmrs": "GMRS repeaters: from the myGMRS.com exports you uploaded yourself.\n"
               "https://mygmrs.com/",
+    "radioreference": "Scanner frequencies (receive only): from the RadioReference.com Database,\n"
+                      "downloaded with your own RadioReference Premium login. https://www.radioreference.com/",
     "wpsd": "Hotspot frequencies, dial prefixes and modes: read from your own WPSD hotspot's\n"
             "API when you asked. https://wpsd.radio/",
     "census": "Town locations for distances: US Census Bureau Gazetteer files.\n"
@@ -609,7 +611,11 @@ def _wavex_record(ch: Channel, contacts: dict[str, Contact]) -> dict:
                    ts=2 if ch.timeslot == 2 else 1, tg=c.dmr_id if c else 0,
                    group=not (c and c.call_type == "Private Call"))
     else:
-        rec.update(rxTone=_wavex_tone(ch.ctcss_decode), txTone=_wavex_tone(ch.ctcss_encode))
+        rec.update(rxTone=_wavex_tone(ch.ctcss_decode), txTone=_wavex_tone(ch.ctcss_encode), wide=not ch.narrow)
+    if ch.wavex:
+        rec.update(ch.wavex)
+    if ch.rx_only:
+        rec["tx"] = 0          # WaveX's receive-only channel: no transmit frequency
     return rec
 
 

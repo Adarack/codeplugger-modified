@@ -258,6 +258,42 @@ CREATE TABLE IF NOT EXISTS gmrs_repeaters (
 );
 CREATE INDEX IF NOT EXISTS idx_gmrs_owner ON gmrs_repeaters(added_by, state);
 
+-- RadioReference frequencies (radioreference.py), downloaded with each user's own RadioReference login: only that
+-- account sees them, and they are deleted after 24 hours. Receive only. kind: conv (a conventional frequency) or
+-- trunk (a trunked system's control channel, for WaveX). mode: FM, FMN, AM, DMR, P25, NXDN.
+CREATE TABLE IF NOT EXISTS rr_freqs (
+    id            INTEGER PRIMARY KEY,
+    added_by      INTEGER NOT NULL,
+    ctid          INTEGER NOT NULL,
+    county        TEXT    NOT NULL DEFAULT '',
+    state         TEXT    NOT NULL,
+    source        TEXT    NOT NULL DEFAULT '',
+    category      TEXT    NOT NULL DEFAULT '',
+    subcategory   TEXT    NOT NULL DEFAULT '',
+    kind          TEXT    NOT NULL DEFAULT 'conv',
+    fid           INTEGER,
+    rx_freq       REAL    NOT NULL,
+    input         REAL,
+    mode          TEXT    NOT NULL,
+    tone          TEXT    NOT NULL DEFAULT '',
+    nac           TEXT    NOT NULL DEFAULT '',
+    ran           INTEGER,
+    tone_text     TEXT    NOT NULL DEFAULT '',
+    alpha         TEXT    NOT NULL DEFAULT '',
+    descr         TEXT    NOT NULL DEFAULT '',
+    tags          TEXT    NOT NULL DEFAULT '',
+    enc           INTEGER NOT NULL DEFAULT 0,
+    color_code    TEXT    NOT NULL DEFAULT '',
+    tg            TEXT    NOT NULL DEFAULT '',
+    slot          TEXT    NOT NULL DEFAULT '',
+    system        TEXT    NOT NULL DEFAULT '',
+    updated       TEXT    NOT NULL DEFAULT '',
+    lat           REAL,
+    lon           REAL,
+    imported_at   TEXT    DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rr_owner ON rr_freqs(added_by, state, ctid);
+
 -- Repeaters each user adds by hand, of any mode (FM, DMR, P25, NXDN, YSF, DSTAR, M17, GMRS). Only their own account
 -- sees them. settings: the mode's own values as JSON (tones, color code, network, talkgroups, NAC, RAN, DG-IDs ...).
 CREATE TABLE IF NOT EXISTS custom_repeaters (
@@ -347,6 +383,8 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
     conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', '-24 hours')")
     conn.execute("DELETE FROM fetched_digital WHERE imported_at <= datetime('now', '-24 hours')")
+    # RadioReference's data: kept a day, like RepeaterBook's (RadioReference didn't say longer is allowed)
+    conn.execute("DELETE FROM rr_freqs WHERE imported_at <= datetime('now', '-24 hours')")
     conn.commit()
     # DVRef's talkgroups sit in {"data": {"network": {"talkgroups": ...}}}, which the first reader missed: read the
     # answers already saved again, once, so they need not be asked for again.
@@ -439,13 +477,15 @@ UPLOADS = {
     "radioid_contacts": ("contacts", "1 = 1"),
     "nedecn": ("nedecn_repeaters", "1 = 1"),
     "mygmrs": ("gmrs_repeaters", "1 = 1"),
+    "radioreference": ("rr_freqs", "1 = 1"),
 }
 # Lists people can upload. Each row notes who uploaded it; rows a site sent have no one.
 # The other lists only ever come from a site.
 UPLOADABLE = ("repeaterbook", "radioid", "mygmrs")
 # RepeaterBook's data, uploaded or downloaded, is seen only by the account that added it (RepeaterBook's approval:
 # a distributed client, each user's own token, no redistribution). Its rows always name that account.
-PRIVATE = ("repeaterbook", "repeaterbook_api", "mygmrs")  # myGMRS: each user's own exports
+PRIVATE = ("repeaterbook", "repeaterbook_api", "mygmrs",  # myGMRS: each user's own exports
+           "radioreference")                                 # RadioReference: each user's own login
 ME = object()  # the account of the current request (users.user_id())
 
 
@@ -461,7 +501,7 @@ def _private_clause(kind: str) -> str:
     return " AND added_by IS ?" if kind in PRIVATE else ""
 # list -> the download that fills it
 DOWNLOADED_BY = {"radioid": "radioid", "repeaterbook_api": "repeaterbook", "radioid_contacts": "radioid_contacts",
-                 "nedecn": "nedecn"}
+                 "nedecn": "nedecn", "radioreference": "radioreference"}
 ANYONE = object()  # delete_upload: rows of every account and site
 
 
@@ -592,6 +632,36 @@ def gmrs_in(conn: sqlite3.Connection, states: list[str], owner=ME) -> list[dict]
     return [dict(r) for r in conn.execute(
         f"SELECT * FROM gmrs_repeaters WHERE added_by IS ? AND LOWER(state) IN ({marks}) ORDER BY state, name, rx_freq",
         (_me(owner), *[s.lower() for s in states]))]
+
+
+_RR_COLUMNS = ("ctid", "county", "state", "source", "category", "subcategory", "kind", "fid", "rx_freq", "input", "mode",
+               "tone", "nac", "ran", "tone_text", "alpha", "descr", "tags", "enc", "color_code", "tg", "slot", "system",
+               "updated", "lat", "lon")
+
+
+def save_rr(conn: sqlite3.Connection, ctid: int, rows: list[dict], owner=ME) -> int:
+    """One account's RadioReference download of a county: it replaces what that account had for the county."""
+    owner = _me(owner)
+    with conn:
+        conn.execute("DELETE FROM rr_freqs WHERE added_by IS ? AND ctid = ?", (owner, ctid))
+        conn.executemany(
+            f"INSERT INTO rr_freqs (added_by, {', '.join(_RR_COLUMNS)}) "
+            f"VALUES (:added_by, {', '.join(':' + c for c in _RR_COLUMNS)})",
+            [{**{c: r.get(c) for c in _RR_COLUMNS}, "added_by": owner, "ctid": ctid,
+              **{c: r.get(c) or "" for c in ("county", "source", "category", "subcategory", "tone", "nac", "tone_text",
+                                              "alpha", "descr", "tags", "color_code", "tg", "slot", "system", "updated")},
+              "enc": int(r.get("enc") or 0), "kind": r.get("kind") or "conv"} for r in rows])
+        return conn.execute("SELECT COUNT(*) FROM rr_freqs WHERE added_by IS ? AND ctid = ?", (owner, ctid)).fetchone()[0]
+
+
+def rr_in(conn: sqlite3.Connection, states: list[str], owner=ME) -> list[dict]:
+    """This account's RadioReference frequencies in these states, by county, source, category and frequency."""
+    if not states:
+        return []
+    marks = ",".join("?" * len(states))
+    return [dict(r) for r in conn.execute(
+        f"SELECT * FROM rr_freqs WHERE added_by IS ? AND LOWER(state) IN ({marks}) "
+        f"ORDER BY state, county, kind, source, category, subcategory, rx_freq", (_me(owner), *[s.lower() for s in states]))]
 
 
 CUSTOM_MAX = 500  # repeaters an account may add by hand

@@ -47,6 +47,9 @@ services:
       # Keep it with your backups. Make one with:
       #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
       # - CODEPLUGGER_SECRET=
+      # Your copy's RadioReference application key (https://www.radioreference.com/account/api/apply), for the scanner
+      # channels. Each user still signs in with their own RadioReference Premium login. Never shown or logged.
+      # - CODEPLUGGER_RADIOREFERENCE_APPKEY=
 
       # --- API keys from the environment (only with sign-in off; they win over keys saved on the page) -----------------
       # Usually you enter these on the page under "Data downloads" instead.
