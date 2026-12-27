@@ -1,0 +1,339 @@
+"""
+RadioReference's Database Web Service (SOAP, https://api.radioreference.com/soap2/?wsdl&v=latest).
+
+Approved for this app as a codeplug builder (2026-12-27). Rules from RadioReference's API pages:
+- every call carries the app key and the END USER's own RadioReference username and password; each user needs an
+  active Premium subscription. The password is never stored: it is used for the one download and then dropped
+  ("You should never, ever hard-code a username and password ... A user ... should always be prompted").
+- the app key belongs to this server's copy only: it is read from CODEPLUGGER_RADIOREFERENCE_APPKEY, never from the
+  repository, and never shown, logged or returned.
+- data goes only into that user's own codeplug: it is private to their account and deleted after 24 hours.
+- no copy of the RadioReference website: only what a codeplug needs is kept.
+
+Only conventional frequencies the DM-32UV can receive are kept (FM, narrow FM, DMR, P25 and NXDN, and AM in the
+air band for WaveX), plus, when asked, the control channels of P25 Phase 1 and DMR Tier III trunked systems, which
+WaveX can follow (receive only). Fully encrypted frequencies are left out.
+"""
+
+import os
+import re
+import time
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
+
+import httpx
+
+ENDPOINT = "https://api.radioreference.com/soap2/index.php"   # the WSDL names http://; https keeps passwords private
+NS = "http://api.radioreference.com/soap2"
+VERSION = "18"            # the API version this was written against (wiki: Web Service3.1, latest = 18)
+APPKEY_ENV = "CODEPLUGGER_RADIOREFERENCE_APPKEY"
+SPACING = 1.0             # seconds between requests: RadioReference publishes no rate, so this is cautious
+MAX_COUNTIES = 10         # counties in one download
+MAX_REQUESTS = 400        # requests in one download, whatever the counties hold
+USA = 1                   # RadioReference's country id for the United States (getCountryList)
+USER_AGENT = "CodePluggerModified/1.0 (+https://github.com/Adarack/codeplugger-modified)"
+
+_SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
+_ENC = "http://schemas.xmlsoap.org/soap/encoding/"
+_XSI = "http://www.w3.org/2001/XMLSchema-instance"
+
+# What the DM-32UV can receive (MHz): 2 m and 70 cm (and around), and the air band, which WaveX receives as AM.
+RADIO_BANDS = ((136.0, 174.0), (400.0, 480.0))
+AIR_BAND = (108.0, 136.0)
+
+
+class RRError(Exception):
+    """A problem worded for the user (RadioReference's own reason when it gave one)."""
+
+
+def app_key() -> str:
+    """This server's application key, or "" when none is set up."""
+    return os.environ.get(APPKEY_ENV, "").strip()
+
+
+def _value(el: ET.Element):
+    """An answer element as Python: SOAP arrays become lists, structures dicts, numbers numbers."""
+    if el.get(f"{{{_XSI}}}nil") == "true":
+        return None
+    kids = list(el)
+    kind = el.get(f"{{{_XSI}}}type", "")
+    if el.get(f"{{{_ENC}}}arrayType") is not None or kind.endswith(":Array"):
+        return [_value(k) for k in kids]
+    if kids:
+        return {k.tag.rsplit("}", 1)[-1]: _value(k) for k in kids}
+    text = el.text or ""
+    try:
+        if kind.endswith(":int"):
+            return int(text)
+        if kind.endswith(":decimal") or kind.endswith(":float") or kind.endswith(":double"):
+            return float(text)
+    except ValueError:
+        return None
+    return text
+
+
+def _param(name: str, value) -> str:
+    if isinstance(value, bool):
+        raise TypeError(name)
+    if isinstance(value, int):
+        return f'<{name} xsi:type="xsd:int">{value}</{name}>'
+    if isinstance(value, list):   # an array of ids (getCountiesByList)
+        items = "".join(f'<item xsi:type="xsd:int">{int(v)}</item>' for v in value)
+        return f'<{name} xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="xsd:int[{len(value)}]">{items}</{name}>'
+    return f'<{name} xsi:type="xsd:string">{escape(str(value))}</{name}>'
+
+
+class Session:
+    """One user's requests for one download: their own login, this server's app key, spaced and counted."""
+
+    def __init__(self, username: str, password: str, key: str | None = None, spacing: float = SPACING,
+                 max_requests: int = MAX_REQUESTS):
+        self.username, self._password = username.strip(), password
+        self._key = app_key() if key is None else key
+        if not self._key:
+            raise RRError("This server has no RadioReference application key set up, so RadioReference can't be "
+                          "downloaded here. Its administrator sets it in the server's settings.")
+        if not self.username or not password:
+            raise RRError("Enter your RadioReference username and password. They're used for this download only "
+                          "and never saved.")
+        self.spacing, self.max_requests, self.requests, self._last = spacing, max_requests, 0, 0.0
+
+    def call(self, method: str, **params):
+        if self.requests >= self.max_requests:
+            raise RRError(f"Stopped after {self.max_requests} requests to RadioReference, this app's limit for one "
+                          f"download. Download fewer counties at a time.")
+        auth = (f'<authInfo xsi:type="tns:authInfo">{_param("username", self.username)}'
+                f'{_param("password", self._password)}{_param("appKey", self._key)}{_param("version", VERSION)}'
+                f'{_param("style", "rpc")}</authInfo>')
+        body = (f'<?xml version="1.0" encoding="UTF-8"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="{_SOAP}" '
+                f'xmlns:SOAP-ENC="{_ENC}" xmlns:xsi="{_XSI}" xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+                f'xmlns:tns="{NS}" SOAP-ENV:encodingStyle="{_ENC}"><SOAP-ENV:Body><tns:{method}>'
+                + "".join(_param(k, v) for k, v in params.items()) + auth + f"</tns:{method}></SOAP-ENV:Body></SOAP-ENV:Envelope>")
+        wait = self._last + self.spacing - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self.requests += 1
+        try:
+            with httpx.Client(timeout=60, follow_redirects=False, headers={"User-Agent": USER_AGENT}) as client:
+                r = client.post(ENDPOINT, content=body.encode("utf-8"), headers={
+                    "Content-Type": "text/xml; charset=utf-8", "SOAPAction": f'"{NS}#{method}"'})
+        finally:
+            self._last = time.monotonic()
+        try:
+            root = ET.fromstring(r.content)
+        except ET.ParseError:
+            r.raise_for_status()
+            raise RRError(f"RadioReference sent an answer to {method} that couldn't be read (HTTP {r.status_code}).")
+        fault = root.find(f".//{{{_SOAP}}}Fault")
+        if fault is not None:
+            code = (fault.findtext("faultcode") or "").strip()
+            text = (fault.findtext("faultstring") or "").strip() or "no reason given"
+            if code.upper() == "AUTH" or re.search(r"password|username|login|subscri|premium|key", text, re.I):
+                raise RRError(f"RadioReference refused the sign-in: {text}. Check your username and password, and that "
+                              f"your RadioReference Premium subscription is active.")
+            raise RRError(f"RadioReference answered {method} with an error: {text}.")
+        r.raise_for_status()
+        answer = root.find(f".//{{{_SOAP}}}Body")
+        resp = list(answer)[0] if answer is not None and len(answer) else None
+        ret = resp.find("return") if resp is not None else None
+        return _value(ret) if ret is not None else None
+
+
+# ---------------------------------------------------------------------------
+# Counties
+# ---------------------------------------------------------------------------
+
+def state_ids(s: Session) -> dict[str, int]:
+    """US state name -> RadioReference state id."""
+    info = s.call("getCountryInfo", coid=USA) or {}
+    return {st.get("stateName", ""): st.get("stid") for st in info.get("stateList") or [] if st.get("stid")}
+
+
+def counties(s: Session, states: list[str]) -> list[dict]:
+    """The counties of these states: [{ctid, name, state}]."""
+    ids = state_ids(s)
+    out = []
+    for state in states:
+        stid = ids.get(state)
+        if not stid:
+            continue
+        info = s.call("getStateInfo", stid=stid) or {}
+        for c in info.get("countyList") or []:
+            if c.get("ctid"):
+                out.append({"ctid": c["ctid"], "name": str(c.get("countyName") or "").strip(), "state": state})
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Frequencies
+# ---------------------------------------------------------------------------
+
+def tone_of(text) -> dict:
+    """RadioReference's tone column: "100.0 PL", "244 DPL", "293 NAC", "NAC 293", "RAN 1", "CSQ" ..."""
+    t = str(text or "").strip().upper()
+    if m := re.fullmatch(r"(\d{2,3}\.\d)\s*(PL)?", t):
+        return {"tone": f"{float(m.group(1)):.1f}"}
+    if m := re.fullmatch(r"D?(\d{3})\s*(DPL|DCS)?", t):
+        if m.group(2) or t.startswith("D"):
+            return {"tone": f"D{m.group(1)}N"}
+    if m := re.fullmatch(r"(?:NAC\s*([0-9A-F]{1,3})|([0-9A-F]{1,3})\s*NAC)", t):
+        return {"nac": (m.group(1) or m.group(2)).upper()}
+    if m := re.fullmatch(r"(?:RAN\s*(\d{1,2})|(\d{1,2})\s*RAN)", t):
+        return {"ran": int(m.group(1) or m.group(2))}
+    return {}
+
+
+def kind_of(mode: str) -> str:
+    """A RadioReference mode as one the app uses: FM, FMN, AM, DMR, P25, NXDN, or "" (not one the radio does,
+    or marked encrypted: P25E, DMRE, DE ...)."""
+    m = re.sub(r"[^A-Z0-9]", "", str(mode or "").upper())
+    if not m or m in ("DE", "TELM", "CW", "USB", "LSB", "SSB") or (m.endswith("E") and m[:-1] in ("P25", "DMR", "NXDN", "FMN", "FM")):
+        return ""
+    if m in ("FM", "FMW", "WFM"):
+        return "FM"
+    if m == "FMN" or m == "NFM":
+        return "FMN"
+    if m == "AM":
+        return "AM"
+    if m.startswith("P25") or m.startswith("APCO"):
+        return "P25"
+    if m.startswith("DMR") or m == "MOTOTRBO" or m == "TRBO":
+        return "DMR"
+    if m.startswith("NXDN"):
+        return "NXDN"
+    return ""
+
+
+def receivable(mhz) -> str:
+    """"" when the DM-32UV can't receive this, "air" for the air band (WaveX, AM), else "radio"."""
+    try:
+        f = float(mhz)
+    except (TypeError, ValueError):
+        return ""
+    if any(lo <= f <= hi for lo, hi in RADIO_BANDS):
+        return "radio"
+    if AIR_BAND[0] <= f < AIR_BAND[1]:
+        return "air"
+    return ""
+
+
+def _number(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _modes(s: Session, cache: dict) -> dict:
+    if "modes" not in cache:
+        cache["modes"] = {str(m.get("mode")): str(m.get("modeName") or "") for m in s.call("getMode", mode=0) or []}
+    return cache["modes"]
+
+
+def _freq_row(s: Session, f: dict, where: dict, cache: dict) -> dict | None:
+    out_mhz = _number(f.get("out"))
+    band = receivable(out_mhz)
+    if not band or int(f.get("enc") or 0) == 2:      # fully encrypted: nothing to hear
+        return None
+    mode = str(f.get("mode") or "").strip()
+    if mode.isdigit():
+        mode = _modes(s, cache).get(mode, mode)
+    kind = kind_of(mode)
+    if band == "air" and kind in ("AM", "FM", "FMN"):
+        kind = "AM"
+    if not kind or (band == "air") != (kind == "AM"):
+        return None
+    tone = tone_of(f.get("tone"))
+    tags = ", ".join(str(t.get("tagDescr") or "").strip() for t in f.get("tags") or [] if isinstance(t, dict)
+                     and t.get("tagDescr"))
+    return {**where, "kind": "conv", "fid": f.get("fid"), "rx_freq": out_mhz, "input": _number(f.get("in")),
+            "mode": kind, "tone": tone.get("tone", ""), "nac": str(f.get("nac") or tone.get("nac") or ""),
+            "ran": tone.get("ran"), "tone_text": str(f.get("tone") or "").strip()[:20],
+            "alpha": str(f.get("alpha") or "").strip()[:30], "descr": str(f.get("descr") or "").strip()[:120],
+            "tags": tags[:120], "enc": int(f.get("enc") or 0), "color_code": str(f.get("colorCode") or "").strip(),
+            "tg": str(f.get("tg") or "").strip(), "slot": str(f.get("slot") or "").strip(),
+            "updated": str(f.get("lastUpdated") or "")[:10]}
+
+
+def _cats(s: Session, cats, where: dict, cache: dict, progress, step) -> list[dict]:
+    rows = []
+    for cat in cats or []:
+        for sub in cat.get("subcats") or []:
+            scid = sub.get("scid")
+            if not scid:
+                continue
+            step(f"{where['source']}: {sub.get('scName') or cat.get('cName')}")
+            here = {**where, "category": str(cat.get("cName") or "").strip()[:60],
+                    "subcategory": str(sub.get("scName") or "").strip()[:60],
+                    "lat": _number(sub.get("lat")) or where.get("lat"), "lon": _number(sub.get("lon")) or where.get("lon")}
+            for f in s.call("getSubcatFreqs", scid=scid) or []:
+                if isinstance(f, dict) and (row := _freq_row(s, f, here, cache)):
+                    rows.append(row)
+    return rows
+
+
+def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict) -> list[dict]:
+    """The control channels (and alternates) of a trunked system's sites in this county, if WaveX can follow it."""
+    if "types" not in cache:
+        cache["types"] = {t.get("sType"): str(t.get("sTypeDescr") or "") for t in s.call("getTrsType", id=0) or []}
+    kind_text = cache["types"].get(system.get("sType"), "")
+    if re.search(r"phase\s*(ii|2)", kind_text, re.I):
+        return []
+    if re.search(r"project\s*25|p25|apco", kind_text, re.I):
+        mode = "P25"
+    elif re.search(r"tier\s*(iii|3)", kind_text, re.I):
+        mode = "DMR"
+    else:
+        return []          # Motorola, EDACS, LTR, Capacity Plus ...: not ones WaveX follows
+    sites = [x for x in s.call("getTrsSites", sid=system["sid"]) or [] if isinstance(x, dict)]
+    here = [x for x in sites if x.get("siteCtid") == ctid] or sites[:10]
+    name = str(system.get("sName") or "").strip()[:60]
+    rows = []
+    for site in here:
+        if int(site.get("tdma_cc") or 0):
+            continue
+        for f in site.get("siteFreqs") or []:
+            use = str(f.get("use") or "").strip().lower()
+            mhz = _number(f.get("freq"))
+            if use not in ("c", "d", "a") or receivable(mhz) != "radio":
+                continue
+            rows.append({**where, "kind": "trunk", "fid": None, "rx_freq": mhz, "input": None, "mode": mode, "tone": "",
+                         "nac": str(site.get("nac") or "").strip(), "ran": None, "tone_text": "",
+                         "alpha": f"{name[:10]} {site.get('siteNumber') or ''}".strip()[:30],
+                         "descr": f"{name}, site {site.get('siteNumber') or '?'} {str(site.get('siteDescr') or '').strip()}"
+                                  f" ({'control' if use in ('c', 'd') else 'alternate control'})"[:120],
+                         "tags": "Trunked control", "enc": 0, "color_code": str(f.get("colorCode") or "").strip(),
+                         "tg": "", "slot": "", "category": name, "subcategory": f"Site {site.get('siteNumber') or ''}",
+                         "lat": _number(site.get("lat")) or where.get("lat"), "lon": _number(site.get("lon")) or where.get("lon"),
+                         "system": kind_text[:40], "updated": str(system.get("lastUpdated") or "")[:10]})
+    return rows
+
+
+def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progress=lambda text: None) -> list[dict]:
+    """Every frequency the radio can use in one county (and its agencies, and trunked control channels if asked)."""
+    cache = s.__dict__.setdefault("_cache", {})
+    info = s.call("getCountyInfo", ctid=county["ctid"]) or {}
+    name = str(info.get("countyName") or county.get("name") or "").strip()
+    where = {"ctid": county["ctid"], "county": name, "state": county["state"], "source": name,
+             "lat": _number(info.get("lat")), "lon": _number(info.get("lon"))}
+    rows = _cats(s, info.get("cats"), where, cache, progress, progress)
+    if agencies:
+        for agency in info.get("agencyList") or []:
+            if not isinstance(agency, dict) or not agency.get("aid"):
+                continue
+            a = s.call("getAgencyInfo", aid=agency["aid"]) or {}
+            aw = {**where, "source": str(a.get("agencyName") or agency.get("aName") or "").strip()[:60],
+                  "lat": _number(a.get("lat")) or where["lat"], "lon": _number(a.get("lon")) or where["lon"]}
+            rows += _cats(s, a.get("cats"), aw, cache, progress, progress)
+    if trunked:
+        for system in info.get("trsList") or []:
+            if isinstance(system, dict) and system.get("sid"):
+                progress(f"{name}: {system.get('sName') or 'trunked system'}")
+                rows += _trunk_rows(s, system, county["ctid"], where, cache)
+    seen, out = set(), []
+    for r in rows:   # one frequency listed twice (a county and an agency): once
+        k = (r["kind"], round(r["rx_freq"], 5), r["mode"], r["tone"], r["nac"], r["alpha"].lower())
+        if k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out

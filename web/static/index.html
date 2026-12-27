@@ -622,6 +622,10 @@
   /* the Miles column shows only when a location is set (step 4's "Measure from") */
   body.no-origin .miles-col { display: none; }
   .gmrs-warning { border-left: 4px solid #b45309; padding: .5rem .75rem; background: rgba(180, 83, 9, .08); }
+  .rr-counties { display: flex; flex-wrap: wrap; gap: .3rem 1rem; max-height: 14rem; overflow: auto; margin: .5rem 0; }
+  .rr-counties fieldset { border: 0; padding: 0; margin: 0 0 .4rem; width: 100%; display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
+  .rr-counties legend { font-weight: 600; width: 100%; }
+  .rr-counties label { font-weight: normal; white-space: nowrap; }
   dialog#gmrsDialog { max-width: 34rem; border-radius: 8px; border: 1px solid #b45309; padding: 1.2rem 1.4rem; }
   dialog#gmrsDialog::backdrop { background: rgba(0, 0, 0, .45); }
 </style>
@@ -976,6 +980,34 @@
             module and what it is used for, for the D-STAR tab under Talkgroups. Shared, and can be downloaded once a day.
             Information provided for personal use only; Compilation Copyright DSTARInfo.</p>
         </div>
+        <div class="source" data-service="radioreference">
+          <label>RadioReference <span class="muted">· your own Premium login, never saved</span></label>
+          <p class="error hidden" id="rrNotSet">This server has no RadioReference application key, so RadioReference
+            can't be downloaded here.</p>
+          <div class="row">
+            <input type="text" id="rrUser" autocomplete="username" placeholder="RadioReference username"
+                   aria-label="RadioReference username" style="flex:1">
+            <input type="password" id="rrPass" autocomplete="current-password" placeholder="Password (used once, not saved)"
+                   aria-label="RadioReference password" style="flex:1">
+            <div class="dl-col"><button class="secondary" type="button" id="btnRrCounties" onclick="loadRrCounties()">Choose counties</button></div>
+          </div>
+          <div id="rrCountyBox" class="hidden">
+            <div id="rrCountyList" class="rr-counties" onchange="rrCountyPicked(event)"></div>
+            <label><input type="checkbox" id="rrAgencies" checked> Agencies listed under each county (an airport, a
+              utility, a base …): more requests</label>
+            <label><input type="checkbox" id="rrTrunked"> Trunked systems' control channels, for WaveX (it follows P25
+              Phase 1 and DMR Tier III, receive only)</label>
+          </div>
+          <div class="row">
+            <span class="muted" id="rrPicked" style="flex:1"></span>
+            <div class="dl-col"><button class="secondary" data-act="fetch">Download frequencies</button></div>
+          </div>
+          <p class="muted">Scanner frequencies from the <a href="https://www.radioreference.com/">RadioReference.com</a>
+            database for the counties you tick (up to 10 at a time), for step 5's <em>Scanner</em> tab. Each user needs
+            their own RadioReference Premium subscription. Your password is sent to RadioReference for that download
+            only and never saved. Only you see what you download, and it's deleted after 24 hours. The channels are
+            receive only.</p>
+        </div>
         <div id="sourceMessages" class="mt-1" role="status"></div>
       </section>
 
@@ -1015,6 +1047,8 @@
                   onclick="switchRepeaterTab('other')">Other digital</button>
           <button role="tab" id="tabGmrsBtn" aria-selected="false" aria-controls="paneGmrs"
                   onclick="switchRepeaterTab('gmrs')">GMRS (listen only)</button>
+          <button role="tab" id="tabScannerBtn" aria-selected="false" aria-controls="paneScanner"
+                  onclick="switchRepeaterTab('scanner')">Scanner (listen only)</button>
         </div>
 
         <div id="paneDigital" role="tabpanel" aria-labelledby="tabDigitalBtn">
@@ -1159,6 +1193,43 @@
           <div id="gmrsError" class="error hidden"></div>
         </div>
 
+        <div id="paneScanner" role="tabpanel" aria-labelledby="tabScannerBtn" class="hidden">
+          <p class="gmrs-warning mb-1"><strong>Receive only.</strong> These are police, fire, EMS, aviation, business
+            and other licensed services. Transmit is locked off on every one of these channels. You'll be asked to
+            confirm this before the codeplug is made.</p>
+          <p class="muted mb-1">Frequencies you downloaded from RadioReference under “Data downloads”, for the states
+            you chose. They go into zones by county and service (<em>Hampden Fire</em>, <em>Hampden Law</em> …). Baofeng's
+            firmware and RadioFoundry take FM and DMR; WaveX also takes P25, NXDN, the air band (as AM) and trunked
+            control channels. Fully encrypted frequencies were left out; “partly encrypted” ones are marked.</p>
+          <button onclick="searchScanner()" id="btnScanner">Search RadioReference frequencies</button>
+          <div id="scannerResults" class="hidden">
+            <div class="table-toolbar">
+              <input type="text" id="scannerFilter" placeholder="Filter by name, county, service, mode or frequency…"
+                     oninput="filterTable('scannerTbody', this.value)" aria-label="Filter RadioReference frequencies">
+              <span class="count-pill" id="scannerCount">0 selected</span>
+            </div>
+            <div class="scroll-box">
+              <table class="repeater-table">
+                <thead>
+                  <tr>
+                    <th><input type="checkbox" id="selectAllScanner" onchange="toggleAllScanner()" aria-label="Select all RadioReference frequencies"></th>
+                    <th>Name</th>
+                    <th>Frequency</th>
+                    <th>Mode</th>
+                    <th>Tone</th>
+                    <th>Service</th>
+                    <th class="hide-mobile">Where</th>
+                    <th class="miles-col">Miles</th>
+                  </tr>
+                </thead>
+                <tbody id="scannerTbody"></tbody>
+              </table>
+            </div>
+            <p class="muted">Frequency data from the <a href="https://www.radioreference.com/">RadioReference.com</a> database.</p>
+          </div>
+          <div id="scannerError" class="error hidden"></div>
+        </div>
+
         <details id="customDetails" style="margin-top:1rem" ontoggle="if (this.open) loadCustom()">
           <summary style="cursor:pointer;font-size:.88rem;font-weight:600;color:var(--text-dim)">
             Your own repeaters <span id="customCount"></span>
@@ -1234,6 +1305,22 @@
         <div style="display:flex;gap:.6rem;justify-content:flex-end">
           <button type="button" class="secondary" onclick="qs('#gmrsDialog').close('cancel')">Cancel</button>
           <button type="button" id="gmrsDialogBuild" disabled onclick="qs('#gmrsDialog').close('build')">Build the codeplug</button>
+        </div>
+      </dialog>
+
+      <dialog id="scannerDialog" aria-labelledby="scannerDialogTitle">
+        <h3 id="scannerDialogTitle" style="margin-top:0">Scanner channels: receive only</h3>
+        <p>This codeplug will have <strong id="scannerDialogCount">0</strong> channels from RadioReference, with
+          transmit locked off on every one.</p>
+        <p>They are police, fire, EMS, aviation, business and other licensed services. Transmitting on them is
+          illegal without that service's licence and can interfere with emergency communications. Use them only to
+          listen, where listening is legal.</p>
+        <label style="display:block;margin:.8rem 0"><input type="checkbox" id="scannerDialogAgree"
+          onchange="qs('#scannerDialogBuild').disabled = !this.checked">
+          I understand: these channels are only for listening, and I'm responsible for how I use my radio.</label>
+        <div style="display:flex;gap:.6rem;justify-content:flex-end">
+          <button type="button" class="secondary" onclick="qs('#scannerDialog').close('cancel')">Cancel</button>
+          <button type="button" id="scannerDialogBuild" disabled onclick="qs('#scannerDialog').close('build')">Build the codeplug</button>
         </div>
       </dialog>
 
@@ -1383,6 +1470,10 @@
           <div class="summary-row">
             <span class="summary-label">GMRS repeaters</span>
             <span class="summary-value pending" id="sumGmrs">—</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Scanner (RadioReference)</span>
+            <span class="summary-value pending" id="sumScanner">—</span>
           </div>
           <div class="summary-row">
             <span class="summary-label">Talkgroups (DMR hotspot)</span>
@@ -1567,6 +1658,7 @@
     }
     function showFirmware() {
       loadLastCodeplug();
+      if (scannerData.length) renderScanner();
       const fw = qs('#firmware').value, wavex = fw === 'wavex', rf = fw === 'radiofoundry';
       qs('#firmwareNote').classList.toggle('hidden', !wavex);
       qs('#radiofoundryNote').classList.toggle('hidden', !rf);
@@ -1884,7 +1976,7 @@
     // -------------------------------------------------------------------------
     const LIST_NAMES = { repeaterbook: 'RepeaterBook (analog)', radioid: 'RadioID (DMR)',
       repeaterbook_api: 'RepeaterBook download (analog)', radioid_contacts: 'RadioID contacts', nedecn: 'NEDECN list (DMR)',
-      mygmrs: 'myGMRS (GMRS)' };
+      mygmrs: 'myGMRS (GMRS)', radioreference: 'RadioReference (scanner)' };
 
     let savedLists = [], staleDays = 30;
 
@@ -2154,7 +2246,14 @@
       const service = button.dataset.download || button.closest('.source').dataset.service;
       const continents = service === 'radioid_contacts' ? pickedContinents('#downloadContinents') : [];
       const whole = ['brandmeister', 'dvref', 'tgif', 'freestar', 'dstarinfo'].includes(service);
-      const body = JSON.stringify({ states: whole || continents.length ? [] : getSelectedStates(), continents });
+      let body = JSON.stringify({ states: whole || continents.length ? [] : getSelectedStates(), continents });
+      if (service === 'radioreference') {
+        const counties = rrChosenCounties();
+        if (!counties.length) { say('Choose at least one county under RadioReference first ("Choose counties").', true); return; }
+        if (!qs('#rrUser').value.trim() || !qs('#rrPass').value) { say('Enter your RadioReference username and password first.', true); return; }
+        body = JSON.stringify({ counties, rr_username: qs('#rrUser').value.trim(), rr_password: qs('#rrPass').value,
+                                rr_agencies: qs('#rrAgencies').checked, rr_trunked: qs('#rrTrunked').checked });
+      }
       if (!downloading && !downloadQueue.length) qs('#sourceMessages').replaceChildren();
       button.dataset.dl = 'queued';
       downloadQueue.push({ button, service, body, continents, label: button.dataset.label || button.textContent });
@@ -2194,7 +2293,7 @@
         await loadPauses();
         clearResults();
         await loadLists();
-        if (['radioid', 'repeaterbook', 'nedecn'].includes(service) && getSelectedStates().length) searchAgain();  // the lists again, with your ticks
+        if (['radioid', 'repeaterbook', 'nedecn', 'radioreference'].includes(service) && getSelectedStates().length) searchAgain();  // the lists again, with your ticks
         if (service === 'radioid_contacts' && messages.some(m => !m.error)) {
           if (continents.length) continents.forEach(c => { const box = qs(`#includeContinents input[value="${c}"]`); if (box && !box.disabled) box.checked = true; });
           else qs('#includeContacts').checked = true;
@@ -2281,6 +2380,8 @@
         const r = otherData[cb.dataset.idx]; if (r) setChoice(otherChoice, r.key, cb.checked, otherDefault(r));
       } else if (cb.classList.contains('gmrs-cb')) {
         const r = gmrsData[cb.dataset.idx]; if (r) setChoice(gmrsChoice, r.key, cb.checked, true);
+      } else if (cb.classList.contains('scanner-cb')) {
+        const r = scannerData[cb.dataset.idx]; if (r) setChoice(scannerChoice, r.key, cb.checked, scannerUsable(r));
       } else {
         const r = analogData[cb.dataset.idx]; if (r) setChoice(analogChoice, analogKey(r), cb.checked, r.selected !== false);
       }
@@ -2293,7 +2394,7 @@
     document.addEventListener('change', e => {
       const el = e.target;
       if (el.classList.contains('tg-cb')) noteTg(el);
-      else if (['rep-cb', 'analog-cb', 'other-cb', 'gmrs-cb'].some(c => el.classList.contains(c))) noteRow(el);
+      else if (['rep-cb', 'analog-cb', 'other-cb', 'gmrs-cb', 'scanner-cb'].some(c => el.classList.contains(c))) noteRow(el);
       if (el.closest('main') && !el.closest('#agreeBox')) saveSelectionsSoon();
     });
     document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq, #hsTxFreq')) saveSelectionsSoon(); });
@@ -2312,6 +2413,11 @@
         analog: Object.fromEntries(analogChoice),
         other_digital: Object.fromEntries(otherChoice),
         gmrs: Object.fromEntries(gmrsChoice),
+        scanner: Object.fromEntries(scannerChoice),
+        rr_user: qs('#rrUser').value.trim(),       // the username only: the password is never kept
+        rr_counties: rrChosenCounties(),
+        rr_agencies: qs('#rrAgencies').checked,
+        rr_trunked: qs('#rrTrunked').checked,
         power: qs('#power').value,
         hotspot_freq: qs('#hsFreq').value.trim(),
         hotspot_tx_freq: qs('#hsTxFreq').value.trim(),
@@ -2348,6 +2454,11 @@
       for (const [k, v] of Object.entries(s.analog || {})) analogChoice.set(k, !!v);
       for (const [k, v] of Object.entries(s.other_digital || {})) otherChoice.set(k, !!v);
       for (const [k, v] of Object.entries(s.gmrs || {})) gmrsChoice.set(k, !!v);
+      for (const [k, v] of Object.entries(s.scanner || {})) scannerChoice.set(k, !!v);
+      if (typeof s.rr_user === 'string') qs('#rrUser').value = s.rr_user;
+      if (typeof s.rr_agencies === 'boolean') qs('#rrAgencies').checked = s.rr_agencies;
+      if (typeof s.rr_trunked === 'boolean') qs('#rrTrunked').checked = s.rr_trunked;
+      if (Array.isArray(s.rr_counties) && s.rr_counties.length) renderRrCounties(s.rr_counties, s.rr_counties);
       if (['High', 'Middle', 'Low'].includes(s.power)) qs('#power').value = s.power;
       if (s.hotspot_freq) qs('#hsFreq').value = s.hotspot_freq;
       if (typeof s.hotspot_tx_freq === 'string') qs('#hsTxFreq').value = s.hotspot_tx_freq;
@@ -2575,7 +2686,8 @@
     // -------------------------------------------------------------------------
     function switchRepeaterTab(which) {
       for (const [tab, pane, name] of [['#tabDigitalBtn', '#paneDigital', 'digital'], ['#tabAnalogBtn', '#paneAnalog', 'analog'],
-                                       ['#tabOtherBtn', '#paneOther', 'other'], ['#tabGmrsBtn', '#paneGmrs', 'gmrs']]) {
+                                       ['#tabOtherBtn', '#paneOther', 'other'], ['#tabGmrsBtn', '#paneGmrs', 'gmrs'],
+                                       ['#tabScannerBtn', '#paneScanner', 'scanner']]) {
         qs(tab).setAttribute('aria-selected', String(which === name));
         qs(pane).classList.toggle('hidden', which !== name);
       }
@@ -2850,6 +2962,139 @@
     }
 
     // -------------------------------------------------------------------------
+    // RadioReference: counties to download (Data downloads), and the frequencies downloaded (step 5's Scanner tab)
+    // -------------------------------------------------------------------------
+    let scannerData = [], rrConfigured = true;
+    const scannerChoice = new Map();
+    const RR_MAX = 10;
+    async function loadRrStatus() {
+      try { rrConfigured = !!(await api('/api/radioreference/status')).configured; } catch (e) { return; }
+      qs('#rrNotSet').classList.toggle('hidden', rrConfigured);
+      qsa('.source[data-service=radioreference] button').forEach(b => { b.disabled = !rrConfigured; });
+    }
+    function rrChosenCounties() {
+      return [...qsa('#rrCountyList input:checked')].map(cb => ({ ctid: parseInt(cb.value, 10), name: cb.dataset.name, state: cb.dataset.state }));
+    }
+    function renderRrCounties(list, chosen = []) {
+      const on = new Set(chosen.map(c => String(c.ctid)));
+      const byState = {};
+      list.forEach(c => (byState[c.state] = byState[c.state] || []).push(c));
+      qs('#rrCountyList').innerHTML = Object.entries(byState).map(([state, cs]) =>
+        `<fieldset><legend>${escapeHtml(state)}</legend>${cs.map(c => `<label><input type="checkbox" value="${c.ctid}"
+          data-name="${escapeHtml(c.name)}" data-state="${escapeHtml(c.state)}" ${on.has(String(c.ctid)) ? 'checked' : ''}>
+          ${escapeHtml(c.name)}</label>`).join('')}</fieldset>`).join('');
+      show(qs('#rrCountyBox'));
+      rrCountyPicked();
+    }
+    function rrCountyPicked(e) {
+      const picked = rrChosenCounties();
+      if (e && e.target.checked && picked.length > RR_MAX) {
+        e.target.checked = false;
+        listMessage(`Up to ${RR_MAX} counties a download: download these, then choose more.`, true, '#sourceMessages');
+      }
+      const n = rrChosenCounties().length;
+      qs('#rrPicked').textContent = n ? `${n} count${n === 1 ? 'y' : 'ies'} chosen` : '';
+    }
+    async function loadRrCounties() {
+      const say = (text, isError) => listMessage(text, isError, '#sourceMessages');
+      const states = getSelectedStates();
+      if (!states.length) { say('Add at least one state in step 3 first.', true); return; }
+      if (!qs('#rrUser').value.trim() || !qs('#rrPass').value) { say('Enter your RadioReference username and password first.', true); return; }
+      const button = qs('#btnRrCounties'), label = button.textContent;
+      busy(button, 'Asking RadioReference…');
+      try {
+        const data = await api('/api/radioreference/counties', { method: 'POST', body: JSON.stringify({
+          username: qs('#rrUser').value.trim(), password: qs('#rrPass').value, states }) });
+        renderRrCounties(data.counties || [], rrChosenCounties());
+        if (!(data.counties || []).length) say('RadioReference listed no counties for those states.', true);
+        saveSelectionsSoon();
+      } catch (e) {
+        say(why(e, 'RadioReference could not be asked for the counties.'), true);
+      } finally {
+        idle(button, label);
+        if (!rrConfigured) button.disabled = true;
+      }
+    }
+    /** What the chosen firmware can take: Baofeng's and RadioFoundry FM and DMR in the radio's bands; WaveX all. */
+    function scannerUsable(r) {
+      if (qs('#firmware').value === 'wavex') return true;
+      return r.kind === 'conv' && ['FM', 'FMN', 'DMR'].includes(r.mode) && r.rx_freq >= 136;
+    }
+    async function searchScanner() {
+      clearError('scannerError');
+      const states = getSelectedStates();
+      if (!states.length) return;
+      busy(qs('#btnScanner'), 'Searching…');
+      try {
+        const data = await api('/api/search-scanner', { method: 'POST',
+          body: JSON.stringify({ locations: states.map(s => ({ city: '', state: s })), ...distanceLimit() }) });
+        scannerData = data.frequencies || [];
+        renderScanner();
+        show(qs('#scannerResults'));
+      } catch (e) {
+        setError('scannerError', why(e, 'Search failed'));
+      } finally {
+        idle(qs('#btnScanner'), 'Search RadioReference frequencies');
+        updateSummary();
+      }
+    }
+    function scannerTone(r) {
+      if (r.mode === 'P25') return r.nac ? `NAC ${r.nac}` : '';
+      if (r.mode === 'NXDN') return r.ran != null ? `RAN ${r.ran}` : '';
+      if (r.mode === 'DMR') return [r.color_code && `CC ${r.color_code}`, r.tg && `TG ${r.tg}`, r.slot && `TS ${r.slot}`].filter(Boolean).join(' · ');
+      return r.tone || r.tone_text || '';
+    }
+    function renderScanner() {
+      const tbody = qs('#scannerTbody');
+      tbody.innerHTML = '';
+      if (!scannerData.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-note">No RadioReference frequencies for those states. Choose counties and press “Download frequencies” under “Data downloads” (RadioReference).</td></tr>';
+        return;
+      }
+      scannerData.forEach((r, idx) => {
+        const usable = scannerUsable(r);
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><input type="checkbox" class="scanner-cb" data-idx="${idx}" ${usable && chosenOr(scannerChoice, r.key, true) ? 'checked' : ''}
+                     ${usable ? '' : 'disabled title="WaveX only"'} aria-label="Include ${escapeHtml(r.alpha || r.descr)}"></td>
+          <td><strong>${escapeHtml(r.alpha || r.descr)}</strong>${r.enc === 1 ? '<span class="badge badge-warn">partly encrypted</span>' : ''}
+            ${usable ? '' : '<span class="badge">WaveX only</span>'}
+            ${r.descr && r.descr !== r.alpha ? `<span class="rb-detail muted">${escapeHtml(r.descr)}</span>` : ''}</td>
+          <td data-sort="${r.rx_freq}">${r.rx_freq.toFixed(4)}</td>
+          <td>${escapeHtml(r.kind === 'trunk' ? `${r.mode} trunked` : r.mode === 'FMN' ? 'FM narrow' : r.mode)}</td>
+          <td>${escapeHtml(scannerTone(r))}</td>
+          <td>${escapeHtml(r.tags || r.subcategory)}</td>
+          <td class="hide-mobile">${escapeHtml([r.county, r.source !== r.county && r.source, r.category].filter(Boolean).join(' · '))}</td>
+          ${milesCell(r)}`;
+        tbody.appendChild(tr);
+      });
+      qs('#selectAllScanner').checked = scannerData.every(r => !scannerUsable(r) || chosenOr(scannerChoice, r.key, true));
+      updateSummary();
+    }
+    function toggleAllScanner() {
+      const checked = qs('#selectAllScanner').checked;
+      qsa('#scannerTbody tr:not(.filtered-out) .scanner-cb:not(:disabled)').forEach(cb => { cb.checked = checked; noteRow(cb); });
+      updateSummary();
+    }
+    function getSelectedScanner() {
+      return checkedInListOrder('.scanner-cb:checked').map(cb => scannerData[parseInt(cb.dataset.idx)]).filter(r => r && scannerUsable(r))
+        .map(r => ({ county: r.county, state: r.state, source: r.source, category: r.category, subcategory: r.subcategory,
+                     kind: r.kind, rx_freq: r.rx_freq, mode: r.mode, tone: r.tone, nac: r.nac, ran: r.ran, alpha: r.alpha,
+                     descr: r.descr, tags: r.tags, color_code: r.color_code, tg: r.tg, slot: r.slot, system: r.system }));
+    }
+    function confirmScanner(count) {
+      const dlg = qs('#scannerDialog');
+      qs('#scannerDialogCount').textContent = count;
+      qs('#scannerDialogAgree').checked = false;
+      qs('#scannerDialogBuild').disabled = true;
+      dlg.returnValue = '';
+      return new Promise(resolve => {
+        dlg.addEventListener('close', () => resolve(dlg.returnValue === 'build'), { once: true });
+        dlg.showModal();
+      });
+    }
+
+    // -------------------------------------------------------------------------
     // Sorting any table by a column: click a header (or Enter / Space on it) to sort ascending, again for descending.
     // Headers with a checkbox or no visible text (Add, Actions) don't sort. A sorted table stays sorted when its rows
     // are drawn again. Sorting only moves rows: what is ticked, and the order things go into the codeplug, don't change.
@@ -3017,6 +3262,7 @@
         if (mode !== 'analog' && qsa('.net-cb:checked').length) await searchRepeaters();
         if (mode !== 'digital') await searchAnalog();
         if (mode !== 'digital') await searchGmrs();
+        await searchScanner();
         if (mode !== 'analog' && qs('#firmware').value === 'wavex') await searchOther();
       })().finally(() => { if (searching === run) searching = null; updateSummary(); });
       searching = run;
@@ -3390,6 +3636,11 @@
       zones += Math.ceil(gmrsChecked / 64);
       qs('#gmrsCount').textContent = `${qsa('.gmrs-cb:checked').length} of ${gmrsData.length} selected`;
       set('sumGmrs', gmrsChecked ? `${gmrsChecked} of ${gmrsData.length} (listen only)` : '—', gmrsChecked > 0);
+      const scannerChecked = getSelectedScanner().length;
+      channels += scannerChecked;
+      zones += new Set(getSelectedScanner().map(r => r.kind + r.county + r.category)).size ? Math.ceil(scannerChecked / 64) : 0;
+      qs('#scannerCount').textContent = `${qsa('.scanner-cb:checked').length} of ${scannerData.length} selected`;
+      set('sumScanner', scannerChecked ? `${scannerChecked} of ${scannerData.length} (receive only)` : '—', scannerChecked > 0);
       if (tgChecked) { channels += tgChecked + 1; zones += Math.ceil((tgChecked + 1) / 64); }
       qs('#sumChannels').textContent = channels;
       qs('#sumZones').textContent = zones;
@@ -3509,6 +3760,8 @@
       if (warnings.length && !confirm(warnings.join('\n\n') + '\n\nGenerate anyway?')) return;
       const gmrs = getSelectedGmrs();
       if (gmrs.length && !await confirmGmrs(gmrs.length)) return;   // its own warning, every time: listen only
+      const scanner = getSelectedScanner();
+      if (scanner.length && !await confirmScanner(scanner.length)) return;   // and RadioReference's: receive only
 
       const dmrId = parseInt(qs('#dmrId').value, 10);
       const states = getSelectedStates();
@@ -3549,6 +3802,8 @@
           selected_digital: getSelectedOther(),
           selected_gmrs: gmrs,
           gmrs_listen_only: gmrs.length > 0,
+          selected_scanner: scanner,
+          scanner_listen_only: scanner.length > 0,
           hotspot_freq: parseFloat(qs('#hsFreq').value) || 433.550,
           hotspot_tx_freq: parseFloat(qs('#hsTxFreq').value) || 0,
           power: qs('#power').value,
@@ -3750,7 +4005,8 @@
 
     prepareSortable(document);   // the tables already on the page; the TGIF/SystemX and reflector tabs do theirs
     loadMe().catch(e => listMessage(why(e, 'Could not read your account.'), true));
-    loadCustom().catch(() => {});   // the count by "Your own repeaters", and its state list
+    loadCustom().catch(() => {});
+    loadRrStatus();   // the count by "Your own repeaters", and its state list
     loadLists().catch(e => listMessage(why(e, 'Could not read the saved lists.'), true));
     loadFiles().catch(e => fileMessage(why(e, 'Could not read your files.'), true));
     api('/api/keys').then(showKeys).then(loadPauses)

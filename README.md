@@ -29,6 +29,16 @@ you made, and kept in My files, stay. You can also upload a CSV exported from Re
 RepeaterBook's data, downloaded or uploaded, is seen only by the account that added it: RepeaterBook's terms allow no
 redistribution.
 
+**Scanner channels from RadioReference, receive only.** Pick counties in your states under *Data downloads* and sign
+in with your own [RadioReference.com](https://www.radioreference.com/) Premium login; the password is sent to
+RadioReference for that download only and never saved. The app keeps the conventional frequencies the DM-32UV can
+receive (FM, narrow FM and DMR; with WaveX also P25, NXDN, the air band as AM, and the control channels of P25 Phase 1
+and DMR Tier III trunked systems, which WaveX can follow). Fully encrypted ones are left out. They go into zones by
+county and service (*Hampden Fire*, *Hampden Law* …), with transmit locked off on every channel, after a separate
+receive-only warning. Only you see what you download, and it's deleted after 24 hours. Your own copy needs its own
+RadioReference application key (apply at https://www.radioreference.com/account/api/apply), set as
+`CODEPLUGGER_RADIOREFERENCE_APPKEY`; the key is never shown or logged.
+
 **GMRS repeaters, for listening only**, from your own [myGMRS.com](https://mygmrs.com/reports) KML exports (one file a
 state; only you see them). Every chosen state goes into one list, zones *GMRS*, *GMRS2* … of 64, in the order the page
 shows: nearest first when a location is set. Each channel gets the repeater's output and input (+5 MHz) and both tones.
@@ -731,6 +741,10 @@ CODEPLUGGER, which this program is based on, would not exist without the work of
 
 - **[TGIF Network](https://tgif.network/)** — TGIF's public talkgroup list, downloaded when you press the button. No TGIF data is included here.
 
+- **[RadioReference.com](https://www.radioreference.com/)** — scanner frequencies (receive only), from the
+  RadioReference Database Web Service, downloaded with each user's own RadioReference Premium login and this server's
+  application key. One user's downloads are never shown to another, and they're deleted after 24 hours. No
+  RadioReference data is included here.
 - **[myGMRS.com](https://mygmrs.com/)** — GMRS repeaters, from the KML exports each user downloads from myGMRS's
   Reports page and uploads themselves. The app never downloads from myGMRS, and one user's exports are never shown to
   another. No myGMRS data is included here.

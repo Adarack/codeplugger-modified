@@ -199,7 +199,7 @@ def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflecto
         common = (f"      id: {cid}\n      name: {_q(_name(ch.name))}\n"
                   f"      rxFrequency: {_mhz(ch.rx_freq)}\n      txFrequency: {_mhz(ch.tx_freq)}\n"
                   f"      power: {POWER.get(ch.power, 'High')}\n      timeout: !default \"\"\n"
-                  f"      rxOnly: false\n      vox: off\n")
+                  f"      rxOnly: {'true' if ch.rx_only else 'false'}\n      vox: off\n")
         if ch.channel_type == "Digital":
             contact = by_name.get(ch.tx_contact)
             group = list_by_name.get(ch.rx_group) or auto_list.get(station_of.get(ch.name))
@@ -212,7 +212,7 @@ def build_yaml(codeplug: Codeplug, callsign: str = "", dmr_id: int = 0, reflecto
             counts["DMR"] += 1
         else:
             ch_lines.append("  - fm:\n" + common
-                            + f"      admit: Always\n      bandwidth: Wide\n      squelch: !default \"\"\n"
+                            + f"      admit: Always\n      bandwidth: {'Narrow' if ch.narrow else 'Wide'}\n      squelch: !default \"\"\n"
                             + f"      rxTone: {_tone(ch.ctcss_decode)}\n      txTone: {_tone(ch.ctcss_encode)}\n")
             counts["FM"] += 1
         return cid

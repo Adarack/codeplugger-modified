@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Dict, List, Literal, Optional
 
 from codeplug import radioid, csv_export, brandmeister
-from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, mygmrs, wpsd, nedecn, places, radiofoundry, repeater_db, user_files, user_lists, users
+from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, mygmrs, wpsd, nedecn, places, radiofoundry, radioreference, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
 from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
@@ -90,7 +90,7 @@ app.add_middleware(_AccountMiddleware)
 
 _SITE_NAMES = {"radioid.net": "RadioID", "repeaterbook.com": "RepeaterBook", "brandmeister.network": "BrandMeister",
                "dvref.com": "DVRef", "tgif.network": "TGIF", "freestar.network": "FreeSTAR", "dstarinfo.com": "DSTARInfo",
-               "docs.google.com": "NEDECN's sheet", "wpsd.direct": "The hotspot"}
+               "docs.google.com": "NEDECN's sheet", "wpsd.direct": "The hotspot", "radioreference.com": "RadioReference"}
 
 
 def _site_of(error: httpx.HTTPError) -> str:
@@ -387,6 +387,62 @@ class GmrsInput(BaseModel):
     link: str = Field(default="", max_length=80, pattern=r"^(https://mygmrs\.com/repeater/\d+)?$")
 
 
+class RRLogin(BaseModel):
+    username: str = Field(default="", max_length=100)
+    password: str = Field(default="", max_length=200, repr=False)
+    states: List[str] = Field(default=[], max_length=fetchers.MAX_STATES)
+
+
+class ScannerInfo(BaseModel):
+    """One of the account's RadioReference frequencies, as /api/search-scanner lists it."""
+    key: str
+    county: str
+    state: str
+    source: str
+    category: str
+    subcategory: str
+    kind: str
+    rx_freq: float
+    input: Optional[float] = None
+    mode: str
+    tone: str = ""
+    nac: str = ""
+    ran: Optional[int] = None
+    tone_text: str = ""
+    alpha: str = ""
+    descr: str = ""
+    tags: str = ""
+    enc: int = 0
+    color_code: str = ""
+    tg: str = ""
+    slot: str = ""
+    system: str = ""
+    updated: str = ""
+    distance_miles: Optional[float] = None
+
+
+class ScannerInput(BaseModel):
+    """A ticked RadioReference frequency: a receive-only channel."""
+    county: str = Field(default="", max_length=80)
+    state: str = Field(default="", max_length=40)
+    source: str = Field(default="", max_length=80)
+    category: str = Field(default="", max_length=80)
+    subcategory: str = Field(default="", max_length=80)
+    kind: Literal["conv", "trunk"] = "conv"
+    rx_freq: float = Field(ge=108.0, le=480.0)
+    mode: Literal["FM", "FMN", "AM", "DMR", "P25", "NXDN"]
+    tone: str = Field(default="", pattern=r"^(|\d{2,3}\.\d|D\d{3}[NI])$")
+    nac: str = Field(default="", pattern=r"^[0-9A-Fa-f]{0,3}$")
+    ran: Optional[int] = Field(default=None, ge=0, le=63)
+    alpha: str = Field(default="", max_length=40)
+    descr: str = Field(default="", max_length=160)
+    tags: str = Field(default="", max_length=160)
+    color_code: str = Field(default="", max_length=4)
+    tg: str = Field(default="", max_length=10)
+    slot: str = Field(default="", max_length=4)
+    system: str = Field(default="", max_length=60)
+
+
 class GenerateRequest(BaseModel):
     dmr_id: int
     nxdn_id: int = Field(0, ge=0, le=65519)   # 0: none; for WaveX (when the project has none) and RadioFoundry
@@ -405,6 +461,9 @@ class GenerateRequest(BaseModel):
     # that the radio isn't certified for GMRS, so the channels are for listening, confirmed by the user
     selected_gmrs: List[GmrsInput] = Field(default=[], max_length=1000)
     gmrs_listen_only: bool = False
+    # RadioReference frequencies, receive-only channels. They need scanner_listen_only: the page's own warning.
+    selected_scanner: List[ScannerInput] = Field(default=[], max_length=4000)
+    scanner_listen_only: bool = False
     hotspot_freq: float = Field(default=433.550, gt=0)      # the hotspot's output: the radio listens here
     hotspot_tx_freq: float = Field(default=0.0, ge=0)       # a duplex hotspot's input, where the radio transmits; 0: simplex
     power: str = "High"
@@ -1289,6 +1348,51 @@ def search_gmrs(req: SearchAnalogRequest):
     return {"repeaters": out, "missing_states": missing}
 
 
+@app.get("/api/radioreference/status")
+def radioreference_status():
+    """Whether this server can download from RadioReference (it has an application key). Never the key itself."""
+    return {"configured": bool(radioreference.app_key()), "max_counties": radioreference.MAX_COUNTIES}
+
+
+@app.post("/api/radioreference/counties")
+def radioreference_counties(req: RRLogin):
+    """The counties of the chosen states, asked of RadioReference with the user's own login (not saved)."""
+    states = [s for s in dict.fromkeys(req.states) if s in fetchers._FIPS]
+    if not states:
+        raise HTTPException(status_code=400, detail="Add at least one US state in step 3 first.")
+    try:
+        found = radioreference.counties(radioreference.Session(req.username, req.password, max_requests=1 + len(states)),
+                                        states)
+    except radioreference.RRError as e:
+        log_error("RadioReference counties", str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"counties": found}
+
+
+@app.post("/api/search-scanner")
+def search_scanner(req: SearchAnalogRequest):
+    """Your RadioReference frequencies in the chosen states: nearest first when your location is known."""
+    states = list(dict.fromkeys(loc.state for loc in req.locations if loc.state))
+    distance_of = _distances(req)
+    conn = repeater_db.get_connection()
+    try:
+        rows = repeater_db.rr_in(conn, states)
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        distance = distance_of("", r["state"], r["lat"], r["lon"]) if distance_of else None
+        if _too_far(distance, req):
+            continue
+        key = f"{r['ctid']}|{r['kind']}|{r['fid'] or ''}|{r['rx_freq']:.5f}|{r['alpha']}"
+        out.append(ScannerInfo(key=key, distance_miles=distance,
+                               **{k: r[k] for k in ScannerInfo.model_fields if k in r and k not in ("key", "distance_miles")}))
+    if distance_of:
+        out.sort(key=lambda f: (f.distance_miles is None, f.distance_miles or 0))
+    missing = [s for s in states if not any(r["state"].lower() == s.lower() for r in rows)]
+    return {"frequencies": out, "missing_states": missing}
+
+
 # Uploads use PUT and DELETE: a browser will not let another website send those here.
 @app.get("/api/data")
 def list_data():
@@ -1397,14 +1501,26 @@ class KeyInput(BaseModel):
     key: str = Field(min_length=1, max_length=4096)
 
 
+class RRCounty(BaseModel):
+    ctid: int = Field(ge=1)
+    name: str = Field(default="", max_length=80)
+    state: str = Field(max_length=40)
+
+
 class FetchInput(BaseModel):
     states: List[str] = Field(default=[], max_length=fetchers.MAX_STATES)
     continents: List[str] = Field(default=[], max_length=len(continents.CONTINENTS))  # RadioID contacts only
+    # RadioReference only: the counties, and the user's own login for this download (never saved or logged)
+    counties: List[RRCounty] = Field(default=[], max_length=radioreference.MAX_COUNTIES)
+    rr_username: str = Field(default="", max_length=100)
+    rr_password: str = Field(default="", max_length=200, repr=False)
+    rr_agencies: bool = True
+    rr_trunked: bool = False
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister", "dvref")
 _KEY_SERVICES = (*_SERVICES, "wpsd")   # wpsd: the user's hotspot, read in /api/wpsd/read (not a download)
-_DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn", "tgif", "freestar", "dstarinfo")
+_DOWNLOADS = (*_SERVICES, "radioid_contacts", "nedecn", "tgif", "freestar", "dstarinfo", "radioreference")
 _WHOLE_LISTS = ("brandmeister", "dvref", "tgif", "freestar", "dstarinfo")  # downloads that take no states
 _fetching = threading.Lock()
 _progress: dict = {"running": False}  # how far the running download is, for the page's progress bar
@@ -1488,7 +1604,13 @@ def fetch_data(service: str, req: FetchInput):
                                                     f"Use one of: {', '.join(continents.CONTINENTS)}.")
     if chosen and service != "radioid_contacts":
         raise HTTPException(status_code=400, detail="Only contacts can be downloaded by continent.")
-    if chosen:
+    if service == "radioreference":
+        if not req.counties:
+            raise HTTPException(status_code=400, detail="Choose at least one county under RadioReference first.")
+        if unknown := [c.state for c in req.counties if c.state not in fetchers._FIPS]:
+            raise HTTPException(status_code=400, detail=f"Not a state this app knows: {', '.join(unknown)}.")
+        states = []
+    elif chosen:
         states = []
     elif service not in _WHOLE_LISTS and not states:
         raise HTTPException(status_code=400, detail="Add at least one state in step 3 first.")
@@ -1511,6 +1633,9 @@ def fetch_data(service: str, req: FetchInput):
             messages = fetchers.fetch_freestar(_report)
         elif service == "dstarinfo":
             messages = fetchers.fetch_dstarinfo(_report)
+        elif service == "radioreference":
+            messages = fetchers.fetch_radioreference([c.model_dump() for c in req.counties], req.rr_username,
+                                                     req.rr_password, req.rr_agencies, req.rr_trunked, _report)
         elif chosen:
             messages = fetchers.fetch_continents(chosen, _report)
         else:
@@ -1606,6 +1731,101 @@ def _add_gmrs(codeplug, req: "GenerateRequest") -> None:
     codeplug.notes.append(f"GMRS: {len(names)} channels from your myGMRS exports, in zone"
                           f"{'s GMRS ...' if len(names) > 64 else ' GMRS'}. LISTEN ONLY: the DM-32UV isn't certified "
                           "for GMRS (FCC Part 95E), so don't transmit on these channels.")
+
+
+# RadioReference's tags and categories, gathered into a few zones a county (zone names stay short for the radio)
+_SCANNER_GROUPS = (("Law", r"law|police|sheriff|correction|jail|constable|state patrol|trooper"),
+                   ("Fire", r"fire"), ("EMS", r"ems|ambulance|hospital|medical|rescue"),
+                   ("Air", r"aircraft|aviation|airport|air ops"), ("Mil", r"military|air force|army|navy|guard"),
+                   ("Ops", r"emergency ops|public works|utilit|transport|school|interop|multi|dispatch|government"))
+
+
+def _scanner_group(f: "ScannerInput") -> str:
+    for text in (f.tags, f"{f.category} {f.subcategory} {f.source}", f.descr):
+        for label, pattern in _SCANNER_GROUPS:
+            if re.search(pattern, text, re.I):
+                return label
+    return "Other"
+
+
+def _county_short(county: str) -> str:
+    return re.sub(r"\s+(county|parish|borough|census area|city and borough)$", "", county.strip(), flags=re.I)
+
+
+def _add_scanner(codeplug, req: "GenerateRequest") -> None:
+    """The ticked RadioReference frequencies as receive-only channels, in zones "<County> <Law|Fire|EMS ...>" and, for
+    WaveX, "<System> TRS" for trunked control channels. FM and DMR go into every export; P25, NXDN, the air band and
+    trunked control channels only into WaveX, which can receive them."""
+    if not req.selected_scanner:
+        return
+    wavex = req.firmware == "wavex"
+    taken = {c.name for c in codeplug.channels}
+    contacts = {c.dmr_id: c.name for c in codeplug.contacts if c.call_type == "Group Call"}
+    zones: dict[str, list[str]] = {}
+    left: dict[str, int] = {}
+    for f in req.selected_scanner:
+        plain = f.mode in ("FM", "FMN", "DMR") and f.kind == "conv" and radioreference.receivable(f.rx_freq) == "radio"
+        if not wavex and not plain:
+            label = "trunked control channels" if f.kind == "trunk" else "air band" if f.mode == "AM" else f.mode
+            left[label] = left.get(label, 0) + 1
+            continue
+        base = re.sub(r"\s+", " ", f.alpha or f.descr or f"{f.rx_freq:.4f}").strip()[:req.name_length]
+        name, n = base, 2
+        while name in taken:
+            name = f"{base[:req.name_length - len(str(n))]}{n}"
+            n += 1
+        taken.add(name)
+        ch = Channel(name=name, channel_type="Digital" if f.mode == "DMR" else "Analog", rx_freq=f.rx_freq,
+                     tx_freq=f.rx_freq, color_code=0, timeslot=1, tx_contact="None", rx_group="None", power="Low",
+                     dmr_id=req.callsign, ctcss_decode=f.tone or "None", narrow=f.mode == "FMN", rx_only=True)
+        if f.mode == "DMR":
+            ch.color_code = int(f.color_code) if f.color_code.isdigit() and int(f.color_code) <= 15 else 1
+            ch.timeslot = 2 if f.slot.strip() == "2" else 1
+            if f.tg.isdigit() and 1 <= int(f.tg) <= 16776415:
+                number = int(f.tg)
+                if number not in contacts:
+                    contacts[number] = f"TG {number}"
+                    if contacts[number] not in {c.name for c in codeplug.contacts}:
+                        codeplug.contacts.append(Contact(name=contacts[number], dmr_id=number, call_type="Group Call"))
+                ch.tx_contact = contacts[number]
+        elif f.mode in ("AM", "P25", "NXDN"):
+            marked = {"f26": 0, "f28": 0x80, "s35": [0, 0, 0, 0, 0]}
+            if f.mode == "AM":
+                ch.wavex = {"mode": 100, "wide": True, "rxTone": 0, "txTone": 0}
+            elif f.mode == "P25":
+                nac = csv_export._nac(f.nac)
+                ch.wavex = {"mode": 3, "wide": False, "tg": int(f.tg) if f.tg.isdigit() and 1 <= int(f.tg) <= 65519 else 1,
+                            "rxTone": 0, "txTone": 0}
+                if nac is not None:
+                    ch.wavex.update(rxTone=0x8000 | nac, txTone=0x8000 | nac, x=marked)
+            else:
+                ch.wavex = {"mode": 2, "wide": False, "tg": 1, "rxTone": 0, "txTone": 0}
+                if f.ran is not None:
+                    ch.wavex.update(rxTone=(f.ran + 1) | (f.ran + 1) << 8, x=marked)
+        codeplug.channels.append(ch)
+        if f.kind == "trunk":
+            title = f"{(f.category or f.system or 'Trunked')[:12].strip()} TRS"
+        else:
+            county = _county_short(f.county)
+            group = _scanner_group(f)
+            title = f"{county[:max(4, 15 - len(group))].strip()} {group}"
+        zones.setdefault(title, []).append(name)
+    for title, names in zones.items():
+        for page, start in enumerate(range(0, len(names), 64)):
+            codeplug.zones.append(Zone(name=title + (str(page + 1) if page else ""), channels=names[start:start + 64]))
+    count = sum(len(v) for v in zones.values())
+    if count:
+        codeplug.notes.append(
+            f"RadioReference: {count} receive-only channels in {len(zones)} zone{'s' if len(zones) != 1 else ''} "
+            f"({', '.join(list(zones)[:8])}{' ...' if len(zones) > 8 else ''}). Transmit is locked off on every one: "
+            f"they are public safety and other licensed services, for listening only.")
+    if left:
+        codeplug.notes.append("RadioReference: left out, because this firmware can't receive them (WaveX can): "
+                              + ", ".join(f"{n} {k}" for k, n in left.items()) + ".")
+    if wavex and any(f.kind == "trunk" for f in req.selected_scanner):
+        codeplug.notes.append("Trunked systems: the TRS zones hold each site's control channels. On the radio, tune "
+                              "one and turn trunking on (P25: the P25 trunking app; DMR Tier III: Settings > DMR & "
+                              "digital > Trunking). WaveX follows P25 Phase 1 and DMR Tier III, receive only.")
 
 
 def _limits(codeplug, req: "GenerateRequest") -> list[str]:
@@ -2183,6 +2403,9 @@ def generate(req: GenerateRequest):
     if req.selected_gmrs and not req.gmrs_listen_only:
         raise HTTPException(status_code=400, detail="GMRS channels are added only after you confirm the warning that "
                                                     "they are for listening: the DM-32UV isn't certified for GMRS.")
+    if req.selected_scanner and not req.scanner_listen_only:
+        raise HTTPException(status_code=400, detail="RadioReference channels are added only after you confirm the "
+                                                    "warning that they are receive only.")
     elif req.export == "analog":
         req.selected_repeaters, req.hotspot_tg_ids, req.manual_hotspot_tgs, req.network_tgs = [], [], [], {}
         req.include_contacts = False
@@ -2213,7 +2436,8 @@ def generate(req: GenerateRequest):
     ]
 
     other_digital = req.firmware == "wavex" and req.export != "analog" and bool(req.selected_digital)
-    if (not repeaters and not req.selected_analog and not req.selected_gmrs and not req.hotspot_tg_ids
+    if (not repeaters and not req.selected_analog and not req.selected_gmrs and not req.selected_scanner
+            and not req.hotspot_tg_ids
             and not req.manual_hotspot_tgs
             and not any(req.network_tgs.values()) and not other_digital):
         raise HTTPException(status_code=400, detail={"both": "No repeaters or talkgroups selected",
@@ -2480,6 +2704,7 @@ def generate(req: GenerateRequest):
                 codeplug.zones.append(Zone(name=zone_name, channels=page))
 
     _add_gmrs(codeplug, req)
+    _add_scanner(codeplug, req)
 
     warnings = codeplug.validate()
     if warnings:
