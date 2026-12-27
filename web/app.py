@@ -1157,8 +1157,11 @@ async def upload_data(request: Request, state: Optional[str] = Query(default=Non
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
-        if len(raw) > user_lists.MAX_BYTES:
-            raise HTTPException(status_code=413, detail="This file is larger than 12 MB.")
+        # a myGMRS export can carry owners' pictures (the page takes them out first): it may be larger than a CSV
+        limit = mygmrs.MAX_BYTES if bytes(raw[:2000]).lstrip().lower().startswith((b"<?xml", b"<kml")) \
+            else user_lists.MAX_BYTES
+        if len(raw) > limit:
+            raise HTTPException(status_code=413, detail=f"This file is larger than {limit // (1024 * 1024)} MB.")
 
     uid = users.user_id()
 

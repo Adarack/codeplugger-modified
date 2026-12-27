@@ -37,6 +37,17 @@ MA = kml(mark("Near Hill"), mark("Far Town", "462.675 MHz", "Unlisted", "413 DPL
 NH = kml(mark("Lake Top", "462.550 MHz", "No Tone", "100.0 Hz", rid=201, at="-71.20,42.90,0"))
 
 
+def test_a_big_export_with_pictures_is_accepted(two_accounts):
+    """New York's export is 15 MB, 14 MB of it pictures in owners' notes: they are dropped, and the file is read."""
+    picture = "A" * (13 * 1024 * 1024)
+    big = kml(mark("Pictured", notes=f'<p>Our site</p><p><img src="data:image/jpeg;base64,{picture}"></p>'))
+    assert len(big) > 12 * 1024 * 1024
+    r = put_kml(big, "NY")
+    assert r.status_code == 200 and r.json()["saved"] == 1
+    assert search(states=("New York",))["repeaters"][0]["notes"] == "Our site"
+    assert client.put("/api/data", content=b"a,b\n" + b"x" * (13 * 1024 * 1024)).status_code == 413   # CSVs: 12 MB
+
+
 def test_reading_an_export():
     rows, unusable = mygmrs.parse_kml(MA)
     assert unusable == 1                                        # 446 MHz is not a GMRS repeater output
