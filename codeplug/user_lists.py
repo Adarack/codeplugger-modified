@@ -138,11 +138,13 @@ def repeaterbook_link(details: dict) -> str:
     return f"https://www.repeaterbook.com/repeaters/details.php?state_id={sid}&ID={rid}"
 
 
-# RepeaterBook's API names its digital fields in words ("DMR Capable", "P-25 NAC"); the spellings below are the ones
-# its JSON is known or expected to use. A value counts as yes when it is "Yes" or 1.
+# RepeaterBook's API names its digital fields in words. The first spelling of each is the one its export answers used
+# on 2026-12-27 (site_fields): "DMR", "DMR Color Code", "DMR ID", "APCO P-25", "P-25 NAC", "NXDN", "System Fusion",
+# "D-Star", "M17", "M17 CAN". It lists no NXDN RAN, YSF DG-ID or D-STAR module; those spellings are guesses kept in
+# case it adds them. A value counts as yes when it is "Yes" or 1.
 _RB_MODES = {  # mode -> (fields that say the repeater has it, {setting: fields})
     "DMR":  (("DMR", "DMR Capable"), {"color_code": ("DMR Color Code", "DMR CC", "Color Code"), "dmr_id": ("DMR ID",)}),
-    "P25":  (("APCO P25", "P-25", "P25", "P-25 Capable", "P25 Capable"), {"nac": ("P-25 NAC", "P25 NAC", "NAC")}),
+    "P25":  (("APCO P-25", "APCO P25", "P-25", "P25", "P-25 Capable", "P25 Capable"), {"nac": ("P-25 NAC", "P25 NAC", "NAC")}),
     "NXDN": (("NXDN", "NXDN Capable"), {"ran": ("NXDN RAN", "RAN")}),
     "YSF":  (("System Fusion", "YSF", "Yaesu System Fusion", "Yaesu System Fusion Capable"),
              {"dgid_up": ("YSF DG ID Uplink", "YSF DG-ID Uplink", "YSF Digital ID Uplink"),
