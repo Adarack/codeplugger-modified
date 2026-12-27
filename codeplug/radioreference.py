@@ -130,7 +130,7 @@ class Session:
             code = (fault.findtext("faultcode") or "").strip()
             text = (fault.findtext("faultstring") or "").strip() or "no reason given"
             if code.upper() == "AUTH" or re.search(r"password|username|login|subscri|premium|key", text, re.I):
-                raise RRError(f"RadioReference refused the sign-in: {text.strip().rstrip(".")}. Check your username and password, and that "
+                raise RRError(f"RadioReference refused the sign-in: {text.strip().rstrip('.')}. Check your username and password, and that "
                               f"your RadioReference Premium subscription is active.")
             raise RRError(f"RadioReference answered {method} with an error: {text}.")
         r.raise_for_status()
