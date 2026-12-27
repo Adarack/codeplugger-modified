@@ -861,7 +861,7 @@ def test_repeaterbook_download_asks_for_every_mode_and_keeps_the_digital_ones(si
         book(),
         book(Callsign="W1DMR", Frequency="442.05000", **{"Input Freq": "447.05000", "FM Analog": "No", "DMR": "Yes",
                                                          "DMR Color Code": "3", "DMR ID": "310999"}),
-        book(Callsign="W1P25", Frequency="443.10000", **{"Input Freq": "448.10000", "FM Analog": "No", "APCO P25": "Yes",
+        book(Callsign="W1P25", Frequency="443.10000", **{"Input Freq": "448.10000", "FM Analog": "No", "APCO P-25": "Yes",
                                                          "P-25 NAC": "293"}),
         book(Callsign="W1YSF", **{"System Fusion": "Yes", "YSF DG ID Uplink": "10"}),   # FM and YSF
         book(Callsign="W1OFFD", **{"FM Analog": "No", "DMR": "Yes", "DMR Color Code": "1",
