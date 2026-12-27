@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from codeplug import bm_talkgroups, brandmeister, repeater_db
+from codeplug import bm_talkgroups, brandmeister, repeater_db, users
 from web.app import app
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,11 +80,14 @@ def test_analog_search_says_when_repeaterbook_data_is_deleted_and_which_states_a
     conn = repeater_db.get_connection()
     try:
         with conn:
-            conn.execute("INSERT INTO fetched_analog (callsign, city, state, rx_freq, tx_freq, imported_at) "
-                         "VALUES ('W9AAA', 'Town', 'Illinois', 146.76, 146.16, datetime('now', '-2 hours'))")
-        repeater_db.log_download(conn, None, "repeaterbook", "Illinois", True, now=repeater_db.time.time() - 7200)
-        repeater_db.log_download(conn, None, "repeaterbook", "Indiana", True, now=repeater_db.time.time() - 25 * 3600)
-        repeater_db.log_download(conn, None, "repeaterbook", "Iowa", True)  # just now, and RepeaterBook had none
+            me = users.user_id()  # RepeaterBook's rows belong to the account that downloaded them
+            conn.execute("INSERT INTO fetched_analog (callsign, city, state, rx_freq, tx_freq, imported_at, added_by) "
+                         "VALUES ('W9AAA', 'Town', 'Illinois', 146.76, 146.16, datetime('now', '-2 hours'), ?)", (me,))
+            conn.execute("INSERT INTO fetched_analog (callsign, city, state, rx_freq, tx_freq, added_by) "
+                         "VALUES ('W9ZZZ', 'Town', 'Ohio', 146.76, 146.16, 999)")   # someone else's: not seen
+        repeater_db.log_download(conn, me, "repeaterbook", "Illinois", True, now=repeater_db.time.time() - 7200)
+        repeater_db.log_download(conn, me, "repeaterbook", "Indiana", True, now=repeater_db.time.time() - 25 * 3600)
+        repeater_db.log_download(conn, me, "repeaterbook", "Iowa", True)  # just now, and RepeaterBook had none
     finally:
         conn.close()
     states = {"locations": [{"city": "", "state": s} for s in ("Illinois", "Indiana", "Iowa", "Ohio")]}

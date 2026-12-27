@@ -362,19 +362,24 @@ def test_anyone_deletes_their_own_upload_and_only_admins_the_rest(as_user):
     alice = as_user("alice")
     put(RB)
     bob = as_user("bob")
-    assert rows_of("repeaterbook") == [("New Hampshire", 1, "alice", False, False), ("Vermont", 2, "alice", False, False)]
+    # RepeaterBook's data is each account's own (its approval: no redistribution): bob neither sees nor uses alice's
+    assert "repeaterbook" not in lists()
     r = client.delete("/api/data/repeaterbook", params={"state": "Vermont", "by": str(alice)})
     assert r.status_code == 403 and "Only an admin" in r.json()["detail"]
     assert client.delete("/api/data/repeaterbook").json()["removed"] == 0      # bob has none of his own
-    assert set(analog()) == {"W1AAA", "W1BBB"}                                  # but uses alice's
+    assert set(analog()) == set()
+    put(RB)                                                                     # his own copy of the same list
+    assert set(analog()) == {"W1AAA", "W1BBB"}
 
     as_user("alice")
-    assert rows_of("repeaterbook")[1] == ("Vermont", 2, "alice", True, True)
+    assert rows_of("repeaterbook") == [("New Hampshire", 1, "alice", True, True), ("Vermont", 2, "alice", True, True)]
     assert client.delete("/api/data/repeaterbook", params={"state": "Vermont", "by": str(alice)}).json()["removed"] == 2
     put(RB)
-    as_user("owner")                                                             # an admin
-    assert rows_of("repeaterbook")[1][4] is True
+    as_user("owner")                                                             # an admin: doesn't see them either,
+    assert "repeaterbook" not in lists()                                         # but may still delete them
     assert client.delete("/api/data/repeaterbook", params={"state": "Vermont", "by": str(alice)}).json()["removed"] == 2
+    as_user("bob")
+    assert set(analog()) == {"W1AAA", "W1BBB"}
 
 
 def test_only_admins_delete_what_a_site_sent(as_user):
@@ -385,8 +390,11 @@ def test_only_admins_delete_what_a_site_sent(as_user):
     as_user("alice")
     assert rows_of("radioid") == [("Vermont", 2, "", False, False)]
     for kind, params in (("radioid", {"state": "Vermont", "by": "site"}), ("radioid", {"by": "1"}),
-                         ("repeaterbook_api", {}), ("nedecn", {"by": "1"})):
+                         ("repeaterbook_api", {"by": "1"}), ("nedecn", {"by": "1"})):
         assert client.delete(f"/api/data/{kind}", params=params).status_code == 403
+    # RepeaterBook's downloads belong to whoever downloaded them: "site" means her own
+    for params in ({}, {"by": "site"}):
+        assert client.delete("/api/data/repeaterbook_api", params=params).json()["removed"] == 0
     assert client.delete("/api/data/radioid", params={"state": "Vermont"}).json()["removed"] == 0   # only her own
     assert lists()["radioid"]["count"] == 2
     as_user("owner")

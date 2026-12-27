@@ -43,8 +43,7 @@ CREATE TABLE IF NOT EXISTS repeaters (
     imported_at   TEXT    DEFAULT (datetime('now'))
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_repeater_key
-    ON repeaters(rx_freq, tx_freq, COALESCE(callsign,''), COALESCE(state,''));
+-- (its unique key, which includes the account that uploaded a row, is made in get_connection)
 
 CREATE INDEX IF NOT EXISTS idx_state       ON repeaters(state);
 CREATE INDEX IF NOT EXISTS idx_mode        ON repeaters(mode);
@@ -270,6 +269,11 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     _add_column(conn, "downloads", "message")  # why a download failed, as the user was told; never a key
     for table in ("repeaters", "uploaded_dmr"):  # the account that uploaded a row; none for a site's download
         _add_column(conn, table, "added_by", "INTEGER")
+    # A repeater is kept once per account that uploaded it (RepeaterBook's are private); an older key without the
+    # account would drop a second account's copy.
+    conn.execute("DROP INDEX IF EXISTS idx_repeater_key")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_repeater_key_owner ON repeaters"
+                 "(rx_freq, tx_freq, COALESCE(callsign,''), COALESCE(state,''), COALESCE(added_by, 0))")
     _add_column(conn, "users", "external_id", "TEXT")  # the Authentik account linked to this one
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external ON users(external_id)")
     # Contacts are saved by area: the state or the continent they were downloaded for
@@ -282,6 +286,22 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     for table in ("uploaded_dmr", "fetched_analog"):  # a repeater's own coordinates, when its list has them
         _add_column(conn, table, "lat", "REAL")
         _add_column(conn, table, "lon", "REAL")
+    # RepeaterBook's data belongs to the account whose token downloaded it, and its limits count per account:
+    # the app is approved as a distributed client, each user with their own token, and "No redistribution".
+    for table in ("fetched_analog", "fetched_digital"):
+        _add_column(conn, table, "added_by", "INTEGER")
+    _add_column(conn, "repeaterbook_requests", "user_id", "INTEGER")
+    if run_once(conn, "repeaterbook-data-belongs-to-its-downloader"):
+        with conn:
+            for table in ("fetched_analog", "fetched_digital"):
+                conn.execute(f"""UPDATE {table} SET added_by = (
+                    SELECT d.user_id FROM downloads d WHERE d.service = 'repeaterbook' AND d.ok = 1
+                    AND LOWER(d.state) = LOWER({table}.state) ORDER BY d.at DESC LIMIT 1) WHERE added_by IS NULL""")
+            for rowid, state, at in conn.execute("SELECT rowid, state, requested_at FROM repeaterbook_requests "
+                                                 "WHERE user_id IS NULL").fetchall():
+                who = conn.execute("SELECT user_id FROM downloads WHERE service = 'repeaterbook' AND state = ? "
+                                   "ORDER BY ABS(at - ?) LIMIT 1", (state, at)).fetchone()
+                conn.execute("UPDATE repeaterbook_requests SET user_id = ? WHERE rowid = ?", (who[0] if who else None, rowid))
     # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
     conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', '-24 hours')")
     conn.execute("DELETE FROM fetched_digital WHERE imported_at <= datetime('now', '-24 hours')")
@@ -380,6 +400,22 @@ UPLOADS = {
 # Lists people can upload. Each row notes who uploaded it; rows a site sent have no one.
 # The other lists only ever come from a site.
 UPLOADABLE = ("repeaterbook", "radioid")
+# RepeaterBook's data, uploaded or downloaded, is seen only by the account that added it (RepeaterBook's approval:
+# a distributed client, each user's own token, no redistribution). Its rows always name that account.
+PRIVATE = ("repeaterbook", "repeaterbook_api")
+ME = object()  # the account of the current request (users.user_id())
+
+
+def _me(owner=ME):
+    if owner is ME:
+        from . import users  # (users imports this module)
+        return users.user_id()
+    return owner
+
+
+def _private_clause(kind: str) -> str:
+    """SQL that keeps only the viewer's rows of a private list (one ? parameter), or "" for a shared one."""
+    return " AND added_by IS ?" if kind in PRIVATE else ""
 # list -> the download that fills it
 DOWNLOADED_BY = {"radioid": "radioid", "repeaterbook_api": "repeaterbook", "radioid_contacts": "radioid_contacts",
                  "nedecn": "nedecn"}
@@ -387,7 +423,7 @@ ANYONE = object()  # delete_upload: rows of every account and site
 
 
 def _owner(kind: str) -> str:
-    return "added_by" if kind in UPLOADABLE else "NULL"
+    return "added_by" if kind in UPLOADABLE or kind in PRIVATE else "NULL"
 
 
 def _area(kind: str) -> str:
@@ -406,9 +442,12 @@ def _dmr_values(rows: list[dict], added_by: int | None = None) -> list[dict]:
             for r in rows]
 
 
-def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[dict]) -> int:
-    """Store a site's complete answer for one state, all or nothing. Returns how many are stored."""
+def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[dict], owner=ME) -> int:
+    """Store a site's complete answer for one state, all or nothing. Returns how many are stored.
+    RepeaterBook's answer replaces only the downloading account's rows (owner: the current request's account)."""
     table, _ = UPLOADS[kind]
+    if kind in PRIVATE:
+        return _replace_repeaterbook(conn, state, rows, _me(owner))
     site = f"{_owner(kind)} IS NULL"  # people's uploads stay; a row the site also sent becomes the site's
     rows = sorted(rows, key=lambda r: len(r.get("talkgroups") or ""))
     with conn:
@@ -431,32 +470,41 @@ def replace_state(conn: sqlite3.Connection, kind: str, state: str, rows: list[di
                 """INSERT OR REPLACE INTO contacts (radio_id, callsign, name, city, state, country, area)
                    VALUES (:radio_id, :callsign, :name, :city, :state, :country, :area)""",
                 [{**r, "area": state} for r in rows])
-        else:  # RepeaterBook: its analog repeaters, and its digital ones from the same answer
-            analog = [r for r in rows if r.get("mode", "FM") == "FM"]
-            digital = [r for r in rows if r.get("mode", "FM") != "FM"]
-            conn.execute("DELETE FROM fetched_digital WHERE LOWER(state) = LOWER(?)", (state,))
-            conn.executemany(
-                """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, lat, lon,
-                                              details)
-                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode, :lat, :lon, :details)""",
-                [{"lat": None, "lon": None, **r, "details": json.dumps(r.get("details") or {})} for r in analog])
-            conn.executemany(
-                """INSERT INTO fetched_digital (callsign, city, state, country, rx_freq, tx_freq, mode, settings, lat, lon,
-                                               details)
-                   VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :mode, :settings, :lat, :lon, :details)""",
-                [{"lat": None, "lon": None, **r, "settings": json.dumps(r.get("settings") or {}),
-                  "details": json.dumps(r.get("details") or {})} for r in digital])
-            return (conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER(state) = LOWER(?)", (state,)).fetchone()[0]
-                    + conn.execute("SELECT COUNT(*) FROM fetched_digital WHERE LOWER(state) = LOWER(?)",
-                                   (state,)).fetchone()[0])
         return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE LOWER({_area(kind)}) = LOWER(?) AND {site}",
                             (state,)).fetchone()[0]
+
+
+def _replace_repeaterbook(conn: sqlite3.Connection, state: str, rows: list[dict], owner: int | None) -> int:
+    """RepeaterBook's answer for one state, for one account: its analog repeaters, and its digital ones."""
+    analog = [r for r in rows if r.get("mode", "FM") == "FM"]
+    digital = [r for r in rows if r.get("mode", "FM") != "FM"]
+    mine = "LOWER(state) = LOWER(?) AND added_by IS ?"
+    with conn:
+        conn.execute(f"DELETE FROM fetched_analog WHERE {mine}", (state, owner))
+        conn.execute(f"DELETE FROM fetched_digital WHERE {mine}", (state, owner))
+        conn.executemany(
+            """INSERT INTO fetched_analog (callsign, city, state, country, rx_freq, tx_freq, ctcss_encode, lat, lon,
+                                          details, added_by)
+               VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :ctcss_encode, :lat, :lon, :details,
+                       :added_by)""",
+            [{"lat": None, "lon": None, **r, "details": json.dumps(r.get("details") or {}), "added_by": owner}
+             for r in analog])
+        conn.executemany(
+            """INSERT INTO fetched_digital (callsign, city, state, country, rx_freq, tx_freq, mode, settings, lat, lon,
+                                           details, added_by)
+               VALUES (:callsign, :city, :state, :country, :rx_freq, :tx_freq, :mode, :settings, :lat, :lon, :details,
+                       :added_by)""",
+            [{"lat": None, "lon": None, **r, "settings": json.dumps(r.get("settings") or {}),
+              "details": json.dumps(r.get("details") or {}), "added_by": owner} for r in digital])
+        return (conn.execute(f"SELECT COUNT(*) FROM fetched_analog WHERE {mine}", (state, owner)).fetchone()[0]
+                + conn.execute(f"SELECT COUNT(*) FROM fetched_digital WHERE {mine}", (state, owner)).fetchone()[0])
 
 
 def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict], added_by: int | None = None) -> int:
     """
     Add or update one account's repeaters, all or nothing. Returns how many are stored from this list.
     A repeater already saved by a site or by someone else stays as it is: an upload never changes shared rows.
+    RepeaterBook uploads are each account's own, so another account's copy of a repeater doesn't stop this one.
     """
     keys = {(r["callsign"], r["rx_freq"], r["state"]) for r in rows}
     table, where = UPLOADS[kind]
@@ -481,17 +529,21 @@ def save_upload(conn: sqlite3.Connection, kind: str, rows: list[dict], added_by:
 DAY = 24 * 3600
 
 
-def repeaterbook_limits(conn: sqlite3.Connection, state: str, now: float) -> tuple[float, int, bool]:
-    """Return (paused until, requests in the last 24 hours, whether one of them was for this state)."""
+def repeaterbook_limits(conn: sqlite3.Connection, state: str, now: float, owner=ME) -> tuple[float, int, bool]:
+    """Return (paused until, this account's requests in the last 24 hours, whether one of them was for this state).
+    The limits count per account and token; a pause RepeaterBook asks for holds for everyone (one server)."""
     pause = conn.execute("SELECT until FROM repeaterbook_pause").fetchone()
-    recent = [r[0] for r in conn.execute("SELECT state FROM repeaterbook_requests WHERE requested_at > ?", (now - DAY,))]
+    # requests from before the limits were per account, whose account isn't known, count for everyone
+    recent = [r[0] for r in conn.execute("SELECT state FROM repeaterbook_requests WHERE requested_at > ? "
+                                         "AND (user_id IS ? OR user_id IS NULL)", (now - DAY, _me(owner)))]
     return (pause[0] if pause else 0.0), len(recent), state in recent
 
 
-def log_repeaterbook_request(conn: sqlite3.Connection, state: str, now: float) -> None:
+def log_repeaterbook_request(conn: sqlite3.Connection, state: str, now: float, owner=ME) -> None:
     with conn:
         conn.execute("DELETE FROM repeaterbook_requests WHERE requested_at <= ?", (now - DAY,))
-        conn.execute("INSERT INTO repeaterbook_requests (requested_at, state) VALUES (?, ?)", (now, state))
+        conn.execute("INSERT INTO repeaterbook_requests (requested_at, state, user_id) VALUES (?, ?, ?)",
+                     (now, state, _me(owner)))
 
 
 def forget_repeaterbook_request(conn: sqlite3.Connection, state: str, at: float) -> None:
@@ -535,7 +587,7 @@ def _usernames(conn: sqlite3.Connection) -> dict:
     return dict(conn.execute("SELECT id, username FROM users"))
 
 
-def list_uploads(conn: sqlite3.Connection, now: float | None = None) -> list[dict]:
+def list_uploads(conn: sqlite3.Connection, now: float | None = None, viewer=ME) -> list[dict]:
     """
     Each saved list, with a row for each state and each account that uploaded to it: how many, when it was
     last updated, if that is out of date, and who added it. Rows a site sent have added_by None, and "by"
@@ -543,14 +595,18 @@ def list_uploads(conn: sqlite3.Connection, now: float | None = None) -> list[dic
     """
     names = _usernames(conn)
     out = []
+    me = _me(viewer)
     for kind, (table, where) in UPLOADS.items():
-        count, updated = conn.execute(f"SELECT COUNT(*), MAX(imported_at) FROM {table} WHERE {where}").fetchone()
+        params = (me,) if kind in PRIVATE else ()
+        where += _private_clause(kind)    # RepeaterBook's: only the viewer's own
+        count, updated = conn.execute(f"SELECT COUNT(*), MAX(imported_at) FROM {table} WHERE {where}", params).fetchone()
         if count:
             per_state = []
             part = _area(kind)
             for state, added_by, n, last in conn.execute(
                     f"SELECT {part}, {_owner(kind)}, COUNT(*), MAX(imported_at) FROM {table} WHERE {where} "
-                    f"GROUP BY {part}, {_owner(kind)} ORDER BY {part}, {_owner(kind)} IS NOT NULL, {_owner(kind)}"):
+                    f"GROUP BY {part}, {_owner(kind)} ORDER BY {part}, {_owner(kind)} IS NOT NULL, {_owner(kind)}",
+                    params):
                 if added_by is not None:
                     by = names.get(added_by, "")
                 else:
@@ -587,11 +643,12 @@ def log_download(conn: sqlite3.Connection, user_id: int | None, service: str, st
                      (time.time() if now is None else now, user_id, service, state or "", int(ok), message[:500]))
 
 
-def last_download(conn: sqlite3.Connection, service: str, state: str = "") -> tuple[float, str] | None:
-    """When a download last saved something, and the name of who asked for it."""
+def last_download(conn: sqlite3.Connection, service: str, state: str = "", user=None) -> tuple[float, str] | None:
+    """When a download last saved something, and the name of who asked for it (only this account's, if given)."""
     row = conn.execute("SELECT d.at, COALESCE(u.username, '') FROM downloads d LEFT JOIN users u ON u.id = d.user_id "
-                       "WHERE d.service = ? AND d.state = ? AND d.ok = 1 ORDER BY d.at DESC LIMIT 1",
-                       (service, state or "")).fetchone()
+                       "WHERE d.service = ? AND d.state = ? AND d.ok = 1"
+                       + (" AND d.user_id IS ?" if user is not None else "") + " ORDER BY d.at DESC LIMIT 1",
+                       (service, state or "", *(() if user is None else (user,)))).fetchone()
     return (row[0], row[1]) if row else None
 
 
@@ -769,21 +826,22 @@ def dvref_reflectors(conn: sqlite3.Connection) -> dict[str, list]:
     return json.loads(row[0]) if row else {}
 
 
-def analog_kept(conn: sqlite3.Connection, states: list[str], now: float | None = None) -> dict:
+def analog_kept(conn: sqlite3.Connection, states: list[str], now: float | None = None, owner=ME) -> dict:
     """
     For each state, when its RepeaterBook analog repeaters are deleted (24 hours after they were downloaded), or
     when they were: {"until": {state: time}, "expired": {state: time}}, seconds since 1970. A state never
     downloaded is in neither.
     """
     now = time.time() if now is None else now
+    me = _me(owner)
     until, expired = {}, {}
     for state in dict.fromkeys(states):
-        row = conn.execute("SELECT MIN(strftime('%s', imported_at)) FROM fetched_analog WHERE LOWER(state) = LOWER(?)",
-                           (state,)).fetchone()
+        row = conn.execute("SELECT MIN(strftime('%s', imported_at)) FROM fetched_analog WHERE LOWER(state) = LOWER(?) "
+                           "AND added_by IS ?", (state, me)).fetchone()
         if row and row[0]:
             until[state] = float(row[0]) + DAY
             continue
-        last = last_download(conn, "repeaterbook", state)
+        last = last_download(conn, "repeaterbook", state, user=me)
         if last and last[0] + DAY <= now:  # downloaded, and deleted since; not one that simply had none
             expired[state] = last[0] + DAY
     return {"until": until, "expired": expired}
@@ -812,11 +870,11 @@ def nedecn_in(conn: sqlite3.Connection, state: str) -> list[dict]:
     return [{**dict(r), "talkgroups": json.loads(r["talkgroups"])} for r in rows]
 
 
-def fetched_digital_in(conn: sqlite3.Connection, state: str, mode: str | None = None) -> list[dict]:
-    """RepeaterBook's digital repeaters for a state (deleted 24 hours after they were downloaded)."""
-    rows = conn.execute("SELECT * FROM fetched_digital WHERE LOWER(state) = LOWER(?)"
+def fetched_digital_in(conn: sqlite3.Connection, state: str, mode: str | None = None, owner=ME) -> list[dict]:
+    """RepeaterBook's digital repeaters for a state that this account downloaded (deleted after 24 hours)."""
+    rows = conn.execute("SELECT * FROM fetched_digital WHERE LOWER(state) = LOWER(?) AND added_by IS ?"
                         + (" AND mode = ?" if mode else "") + " ORDER BY city, rx_freq",
-                        (state, mode) if mode else (state,)).fetchall()
+                        (state, _me(owner), mode) if mode else (state, _me(owner))).fetchall()
     return [{**dict(r), "settings": json.loads(r["settings"] or "{}"), "details": _details(r)} for r in rows]
 
 
@@ -899,6 +957,7 @@ def search_analog(
     city: Optional[str] = None,
     min_freq: float = 144.0,
     max_freq: float = 450.0,
+    owner=ME,
 ) -> list[RepeaterRecord]:
     """Return FM repeaters matching state/city, in 2m/70cm bands only."""
     clauses = [
@@ -917,9 +976,13 @@ def search_analog(
         params.append(f"%{city}%")
 
     rows = []
-    for table in ("fetched_analog", "repeaters"):  # newest source first: callers keep the first of duplicates
-        sql = f"SELECT * FROM {table} WHERE {' AND '.join(clauses)} ORDER BY state, city, rx_freq"
-        rows += conn.execute(sql, params).fetchall()
+    me = _me(owner)
+    # newest source first: callers keep the first of duplicates. RepeaterBook's rows only for the account that added
+    # them; other lists in the repeaters table (PDF imports) are everyone's.
+    for table, mine in (("fetched_analog", "added_by IS ?"),
+                        ("repeaters", "(source != 'upload:repeaterbook' OR added_by IS ?)")):
+        sql = f"SELECT * FROM {table} WHERE {' AND '.join(clauses)} AND {mine} ORDER BY state, city, rx_freq"
+        rows += conn.execute(sql, [*params, me]).fetchall()
     return [_row_to_record(r) for r in rows]
 
 

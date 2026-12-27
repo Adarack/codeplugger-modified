@@ -896,8 +896,9 @@
           </div>
           <p class="muted">Create your own token for this app under <a href="https://www.repeaterbook.com/user/api_apps.php">API Apps and Tokens</a>. It starts with <code>rbuapp_</code>.
             Repeaters are every kind RepeaterBook lists: FM, DMR, P25, NXDN, System Fusion, D-STAR and M17, all from one
-            request a state, with their details. Results are deleted after 24 hours. This app makes at most 10 requests in 24 hours, 15 seconds apart, and only one
-            for each state, even if it fails. If RepeaterBook asks for a short pause, the app waits and tries again by itself.
+            request a state, with their details. What you download is yours alone: other accounts on this app don't see it, as
+            RepeaterBook's terms allow no sharing. It is deleted after 24 hours. Each account may make 10 requests in 24 hours,
+            only one for each state, even if it fails; requests from this app are 15 seconds apart. If RepeaterBook asks for a short pause, the app waits and tries again by itself.
             Without a token, upload a RepeaterBook CSV below.</p>
         </div>
 
@@ -981,7 +982,8 @@
         <p class="step-hint" style="margin-left:0">Add CSV files you downloaded: RepeaterBook for analog repeaters, RadioID for DMR.
           On <a href="https://www.repeaterbook.com/repeaters/downloads/rbplus_exporter.php">RepeaterBook's export page</a>, choose
           <strong>CSV</strong> under <strong>Maps and data</strong>.
-          They are kept in this app's own database. Adding a newer file updates the repeaters in it and keeps the rest.</p>
+          They are kept in this app's own database. Adding a newer file updates the repeaters in it and keeps the rest.
+          RepeaterBook files are seen only by the account that added them; RadioID files are shared with everyone.</p>
         <label for="listFiles">Choose CSV files</label>
         <input type="file" id="listFiles" accept=".csv,text/csv" multiple onchange="uploadLists(this)">
         <div id="listMessages" class="mt-1" role="status"></div>

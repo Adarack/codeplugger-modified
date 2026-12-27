@@ -208,10 +208,12 @@ def _when(at: float, now: float) -> str:
 def download_ages(now: float | None = None) -> dict[str, str]:
     """One line for each download box: how old its data is, when it expires, and when it can be downloaded again."""
     now = time.time() if now is None else now
+    uid = users.user_id()
     conn = repeater_db.get_connection()
-    try:
+    try:  # RepeaterBook's downloads are each account's own: only this account's count
         rows = conn.execute("SELECT service, state, MAX(CASE WHEN ok = 1 THEN at END), MAX(at) FROM downloads "
-                            "GROUP BY service, state").fetchall()
+                            "WHERE service != 'repeaterbook' OR user_id IS ? GROUP BY service, state",
+                            (uid,)).fetchall()
     finally:
         conn.close()
     found: dict[str, list[tuple[str, float | None, float]]] = {}
@@ -262,11 +264,15 @@ def _retry_after(value: str, now: float) -> float:
 
 
 def _allow_repeaterbook(state: str) -> float:
-    """Enforce the request limits, and count the request that is about to be made. Returns its time."""
+    """Enforce the request limits, and count the request that is about to be made. Returns its time.
+    The 10 a day and one per state a day count per account (each with its own token: RepeaterBook's approval of this
+    app as a distributed client); the 15 seconds between requests and a pause RepeaterBook asks for are for everyone,
+    as all requests leave from this one server."""
     now = time.time()
+    uid = users.user_id()  # (before the connection: it may open one of its own)
     conn = repeater_db.get_connection()
     try:
-        paused_until, used, repeated = repeater_db.repeaterbook_limits(conn, state, now)
+        paused_until, used, repeated = repeater_db.repeaterbook_limits(conn, state, now, uid)
         if paused_until > now:
             raise FetchError(f"RepeaterBook asked for a pause. Try again in {_wait(paused_until - now)}.",
                              retry_after=paused_until - now)
@@ -274,9 +280,9 @@ def _allow_repeaterbook(state: str) -> float:
             raise Skip("already requested in the last 24 hours. RepeaterBook allows one request per state in 24 hours, "
                        "so nothing was changed.")
         if used >= REPEATERBOOK_DAILY_REQUESTS:
-            raise FetchError(f"the limit of {REPEATERBOOK_DAILY_REQUESTS} RepeaterBook requests in 24 hours is reached. "
-                             "Try again later.")
-        repeater_db.log_repeaterbook_request(conn, state, now)
+            raise FetchError(f"you have reached your limit of {REPEATERBOOK_DAILY_REQUESTS} RepeaterBook requests in "
+                             "24 hours. Try again later.")
+        repeater_db.log_repeaterbook_request(conn, state, now, uid)
     finally:
         conn.close()
     return now
@@ -386,7 +392,7 @@ def fetch_states(service: str, states: list[str], progress=_no_progress) -> list
             continue
         conn = repeater_db.get_connection()
         try:
-            saved = repeater_db.replace_state(conn, kind, state, rows)
+            saved = repeater_db.replace_state(conn, kind, state, rows, uid)
             repeater_db.log_download(conn, uid, service, state, True)
         finally:
             conn.close()
