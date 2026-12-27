@@ -266,7 +266,9 @@ The page runs top to bottom in one column:
 
 Enter keys under "Data downloads" on the page, then press the download button to fill the local database for the states
 you picked. Downloads run only when you press a button. Under each button the page says how old that data is, when
-RepeaterBook's is deleted, and when it can be downloaded again.
+RepeaterBook's is deleted, and when it can be downloaded again. Downloads run one at a time, so you can press several
+buttons in a row: each waits its turn ("Queued (2)"), using the states you had chosen when you pressed it. Press a
+queued button again to take it out of the queue. Each still counts against its site's limits when it runs.
 
 | Site | What you need | What it adds |
 |---|---|---|
