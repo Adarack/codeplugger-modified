@@ -395,6 +395,11 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
                 conn.execute("UPDATE repeaterbook_requests SET user_id = ? WHERE rowid = ?", (who[0] if who else None, rowid))
     # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
     # RadioReference's data (rr_freqs) is kept a day, like RepeaterBook's (RadioReference didn't say longer is allowed)
+    # RadioReference: a frequency's callsign (ham and GMRS repeaters join the repeater lists), and a trunked system's
+    # id and its talkgroups (JSON [[number, name, enc], ...], encrypted ones left out) on its control channels
+    _add_column(conn, "rr_freqs", "callsign")
+    _add_column(conn, "rr_freqs", "sid", "INTEGER")
+    _add_column(conn, "rr_freqs", "talkgroups")
     for table in ("fetched_analog", "fetched_digital", "rr_freqs"):
         old = "imported_at <= datetime('now', '-24 hours')"
         _write_if(conn, table, old, f"DELETE FROM {table} WHERE {old}")
@@ -649,7 +654,7 @@ def gmrs_in(conn: sqlite3.Connection, states: list[str], owner=ME) -> list[dict]
 
 _RR_COLUMNS = ("ctid", "county", "state", "source", "category", "subcategory", "kind", "fid", "rx_freq", "input", "mode",
                "tone", "nac", "ran", "tone_text", "alpha", "descr", "tags", "enc", "color_code", "tg", "slot", "system",
-               "updated", "lat", "lon")
+               "updated", "lat", "lon", "callsign", "sid", "talkgroups")
 
 
 def save_rr(conn: sqlite3.Connection, ctid: int, rows: list[dict], owner=ME) -> int:
@@ -662,7 +667,8 @@ def save_rr(conn: sqlite3.Connection, ctid: int, rows: list[dict], owner=ME) -> 
             f"VALUES (:added_by, {', '.join(':' + c for c in _RR_COLUMNS)})",
             [{**{c: r.get(c) for c in _RR_COLUMNS}, "added_by": owner, "ctid": ctid,
               **{c: r.get(c) or "" for c in ("county", "source", "category", "subcategory", "tone", "nac", "tone_text",
-                                              "alpha", "descr", "tags", "color_code", "tg", "slot", "system", "updated")},
+                                              "alpha", "descr", "tags", "color_code", "tg", "slot", "system", "updated",
+                                              "callsign", "talkgroups")},
               "enc": int(r.get("enc") or 0), "kind": r.get("kind") or "conv"} for r in rows])
         return conn.execute("SELECT COUNT(*) FROM rr_freqs WHERE added_by IS ? AND ctid = ?", (owner, ctid)).fetchone()[0]
 

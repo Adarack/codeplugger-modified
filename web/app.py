@@ -318,6 +318,7 @@ class AnalogRepeaterInfo(BaseModel):
     link: str = ""  # its RepeaterBook page
     custom: bool = False   # one the user added by hand
     rx_tone: str = "None"  # a custom one's receive tone (tone squelch), which the codeplug always uses
+    listed_by: str = ""    # "RadioReference": from the user's own RadioReference download, no other list has it
 
 
 class SearchAnalogRequest(DistanceLimit):
@@ -418,6 +419,8 @@ class ScannerInfo(BaseModel):
     slot: str = ""
     system: str = ""
     updated: str = ""
+    sid: Optional[int] = None   # a trunked system's id
+    tg_count: int = 0           # its talkgroups the radio can hear (encrypted ones left out)
     distance_miles: Optional[float] = None
 
 
@@ -441,6 +444,7 @@ class ScannerInput(BaseModel):
     tg: str = Field(default="", max_length=10)
     slot: str = Field(default="", max_length=4)
     system: str = Field(default="", max_length=60)
+    sid: Optional[int] = Field(default=None, ge=1)
 
 
 class GenerateRequest(BaseModel):
@@ -1046,8 +1050,12 @@ def search_digital(req: SearchAnalogRequest):
                           "where": (r["mode"], r["callsign"].upper(), round(r["rx_freq"], 3), r["state"].lower()),
                           "town": r["city"].strip().lower(), "custom_name": r["name"]})
         for st in states:
+            rr = [{"mode": r["mode"], "callsign": r["callsign"], "city": r["town"], "state": r["state"],
+                   "rx_freq": r["rx_freq"], "tx_freq": r["tx_freq"], "lat": r["lat"], "lon": r["lon"], "details": {},
+                   "settings": {"nac": r["nac"]} if r["mode"] == "P25" else {"ran": r["ran"]}}
+                  for r in _rr_repeaters([st], "ham") if r["mode"] in ("P25", "NXDN")]
             for source, rows in (("RepeaterBook", repeater_db.fetched_digital_in(conn, st)),
-                                 ("RadioID", repeater_db.radioid_digital_in(conn, st))):
+                                 ("RadioID", repeater_db.radioid_digital_in(conn, st)), ("RadioReference", rr)):
                 rows = [{**r, "where": (r["mode"], r["callsign"].upper(), round(r["rx_freq"], 3), r["state"].lower()),
                          "town": (r["city"] or "").strip().lower()} for r in rows if r["mode"] != "DMR"]  # DMR: own list
                 same_row, kept = set(), []   # a list can name one repeater twice (RadioID under two IDs): once is enough
@@ -1108,7 +1116,7 @@ def search_analog(req: SearchAnalogRequest):
     distance_of = _distances(req)
 
     def _add(city: str, state: str, callsign: str, rx: float, tx: float, ctcss: str, region: str,
-             from_repeaterbook: bool, lat=None, lon=None, details=None, custom=None):
+             from_repeaterbook: bool, lat=None, lon=None, details=None, custom=None, listed_by=""):
         # Deduplicate by callsign, frequency and town (catches the same repeater saved twice).
         # Fall back to freq+state when callsign is unknown, so same-frequency
         # repeaters in different states are NOT collapsed into one.
@@ -1126,7 +1134,7 @@ def search_analog(req: SearchAnalogRequest):
                     "callsign": callsign, "rx": rx, "tx": tx,
                     "ctcss": ctcss or "None", "region": region,
                     "from_repeaterbook": from_repeaterbook, "where": places.coordinates(lat, lon),
-                    "details": details or {}, "custom": custom})
+                    "details": details or {}, "custom": custom, "listed_by": listed_by})
 
     # --- Your own FM repeaters first: a listed one with the same callsign and output in that state is left out ---
     unique_states = list(dict.fromkeys(loc.state for loc in req.locations))
@@ -1148,6 +1156,13 @@ def search_analog(req: SearchAnalogRequest):
                      r.ctcss_encode or "None", r.city or st,
                      r.source in repeater_db.REPEATERBOOK_SOURCES, r.lat, r.lon, r.details)
         conn.close()
+        # --- RadioReference's ham repeaters (your own downloads), when no list above has them ---
+        for st in unique_states:
+            listed = [(e["rx"], e["callsign"], e["ctcss"]) for e in raw if e["state"].lower() == st.lower()]
+            for r in _rr_repeaters([st], "ham"):
+                if r["mode"] in ("FM", "FMN") and not _same_listed(r["rx_freq"], r["callsign"], r["tone"], listed):
+                    _add(r["town"], r["state"], r["callsign"], r["rx_freq"], r["tx_freq"], r["tone"] or "None",
+                         r["county"], False, r["lat"], r["lon"], listed_by="RadioReference")
     except sqlite3.Error as e:
         print(f"[search-analog] DB error: {e}")
         raise HTTPException(status_code=500, detail=f"The saved repeater list couldn't be read ({e}). "
@@ -1172,7 +1187,7 @@ def search_analog(req: SearchAnalogRequest):
             from_repeaterbook=e["from_repeaterbook"],
             also_dmr=bool(e["callsign"]) and _mode_key(e["callsign"], e["rx"]) in dmr_keys,
             distance_miles=e["distance"], same_channel=same["others"].get(i, []),
-            details=details, link=user_lists.repeaterbook_link(details.model_dump()),
+            details=details, link=user_lists.repeaterbook_link(details.model_dump()), listed_by=e["listed_by"],
         ))
 
     # RepeaterBook's repeaters are deleted 24 hours after they were downloaded: say when, and which states are gone
@@ -1342,9 +1357,25 @@ def search_gmrs(req: SearchAnalogRequest):
             rx_freq=r["rx_freq"], tx_freq=r["tx_freq"], rx_tone=r["rx_tone"], tx_tone=r["tx_tone"],
             rx_tone_text=r["rx_tone_text"], tx_tone_text=r["tx_tone_text"], status=r["status"], access=r["access"],
             updated=r["updated"], notes=r["notes"], link=mygmrs.link(r["mygmrs_id"]), distance_miles=distance))
+    for st in states:   # RadioReference's GMRS repeaters (your own downloads) no list above has
+        listed = [(g.rx_freq, "", g.tx_tone) for g in out if g.state.lower() == st.lower()]
+        for r in _rr_repeaters([st], "gmrs"):
+            if _same_listed(r["rx_freq"], "", r["tone"], listed):
+                continue
+            listed.append((r["rx_freq"], "", r["tone"] or "None"))
+            distance = distance_of("", r["state"], r["lat"], r["lon"]) if distance_of else None
+            if _too_far(distance, req):
+                continue
+            out.append(GmrsInfo(
+                key=f"rr:{r['ctid']}:{r['fid'] or ''}:{r['rx_freq']:.4f}", name=r["alpha"] or r["descr"] or r["town"],
+                state=r["state"], rx_freq=r["rx_freq"], tx_freq=round(r["tx_freq"], 4), rx_tone="None",
+                tx_tone=r["tone"] or "None", tx_tone_text=r["tone_text"], access="RadioReference",
+                updated=r["updated"], notes=r["descr"][:200], distance_miles=distance))
     if distance_of:
         out.sort(key=lambda g: (g.distance_miles is None, g.distance_miles or 0, g.state, g.name))
-    missing = [s for s in states if not any(r["state"].lower() == s.lower() for r in rows + mine)]
+    rr_states = {r.state.lower() for r in out if r.access == "RadioReference"}
+    missing = [s for s in states if not any(r["state"].lower() == s.lower() for r in rows + mine)
+               and s.lower() not in rr_states]
     return {"repeaters": out, "missing_states": missing}
 
 
@@ -1374,6 +1405,46 @@ def radioreference_counties(req: RRLogin):
     return {"counties": found, "tags": tags}
 
 
+def _rr_repeaters(states: list[str], kind: str) -> list[dict]:
+    """The account's own RadioReference downloads' ham ("ham") or GMRS ("gmrs") repeaters in these states, each with a
+    town: its list's name when that is a place (RadioReference files most under the town), else the county."""
+    conn = repeater_db.get_connection()
+    try:
+        rows = repeater_db.rr_in(conn, states)
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        if radioreference.repeater_kind(r) != kind:
+            continue
+        place = r["subcategory"] if not re.search(r"amateur|\bham\b|repeater|gmrs|ares|races|skywarn|club|county|statewide",
+                                                  r["subcategory"] or "", re.I) else ""
+        out.append({**r, "town": (place or r["county"] or "").strip()[:40],
+                    "tx_freq": r["input"] or (r["rx_freq"] + 5 if kind == "gmrs" else r["rx_freq"])})
+    return out
+
+
+def _same_listed(rx: float, callsign: str, tone: str, others) -> bool:
+    """A RadioReference repeater another list already has: the same output and, when both have one, callsign;
+    else the same tone."""
+    for o_rx, o_call, o_tone in others:
+        if abs(o_rx - rx) < 0.0006:
+            if callsign and o_call:
+                if callsign.upper() == o_call.upper():
+                    return True
+            elif (tone or "None") == (o_tone or "None"):
+                return True
+    return False
+
+
+def _rr_talkgroups(row: dict) -> list:
+    try:
+        tgs = json.loads(row.get("talkgroups") or "[]")
+    except ValueError:
+        return []
+    return [t for t in tgs if isinstance(t, list) and len(t) == 3 and isinstance(t[0], int)]
+
+
 @app.post("/api/search-scanner")
 def search_scanner(req: SearchAnalogRequest):
     """Your RadioReference frequencies in the chosen states: nearest first when your location is known."""
@@ -1386,11 +1457,13 @@ def search_scanner(req: SearchAnalogRequest):
         conn.close()
     out = []
     for r in rows:
+        if radioreference.repeater_kind(r):
+            continue   # a ham or GMRS repeater: in the repeater lists instead
         distance = distance_of("", r["state"], r["lat"], r["lon"]) if distance_of else None
         if _too_far(distance, req):
             continue
         key = f"{r['ctid']}|{r['kind']}|{r['fid'] or ''}|{r['rx_freq']:.5f}|{r['alpha']}"
-        out.append(ScannerInfo(key=key, distance_miles=distance,
+        out.append(ScannerInfo(key=key, distance_miles=distance, tg_count=len(_rr_talkgroups(r)),
                                **{k: r[k] for k in ScannerInfo.model_fields if k in r and k not in ("key", "distance_miles")}))
     if distance_of:
         out.sort(key=lambda f: (f.distance_miles is None, f.distance_miles or 0))
@@ -1829,6 +1902,27 @@ def _add_scanner(codeplug, req: "GenerateRequest") -> None:
     if left:
         codeplug.notes.append("RadioReference: left out, because this firmware can't receive them (WaveX can): "
                               + ", ".join(f"{n} {k}" for k, n in left.items()) + ".")
+    sids = list(dict.fromkeys(f.sid for f in req.selected_scanner if f.kind == "trunk" and f.sid))
+    if wavex and sids:   # each trunked system's talkgroups (encrypted ones were left out at download): names for WaveX
+        conn = repeater_db.get_connection()
+        try:
+            marks = ",".join("?" * len(sids))
+            rows = conn.execute(f"SELECT sid, category, mode, talkgroups FROM rr_freqs WHERE added_by IS ? AND kind = 'trunk' "
+                                f"AND sid IN ({marks}) ORDER BY id", (users.user_id(), *sids)).fetchall()
+        finally:
+            conn.close()
+        done = set()
+        for r in rows:
+            if r["sid"] in done:
+                continue
+            done.add(r["sid"])
+            kind, top = ("P25", 65535) if r["mode"] == "P25" else ("DMR", 16777215)
+            tgs = [t for t in _rr_talkgroups(dict(r)) if 1 <= t[0] <= top]
+            codeplug.tg_names += [{"type": kind, "number": t[0], "name": t[1]} for t in tgs]
+            if tgs:
+                codeplug.notes.append(f"{r['category']}: {len(tgs)} {kind} talk group names from RadioReference"
+                                      + (f" ({sum(t[2] for t in tgs)} partly encrypted)" if any(t[2] for t in tgs) else "")
+                                      + "; fully encrypted ones were left out.")
     if wavex and any(f.kind == "trunk" for f in req.selected_scanner):
         codeplug.notes.append("Trunked systems: the TRS zones hold each site's control channels. On the radio, tune "
                               "one and turn trunking on (P25: the P25 trunking app; DMR Tier III: Settings > DMR & "
@@ -2026,7 +2120,21 @@ def _repeaters_in(state: str) -> list[Repeater]:
         conn.close()
     # your own repeaters replace a listed one with the same callsign and output
     yours = {_mode_key(r.callsign, r.rx_freq) for r in mine}
-    return mine + [r for r in saved if _mode_key(r.callsign, r.rx_freq) not in yours]
+    out = mine + [r for r in saved if _mode_key(r.callsign, r.rx_freq) not in yours]
+    # RadioReference's ham DMR repeaters (your own downloads) that no list above has, by callsign and output
+    have = {_mode_key(r.callsign, r.rx_freq) for r in out}
+    for r in _rr_repeaters([state], "ham"):
+        if r["mode"] != "DMR" or not r["callsign"] or _mode_key(r["callsign"], r["rx_freq"]) in have:
+            continue
+        have.add(_mode_key(r["callsign"], r["rx_freq"]))
+        tg = int(r["tg"]) if str(r["tg"]).isdigit() and 1 <= int(r["tg"]) <= 16776415 else 0
+        cc = int(r["color_code"]) if str(r["color_code"]).isdigit() and int(r["color_code"]) <= 15 else 1
+        out.append(Repeater(
+            callsign=r["callsign"], city=r["town"], state=r["state"], country="United States", rx_freq=r["rx_freq"],
+            offset=round(r["tx_freq"] - r["rx_freq"], 5), color_code=cc, network="", status="on-air",
+            talkgroups=[Talkgroup(id=tg, timeslot=2 if str(r["slot"]) == "2" else 1)] if tg else [],
+            lat=r["lat"], lon=r["lon"], listed_by="RadioReference", tg_source="RadioReference" if tg else ""))
+    return out
 
 
 def _with_repeaterbook(saved: list[Repeater], listed: list[dict]) -> list[Repeater]:
