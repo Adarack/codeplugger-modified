@@ -267,3 +267,51 @@ def test_radiofoundry_channels_are_receive_only(rr, two_accounts):
     block = yaml_text.split("name: \"SFD Disp\"", 1)[1].split("  - ", 1)[0]
     assert "rxOnly: true" in block and "bandwidth: Wide" in block
     assert "SFD P25" not in yaml_text                     # P25 from RadioReference: WaveX only
+
+
+class _Stub:
+    """A Session answering from a dict of method -> Python value, counting calls."""
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def call(self, method, **params):
+        self.calls.append((method, params))
+        value = self.answers[method]
+        return value(params) if callable(value) else value
+
+
+def test_items_without_an_array_type_are_a_list():
+    import xml.etree.ElementTree as ET
+    el = ET.fromstring('<tags><item><tagId>3</tagId><tagDescr>Law Dispatch</tagDescr></item></tags>')
+    assert radioreference._value(el) == [{"tagId": "3", "tagDescr": "Law Dispatch"}]
+
+
+def test_tags_given_by_number_are_named_with_one_lookup():
+    s = _Stub({"getTag": [{"tagId": 3, "tagDescr": "Law Dispatch"}, {"tagId": 8, "tagDescr": "Fire-Tac"}]})
+    cache = {}
+    assert radioreference._tag_text(s, [{"tagId": 3, "tagDescr": ""}, {"tagId": 8}], cache) == "Law Dispatch, Fire-Tac"
+    assert radioreference._tag_text(s, {"tagId": 8, "tagDescr": ""}, cache) == "Fire-Tac"     # one tag on its own
+    assert radioreference._tag_text(s, {"item": {"tagId": 3, "tagDescr": "Law Dispatch"}}, cache) == "Law Dispatch"
+    assert [m for m, _ in s.calls] == ["getTag"]
+
+
+def test_a_refused_tag_lookup_leaves_the_tags_out():
+    class Refuses(_Stub):
+        def call(self, method, **params):
+            raise radioreference.RRError("no")
+    assert radioreference._tag_text(Refuses({}), [{"tagId": 3}], {}) == ""
+
+
+def test_statewide_reads_the_states_own_agencies():
+    agency = {"agencyName": "State Police", "cats": [{"cName": "State Police", "subcats": [{"scid": 90, "scName": "Troop B"}]}]}
+    s = _Stub({
+        "getCountyInfo": {"countyName": "Statewide", "cats": [], "agencyList": [], "trsList": []},
+        "getCountryInfo": {"stateList": [{"stid": 25, "stateName": "Massachusetts"}]},
+        "getStateInfo": {"agencyList": [{"aid": 5, "aName": "State Police"}], "trsList": []},
+        "getAgencyInfo": agency,
+        "getSubcatFreqs": [{"fid": 1, "out": 155.73, "mode": "FMN", "tone": "", "alpha": "MSP B",
+                            "tags": [{"tagId": 3, "tagDescr": "Law Dispatch"}]}],
+    })
+    rows = radioreference.county_rows(s, {"ctid": 999, "name": "Statewide", "state": "Massachusetts"},
+                                      agencies=False, trunked=False)
+    assert [(r["source"], r["alpha"], r["tags"]) for r in rows] == [("State Police", "MSP B", "Law Dispatch")]
