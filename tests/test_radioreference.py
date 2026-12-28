@@ -351,3 +351,26 @@ def test_tags_are_asked_tag_by_tag_when_that_takes_fewer_requests():
     rows = radioreference.county_rows(s, HAMPDEN, agencies=True, trunked=False, tags=[1])
     assert [m for m, _ in s.calls] == ["getCountyInfo", "getCountyFreqsByTag", "getAgencyInfo", "getSubcatFreqs"]
     assert [(r["alpha"], r["subcategory"], r["lat"]) for r in rows] == [("SFD Disp", "Sub 12", 42.12), ("ARFF", "Ops", None)]
+
+
+
+def test_agency_frequencies_in_the_countys_tag_answer_are_named_by_their_agency():
+    subcats = [{"scid": n, "scName": f"Sub {n}"} for n in (11, 12, 13)]
+    s = _Stub({
+        "getCountyInfo": {"countyName": "Worcester", "lat": 42.3, "lon": -71.8,
+                          "cats": [{"cName": "Worcester", "subcats": subcats}],
+                          "agencyList": [{"aid": 9, "aName": "Private Ambulance Service"}]},
+        "getCountyFreqsByTag": [{"fid": 1, "out": 155.34, "mode": "FMN", "alpha": "MedstarWorc", "scid": 77,
+                                 "tags": [{"tagId": 5, "tagDescr": "EMS Dispatch"}]},
+                                {"fid": 2, "out": 155.40, "mode": "FMN", "alpha": "Nowhere", "scid": 99,
+                                 "tags": [{"tagId": 5, "tagDescr": "EMS Dispatch"}]}],
+        "getAgencyInfo": {"agencyName": "Private Ambulance Service", "lat": 42.27, "lon": -71.79,
+                          "cats": [{"cName": "Medstar", "subcats": [{"scid": 77, "scName": "Worcester Ops"}]}]},
+        "getSubcatFreqs": [],
+    })
+    rows = radioreference.county_rows(s, {"ctid": 1, "name": "Worcester", "state": "Massachusetts"},
+                                      agencies=True, trunked=False, tags=[5])
+    got = {r["alpha"]: (r["source"], r["category"], r["subcategory"], r["lat"]) for r in rows}
+    assert got == {"MedstarWorc": ("Private Ambulance Service", "Medstar", "Worcester Ops", 42.27),
+                   "Nowhere": ("Worcester", "", "", 42.3)}
+    assert all("_scid" not in r for r in rows)

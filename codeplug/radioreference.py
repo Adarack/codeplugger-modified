@@ -337,8 +337,10 @@ def _by_tags(s: Session, method: str, id_name: str, id_value: int, tags: list[in
     for tag in tags:
         step(f"{where['source']}: {names.get(str(tag)) or f'tag {tag}'}")
         for f in s.call(method, **{id_name: id_value, "tag": tag}) or []:
-            if isinstance(f, dict) and (row := _freq_row(s, f, places.get(f.get("scid")) or
-                                                         {**where, "category": "", "subcategory": ""}, cache)):
+            here = places.get(f.get("scid")) if isinstance(f, dict) else None
+            if isinstance(f, dict) and (row := _freq_row(s, f, here or {**where, "category": "", "subcategory": ""}, cache)):
+                if not here and f.get("scid"):
+                    row["_scid"] = f["scid"]   # listed elsewhere (an agency's list): named once its details are read
                 rows.append(row)
     return rows
 
@@ -409,6 +411,7 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
         state = (s.call("getStateInfo", stid=stid) or {}) if stid else {}
         agency_list = list(agency_list) + list(state.get("agencyList") or [])
         trs_list = list(trs_list) + list(state.get("trsList") or [])
+    agency_places = {}
     if agencies or statewide:
         for agency in agency_list:
             if not isinstance(agency, dict) or not agency.get("aid"):
@@ -416,6 +419,7 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
             a = s.call("getAgencyInfo", aid=agency["aid"]) or {}
             aw = {**where, "source": str(a.get("agencyName") or agency.get("aName") or "").strip()[:60],
                   "lat": _number(a.get("lat")) or where["lat"], "lon": _number(a.get("lon")) or where["lon"]}
+            agency_places.update(_subcats(a.get("cats"), aw))
             if tags and _count_subcats(a.get("cats")) > len(tags):
                 rows += _by_tags(s, "getAgencyFreqsByTag", "aid", agency["aid"], tags, _subcats(a.get("cats"), aw),
                                  aw, cache, progress)
@@ -426,6 +430,12 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
             if isinstance(system, dict) and system.get("sid"):
                 progress(f"{name}: {system.get('sName') or 'trunked system'}")
                 rows += _trunk_rows(s, system, county["ctid"], where, cache)
+    for r in rows:   # the county's by-tag answer also has some agencies' frequencies: name them by their agency
+        scid = r.pop("_scid", None)
+        if scid in agency_places:
+            p = agency_places[scid]
+            r.update(source=p["source"], category=p["category"], subcategory=p["subcategory"],
+                     lat=p["lat"] if p["lat"] is not None else r["lat"], lon=p["lon"] if p["lon"] is not None else r["lon"])
     seen, out = set(), []
     for r in rows:   # one frequency listed twice (a county and an agency): once
         k = (r["kind"], round(r["rx_freq"], 5), r["mode"], r["tone"], r["nac"], r["alpha"].lower())
