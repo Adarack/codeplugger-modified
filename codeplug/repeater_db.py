@@ -337,9 +337,21 @@ def _add_column(conn: sqlite3.Connection, table: str, column: str, kind: str = "
                 raise
 
 
+# How long a request waits for another one's write (a contacts download writes tens of thousands of rows) before
+# giving up with "database is locked". SQLite's own default is 5 seconds.
+BUSY_SECONDS = 30.0
+
+
+def _write_if(conn: sqlite3.Connection, table: str, where: str, write: str) -> None:
+    """Run `write` only when a row of `table` matches `where`: even a write that changes nothing waits for the
+    database's one write lock, and this runs for every request."""
+    if conn.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1").fetchone():
+        conn.execute(write)
+
+
 def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=BUSY_SECONDS)
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
     _add_column(conn, "uploaded_dmr", "network")
@@ -359,7 +371,8 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     # RepeaterBook's details for each repeater, as JSON (receive tone, use, landmark, emergency flags, nodes, notes ...)
     for table in ("fetched_analog", "fetched_digital"):
         _add_column(conn, table, "details", "TEXT DEFAULT '{}'")
-    conn.execute("UPDATE contacts SET area = COALESCE(state, '') WHERE area = '' OR area IS NULL")
+    _write_if(conn, "contacts", "area = '' OR area IS NULL",
+              "UPDATE contacts SET area = COALESCE(state, '') WHERE area = '' OR area IS NULL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_contacts_area ON contacts(area)")
     for table in ("uploaded_dmr", "fetched_analog"):  # a repeater's own coordinates, when its list has them
         _add_column(conn, table, "lat", "REAL")
@@ -381,10 +394,10 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
                                    "ORDER BY ABS(at - ?) LIMIT 1", (state, at)).fetchone()
                 conn.execute("UPDATE repeaterbook_requests SET user_id = ? WHERE rowid = ?", (who[0] if who else None, rowid))
     # RepeaterBook's agreement with this app allows at most 24 hours. Do not make this longer.
-    conn.execute("DELETE FROM fetched_analog WHERE imported_at <= datetime('now', '-24 hours')")
-    conn.execute("DELETE FROM fetched_digital WHERE imported_at <= datetime('now', '-24 hours')")
-    # RadioReference's data: kept a day, like RepeaterBook's (RadioReference didn't say longer is allowed)
-    conn.execute("DELETE FROM rr_freqs WHERE imported_at <= datetime('now', '-24 hours')")
+    # RadioReference's data (rr_freqs) is kept a day, like RepeaterBook's (RadioReference didn't say longer is allowed)
+    for table in ("fetched_analog", "fetched_digital", "rr_freqs"):
+        old = "imported_at <= datetime('now', '-24 hours')"
+        _write_if(conn, table, old, f"DELETE FROM {table} WHERE {old}")
     conn.commit()
     # DVRef's talkgroups sit in {"data": {"network": {"talkgroups": ...}}}, which the first reader missed: read the
     # answers already saved again, once, so they need not be asked for again.
@@ -862,6 +875,8 @@ def last_attempt(conn: sqlite3.Connection, service: str) -> float:
 
 def run_once(conn: sqlite3.Connection, name: str) -> bool:
     """True the first time it is asked about this name, so an upgrade step runs only once."""
+    if conn.execute("SELECT 1 FROM migrations WHERE name = ?", (name,)).fetchone():
+        return False     # already run: no write (every request asks)
     with conn:
         return conn.execute("INSERT OR IGNORE INTO migrations VALUES (?)", (name,)).rowcount == 1
 
