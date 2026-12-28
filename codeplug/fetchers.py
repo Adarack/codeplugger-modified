@@ -721,10 +721,15 @@ def fetch_radioreference(counties: list[dict], username: str, password: str, age
             conn.close()
         kinds = {}
         for r in rows:
-            k = "trunked control channels" if r["kind"] == "trunk" else r["mode"].replace("FMN", "FM")
+            k = ("trunked control channels" if r["kind"] == "trunk" else
+                 {"ham": "ham repeaters", "gmrs": "GMRS repeaters"}.get(radioreference.repeater_kind(r))
+                 or r["mode"].replace("FMN", "FM"))
             kinds[k] = kinds.get(k, 0) + 1
+        left_out = session.__dict__.get("_cache", {}).pop("left_out", [])
         out.append({"text": f"{label}: {saved} frequenc{'y' if saved == 1 else 'ies'} saved from RadioReference"
-                            + (f" ({', '.join(f'{n} {k}' for k, n in kinds.items())})" if kinds else "")
+                            + (f" ({', '.join(f'{n} {k[:-1] if n == 1 and k.endswith(chr(115)) else k}' for k, n in kinds.items())})"
+                               if kinds else "")
+                            + (f". Trunked systems left out: {'; '.join(left_out)}" if left_out else "")
                             + ". Only you see them; they're deleted after 24 hours.", "error": False})
     progress(total, total, f"Done: {session.requests} requests to RadioReference")
     return out

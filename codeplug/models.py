@@ -113,6 +113,9 @@ class Codeplug:
     repeater_details: list[str] = field(default_factory=list)
     # The GMRS repeaters from the user's myGMRS exports: README lines, with the listening-only warning
     gmrs_details: list[str] = field(default_factory=list)
+    # Talkgroup names for WaveX beyond the DMR contacts: {"type": "P25" | "DMR" | "NXDN", "number", "name"}
+    # (a RadioReference trunked system's talkgroups)
+    tg_names: list[dict] = field(default_factory=list)
 
     def details_section(self) -> str:
         """The README's REPEATER DETAILS and GMRS sections ("" when there are none)."""

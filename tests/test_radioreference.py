@@ -46,7 +46,7 @@ def answer(method, body):
 
 
 def freq(fid, out, mode, tone="", alpha="", tag="Fire Dispatch", enc=0, **more):
-    return item("freq", fid=fid, out=out, **{"in": 0.0}, callsign="", descr=f"{alpha} desc", alpha=alpha, tone=tone,
+    return item("freq", fid=fid, out=out, **{"in": more.get("inp", 0.0)}, callsign=more.get("call", ""), descr=f"{alpha} desc", alpha=alpha, tone=tone,
                 colorCode=more.get("cc", ""), tg=more.get("tg", ""), slot=more.get("slot", ""), mode=mode, enc=enc,
                 tags=[item("tag", tagId=TAG_IDS.get(tag, 9), tagDescr=tag)], scid=11, lastUpdated="2026-01-02T00:00:00")
 
@@ -67,7 +67,8 @@ ANSWERS = {
                                                                               lat=42.1, lon=-72.59)])])
         + _xml("agencyList", [item("Agency", aid=77, aName="Westover ARB", aType=3)])
         + _xml("trsList", [item("TrsListDef", sid=500, sName="Mass Fire P25", sType=8, sFlavor=1, sVoice=1),
-                           item("TrsListDef", sid=501, sName="Old Moto", sType=1, sFlavor=1, sVoice=1)])
+                           item("TrsListDef", sid=501, sName="Old Moto", sType=1, sFlavor=1, sVoice=1),
+                           item("TrsListDef", sid=502, sName="Feds Secure", sType=8, sFlavor=1, sVoice=1)])
         + "</return>",
     "getSubcatFreqs": '<return xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="tns:freq[6]">'
         + freq(1, 154.43, "FM", "100.0 PL", "SFD Disp")
@@ -91,6 +92,14 @@ ANSWERS = {
 }
 ANSWERS["getTag"] = ('<return xsi:type="SOAP-ENC:Array">' + "".join(item("tag", tagId=i, tagDescr=n) for n, i in TAG_IDS.items())
                      + "</return>")
+def talkgroup(dec, alpha, enc=0, tag="Fire Dispatch"):
+    return item("Talkgroup", tgId=dec, tgDec=dec, tgAlpha=alpha, tgDescr=f"{alpha} descr", tgMode="D", enc=enc,
+                tags=[item("tag", tagId=TAG_IDS.get(tag, 9), tagDescr=tag)])
+
+
+TALKGROUPS = {500: [talkgroup(1201, "Fire Disp"), talkgroup(1202, "Fire Tac 2", tag="Fire-Tac"),
+                    talkgroup(1299, "Arson", enc=2)],
+              502: [talkgroup(7001, "Feds 1", enc=2), talkgroup(7002, "Feds 2", enc=2)]}
 AGENCY_FREQS = '<return xsi:type="SOAP-ENC:Array">' + freq(20, 124.6, "AM", "", "BAF Tower", tag="Aircraft") + "</return>"
 
 
@@ -110,6 +119,9 @@ def rr(monkeypatch):
             text = ('<?xml version="1.0"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">'
                     '<SOAP-ENV:Body><SOAP-ENV:Fault><faultcode>AUTH</faultcode><faultstring>Invalid username or '
                     'password</faultstring></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>')
+        elif method == "getTrsTalkgroups":
+            sid = int(body.split('<sid xsi:type="xsd:int">')[1].split("<")[0])
+            text = answer(method, '<return xsi:type="SOAP-ENC:Array">' + "".join(TALKGROUPS.get(sid, [])) + "</return>")
         elif method == "getSubcatFreqs" and "<scid xsi:type=\"xsd:int\">12<" in body:
             text = answer(method, AGENCY_FREQS)
         else:
@@ -219,7 +231,7 @@ def test_download_keeps_what_the_radio_can_receive_privately_and_never_the_passw
 
 def scanner_rows():
     keep = ("county", "state", "source", "category", "subcategory", "kind", "rx_freq", "mode", "tone", "nac", "ran",
-            "alpha", "descr", "tags", "color_code", "tg", "slot", "system")
+            "alpha", "descr", "tags", "color_code", "tg", "slot", "system", "sid")
     return [{k: f[k] for k in keep} for f in search()["frequencies"]]
 
 
@@ -374,3 +386,66 @@ def test_agency_frequencies_in_the_countys_tag_answer_are_named_by_their_agency(
     assert got == {"MedstarWorc": ("Private Ambulance Service", "Medstar", "Worcester Ops", 42.27),
                    "Nowhere": ("Worcester", "", "", 42.3)}
     assert all("_scid" not in r for r in rows)
+
+
+
+def test_trunked_systems_bring_their_talkgroups_and_fully_encrypted_ones_are_left_out(rr, two_accounts):
+    r = download(rr_trunked=True)
+    text = r.json()["messages"][0]["text"]
+    assert "Trunked systems left out: Feds Secure (every talkgroup is encrypted)" in text
+    found = search()["frequencies"]
+    trunk = [f for f in found if f["kind"] == "trunk"]
+    assert trunk and {f["category"] for f in trunk} == {"Mass Fire P25"} and all(f["tg_count"] == 2 for f in trunk)
+    assert all(f["sid"] == 500 for f in trunk)
+    assert not any(m == "getTrsSites" and "<sid xsi:type=\"xsd:int\">502<" in b for m, b in rr)   # no more requests
+
+    g = generate(scanner_rows(), scanner_listen_only=True, firmware="wavex", wavex_project=project())
+    assert g.status_code == 200, g.text
+    proj = json.loads(zipfile.ZipFile(io.BytesIO(g.content)).read("wavex_project.json"))
+    p25 = {t["number"]: t["name"] for t in proj["talkgroupNames"] if t["type"] == "P25"}
+    assert p25[1201] == "Fire Disp" and p25[1202] == "Fire Tac 2" and 1299 not in p25      # Arson: encrypted
+
+
+def test_picked_tags_also_pick_a_systems_talkgroups(rr, two_accounts):
+    download(rr_trunked=True, rr_tags=[2], rr_agencies=False)
+    conn = repeater_db.get_connection()
+    tgs = {row[0] for row in conn.execute("SELECT talkgroups FROM rr_freqs WHERE kind = 'trunk'")}
+    conn.close()
+    assert tgs == {'[[1202,"Fire Tac 2",0]]'}
+
+
+HAM_FREQS = (freq(30, 146.94, "FM", "100.0 PL", "W1ABC Rptr", tag="Ham", inp=146.34, call="W1ABC")
+             + freq(31, 442.05, "DMR", "", "W1XYZ DMR", tag="Ham", inp=447.05, call="W1XYZ", cc="1", tg="3125", slot="2")
+             + freq(32, 147.06, "P25", "293 NAC", "W1P25", tag="Ham", inp=147.66, call="W1PQR")
+             + freq(33, 462.675, "FMN", "141.3 PL", "Hampden GMRS", tag="Business", inp=467.675)
+             + freq(34, 146.52, "FM", "", "Calling", tag="Ham"))      # simplex: stays a scanner frequency
+
+
+def test_ham_and_gmrs_repeaters_join_the_repeater_lists(rr, two_accounts, monkeypatch):
+    base = ANSWERS["getSubcatFreqs"]
+    monkeypatch.setitem(ANSWERS, "getSubcatFreqs", base[:-len("</return>")] + HAM_FREQS + "</return>")
+    text = download().json()["messages"][0]["text"]
+    assert "1 GMRS repeater," in text and "3 ham repeaters" in text
+    where = {"locations": [{"city": "", "state": "Massachusetts"}]}
+    analog = [a for a in client.post("/api/search-analog", json=where).json()["repeaters"] if a["listed_by"] == "RadioReference"]
+    assert [(a["callsign"], a["rx_freq"], a["tx_freq"], a["ctcss_encode"], a["county_name"]) for a in analog] == \
+        [("W1ABC", 146.94, 146.34, "100.0", "Hampden")]
+    dmr = [d for d in client.post("/api/search-repeaters", json=where).json()["repeaters"] if d["callsign"] == "W1XYZ"]
+    assert len(dmr) == 1 and dmr[0]["listed_by"] == "RadioReference" and dmr[0]["color_code"] == 1 and dmr[0]["selected"]
+    other = client.post("/api/search-digital", json=where).json()["repeaters"]
+    assert [(o["mode"], o["callsign"], o["settings"].get("nac"), o["listed_by"]) for o in other] == \
+        [("P25", "W1PQR", "293", ["RadioReference"])]
+    gmrs = client.post("/api/search-gmrs", json=where).json()
+    assert [(g["rx_freq"], g["tx_freq"], g["tx_tone"]) for g in gmrs["repeaters"] if g["access"] == "RadioReference"] == \
+        [(462.675, 467.675, "141.3")] and gmrs["missing_states"] == []
+    g = generate([], selected_repeaters=[dmr[0]["key"]])
+    assert g.status_code == 200, g.text
+    channels = zipfile.ZipFile(io.BytesIO(g.content)).read("channels.csv").decode()
+    assert "442.05" in channels and "447.05" in channels
+    scanner = {f["alpha"] for f in search()["frequencies"]}
+    assert "Calling" in scanner and not scanner & {"W1ABC Rptr", "W1XYZ DMR", "W1P25", "Hampden GMRS"}
+
+    # someone else sees none of it
+    two_accounts[0](two_accounts[2])
+    assert not [a for a in client.post("/api/search-analog", json=where).json()["repeaters"] if a["listed_by"]]
+    assert not [g for g in client.post("/api/search-gmrs", json=where).json()["repeaters"] if g["access"] == "RadioReference"]

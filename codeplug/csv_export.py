@@ -909,6 +909,11 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
     # Talk group names: this codeplug's, then the project's own for other numbers, 511 in all
     names = [{"type": "DMR", "number": n, "name": name} for n, name in _wavex_tg_names(codeplug)] + mode_names
     ours = {("DMR", n) for n, _ in _wavex_tg_names(codeplug)} | {(t["type"], t["number"]) for t in mode_names}
+    for t in codeplug.tg_names:   # a trunked system's talkgroups: after this codeplug's own, each number once
+        if (t["type"], t["number"]) not in ours:
+            ours.add((t["type"], t["number"]))
+            names.append({"type": t["type"], "number": t["number"],
+                          "name": _wavex_ascii(t["name"], WAVEX_TG_NAME_LEN).strip() or str(t["number"])})
     kept = [t for t in project.get("talkgroupNames") or []
             if isinstance(t, dict) and (str(t.get("type", "DMR")).upper(), t.get("number")) not in ours]
     project["talkgroupNames"] = (names + kept)[:WAVEX_TG_NAMES]

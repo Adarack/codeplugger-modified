@@ -15,6 +15,7 @@ air band for WaveX), plus, when asked, the control channels of P25 Phase 1 and D
 WaveX can follow (receive only). Fully encrypted frequencies are left out.
 """
 
+import json
 import os
 import re
 import time
@@ -214,6 +215,26 @@ def kind_of(mode: str) -> str:
     return ""
 
 
+GMRS_OUTPUTS = tuple(round(462.550 + 0.025 * n, 3) for n in range(8))   # 462.550 ... 462.725
+
+
+def repeater_kind(row: dict) -> str:
+    """"gmrs" for a GMRS repeater, "ham" for an amateur repeater (a 2 m or 70 cm repeater with its input, tagged Ham or
+    listed as amateur radio), else "" (a scanner frequency). Those two join the repeater lists in step 5."""
+    if row.get("kind") != "conv":
+        return ""
+    rx, inp = row.get("rx_freq") or 0, row.get("input") or 0
+    if round(rx, 3) in GMRS_OUTPUTS and row.get("mode") in ("FM", "FMN") and (not inp or abs(inp - rx - 5) < 0.001):
+        return "gmrs"
+    if not inp or abs(inp - rx) < 0.001:
+        return ""          # no input: a simplex frequency, which stays a scanner channel
+    from .user_lists import in_ham_bands
+    text = " ".join(str(row.get(k) or "") for k in ("tags", "category", "subcategory", "source"))
+    if in_ham_bands(rx, inp) and re.search(r"\bham\b|amateur", text, re.I):
+        return "ham"
+    return ""
+
+
 def receivable(mhz) -> str:
     """"" when the DM-32UV can't receive this, "air" for the air band (WaveX, AM), else "radio"."""
     try:
@@ -297,6 +318,7 @@ def _freq_row(s: Session, f: dict, where: dict, cache: dict) -> dict | None:
             "mode": kind, "tone": tone.get("tone", ""), "nac": str(f.get("nac") or tone.get("nac") or ""),
             "ran": tone.get("ran"), "tone_text": str(f.get("tone") or "").strip()[:20],
             "alpha": str(f.get("alpha") or "").strip()[:30], "descr": str(f.get("descr") or "").strip()[:120],
+            "callsign": re.sub(r"[^A-Z0-9/]", "", str(f.get("callsign") or "").upper())[:12],
             "tags": tags[:120], "enc": int(f.get("enc") or 0), "color_code": str(f.get("colorCode") or "").strip(),
             "tg": str(f.get("tg") or "").strip(), "slot": str(f.get("slot") or "").strip(),
             "updated": str(f.get("lastUpdated") or "")[:10]}
@@ -350,8 +372,38 @@ def _count_subcats(cats) -> int:
                for c in cats or [] if isinstance(c, dict))
 
 
-def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict) -> list[dict]:
-    """The control channels (and alternates) of a trunked system's sites in this county, if WaveX can follow it."""
+TALKGROUPS_MAX = 1000   # a system's talkgroups kept (WaveX names 511 in all)
+
+
+def _encrypted(t: dict) -> bool:
+    """A talkgroup marked fully encrypted (enc 2; before version 15, a mode ending in E: "DE", "TE")."""
+    if str(t.get("enc") or "").strip().isdigit():
+        return int(t["enc"]) == 2
+    return str(t.get("tgMode") or "").strip().upper().endswith("E")
+
+
+def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None) -> tuple[list[list], str]:
+    """A system's talkgroups the radio could hear: [[number, name, enc], ...], fully encrypted ones and (with tag
+    picks) other tags' left out. The second value says why there are none ("" when RadioReference lists none)."""
+    sid = system["sid"]
+    if sid not in cache.setdefault("talkgroups", {}):
+        cache["talkgroups"][sid] = [t for t in s.call("getTrsTalkgroups", sid=sid, tgCid=0, tgTag=0, tgDec=0) or []
+                                    if isinstance(t, dict) and str(t.get("tgDec") or "").strip().isdigit()]
+    listed = cache["talkgroups"][sid]
+    clear = [t for t in listed if not _encrypted(t)]
+    if keep:
+        clear = [t for t in clear if _tag_ids(t.get("tags")) & keep]
+    out = [[int(str(t["tgDec"]).strip()), str(t.get("tgAlpha") or t.get("tgDescr") or "").strip()[:30],
+            1 if str(t.get("enc") or "") == "1" else 0] for t in clear][:TALKGROUPS_MAX]
+    if listed and not out:
+        return [], ("every talkgroup is encrypted" if not [t for t in listed if not _encrypted(t)]
+                    else "no talkgroup has the tags you picked")
+    return out, ""
+
+
+def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, keep: set | None = None) -> list[dict]:
+    """The control channels (and alternates) of a trunked system's sites in this county, if WaveX can follow it and
+    it has talkgroups the radio can hear: a system whose talkgroups are all encrypted is left out."""
     if "types" not in cache:
         cache["types"] = {t.get("sType"): str(t.get("sTypeDescr") or "") for t in s.call("getTrsType", id=0) or []}
     kind_text = cache["types"].get(system.get("sType"), "")
@@ -363,9 +415,13 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict) -
         mode = "DMR"
     else:
         return []          # Motorola, EDACS, LTR, Capacity Plus ...: not ones WaveX follows
+    name = str(system.get("sName") or "").strip()[:60]
+    talkgroups, why = _talkgroups(s, system, cache, keep)
+    if why:
+        cache.setdefault("left_out", []).append(f"{name} ({why})")
+        return []
     sites = [x for x in s.call("getTrsSites", sid=system["sid"]) or [] if isinstance(x, dict)]
     here = [x for x in sites if x.get("siteCtid") == ctid] or sites[:10]
-    name = str(system.get("sName") or "").strip()[:60]
     rows = []
     for site in here:
         if int(site.get("tdma_cc") or 0):
@@ -383,7 +439,8 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict) -
                          "tags": "Trunked control", "enc": 0, "color_code": str(f.get("colorCode") or "").strip(),
                          "tg": "", "slot": "", "category": name, "subcategory": f"Site {site.get('siteNumber') or ''}",
                          "lat": _number(site.get("lat")) or where.get("lat"), "lon": _number(site.get("lon")) or where.get("lon"),
-                         "system": kind_text[:40], "updated": str(system.get("lastUpdated") or "")[:10]})
+                         "system": kind_text[:40], "updated": str(system.get("lastUpdated") or "")[:10],
+                         "sid": system["sid"], "talkgroups": json.dumps(talkgroups, separators=(",", ":"))})
     return rows
 
 
@@ -429,7 +486,7 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
         for system in trs_list:
             if isinstance(system, dict) and system.get("sid"):
                 progress(f"{name}: {system.get('sName') or 'trunked system'}")
-                rows += _trunk_rows(s, system, county["ctid"], where, cache)
+                rows += _trunk_rows(s, system, county["ctid"], where, cache, keep)
     for r in rows:   # the county's by-tag answer also has some agencies' frequencies: name them by their agency
         scid = r.pop("_scid", None)
         if scid in agency_places:
