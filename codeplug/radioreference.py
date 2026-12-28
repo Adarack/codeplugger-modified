@@ -165,6 +165,15 @@ def counties(s: Session, states: list[str]) -> list[dict]:
     return out
 
 
+def tag_list(s: Session) -> list[dict]:
+    """RadioReference's tags (Law Dispatch, Fire-Tac ...): [{id, name}], for the page's tag picks."""
+    out = []
+    for t in s.call("getTag", id=0) or []:
+        if isinstance(t, dict) and str(t.get("tagId") or "").isdigit() and str(t.get("tagDescr") or "").strip():
+            out.append({"id": int(t["tagId"]), "name": str(t["tagDescr"]).strip()})
+    return sorted(out, key=lambda t: t["name"].lower())
+
+
 # ---------------------------------------------------------------------------
 # Frequencies
 # ---------------------------------------------------------------------------
@@ -249,6 +258,20 @@ def _tag_text(s: Session, tags, cache: dict) -> str:
     return ", ".join(names)[:120]
 
 
+def _tag_ids(tags) -> set[int]:
+    """The tag numbers of a frequency, whatever shape its tags came in."""
+    if isinstance(tags, dict):
+        tags = tags.get("item", tags)
+    if not isinstance(tags, list):
+        tags = [tags] if tags else []
+    out = set()
+    for t in tags:
+        tid = t.get("tagId") if isinstance(t, dict) else t
+        if str(tid or "").strip().isdigit():
+            out.add(int(str(tid).strip()))
+    return out
+
+
 def _modes(s: Session, cache: dict) -> dict:
     if "modes" not in cache:
         cache["modes"] = {str(m.get("mode")): str(m.get("modeName") or "") for m in s.call("getMode", mode=0) or []}
@@ -279,21 +302,50 @@ def _freq_row(s: Session, f: dict, where: dict, cache: dict) -> dict | None:
             "updated": str(f.get("lastUpdated") or "")[:10]}
 
 
-def _cats(s: Session, cats, where: dict, cache: dict, progress, step) -> list[dict]:
-    rows = []
+def _subcats(cats, where: dict) -> dict:
+    """scid -> where its frequencies are (category, subcategory, location), from a county's or agency's details."""
+    out = {}
     for cat in cats or []:
+        if not isinstance(cat, dict):
+            continue
         for sub in cat.get("subcats") or []:
-            scid = sub.get("scid")
-            if not scid:
-                continue
-            step(f"{where['source']}: {sub.get('scName') or cat.get('cName')}")
-            here = {**where, "category": str(cat.get("cName") or "").strip()[:60],
-                    "subcategory": str(sub.get("scName") or "").strip()[:60],
-                    "lat": _number(sub.get("lat")) or where.get("lat"), "lon": _number(sub.get("lon")) or where.get("lon")}
-            for f in s.call("getSubcatFreqs", scid=scid) or []:
-                if isinstance(f, dict) and (row := _freq_row(s, f, here, cache)):
-                    rows.append(row)
+            if isinstance(sub, dict) and sub.get("scid"):
+                out[sub["scid"]] = {**where, "category": str(cat.get("cName") or "").strip()[:60],
+                                    "subcategory": str(sub.get("scName") or "").strip()[:60],
+                                    "lat": _number(sub.get("lat")) or where.get("lat"),
+                                    "lon": _number(sub.get("lon")) or where.get("lon")}
+    return out
+
+
+def _cats(s: Session, cats, where: dict, cache: dict, progress, step, keep: set | None = None) -> list[dict]:
+    """Every subcategory's frequencies, one request each; with `keep`, only those with one of these tags."""
+    rows = []
+    for scid, here in _subcats(cats, where).items():
+        step(f"{where['source']}: {here['subcategory'] or here['category']}")
+        for f in s.call("getSubcatFreqs", scid=scid) or []:
+            if isinstance(f, dict) and (not keep or _tag_ids(f.get("tags")) & keep) \
+                    and (row := _freq_row(s, f, here, cache)):
+                rows.append(row)
     return rows
+
+
+def _by_tags(s: Session, method: str, id_name: str, id_value: int, tags: list[int], places: dict, where: dict,
+             cache: dict, step) -> list[dict]:
+    """The frequencies with these tags, one request a tag (getCountyFreqsByTag / getAgencyFreqsByTag)."""
+    names = cache.get("tags") or {}
+    rows = []
+    for tag in tags:
+        step(f"{where['source']}: {names.get(str(tag)) or f'tag {tag}'}")
+        for f in s.call(method, **{id_name: id_value, "tag": tag}) or []:
+            if isinstance(f, dict) and (row := _freq_row(s, f, places.get(f.get("scid")) or
+                                                         {**where, "category": "", "subcategory": ""}, cache)):
+                rows.append(row)
+    return rows
+
+
+def _count_subcats(cats) -> int:
+    return sum(len([x for x in (c.get("subcats") or []) if isinstance(x, dict) and x.get("scid")])
+               for c in cats or [] if isinstance(c, dict))
 
 
 def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict) -> list[dict]:
@@ -333,14 +385,23 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict) -
     return rows
 
 
-def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progress=lambda text: None) -> list[dict]:
-    """Every frequency the radio can use in one county (and its agencies, and trunked control channels if asked)."""
+def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progress=lambda text: None,
+                tags: list[int] | None = None) -> list[dict]:
+    """Every frequency the radio can use in one county (and its agencies, and trunked control channels if asked).
+    With `tags`, only frequencies with one of those tags: asked tag by tag, which takes far fewer requests than
+    subcategory by subcategory (an agency with fewer subcategories than tags is still asked the old way)."""
+    tags = sorted(set(tags or []))
+    keep = set(tags)
     cache = s.__dict__.setdefault("_cache", {})
     info = s.call("getCountyInfo", ctid=county["ctid"]) or {}
     name = str(info.get("countyName") or county.get("name") or "").strip()
     where = {"ctid": county["ctid"], "county": name, "state": county["state"], "source": name,
              "lat": _number(info.get("lat")), "lon": _number(info.get("lon"))}
-    rows = _cats(s, info.get("cats"), where, cache, progress, progress)
+    if tags and _count_subcats(info.get("cats")) > len(tags):
+        rows = _by_tags(s, "getCountyFreqsByTag", "ctid", county["ctid"], tags, _subcats(info.get("cats"), where),
+                        where, cache, progress)
+    else:
+        rows = _cats(s, info.get("cats"), where, cache, progress, progress, keep)
     agency_list, trs_list = info.get("agencyList") or [], info.get("trsList") or []
     statewide = re.fullmatch(r"statewide", name, re.I) is not None
     if statewide:   # RadioReference lists statewide frequencies under the state's own agencies and systems
@@ -355,7 +416,11 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
             a = s.call("getAgencyInfo", aid=agency["aid"]) or {}
             aw = {**where, "source": str(a.get("agencyName") or agency.get("aName") or "").strip()[:60],
                   "lat": _number(a.get("lat")) or where["lat"], "lon": _number(a.get("lon")) or where["lon"]}
-            rows += _cats(s, a.get("cats"), aw, cache, progress, progress)
+            if tags and _count_subcats(a.get("cats")) > len(tags):
+                rows += _by_tags(s, "getAgencyFreqsByTag", "aid", agency["aid"], tags, _subcats(a.get("cats"), aw),
+                                 aw, cache, progress)
+            else:
+                rows += _cats(s, a.get("cats"), aw, cache, progress, progress, keep)
     if trunked:
         for system in trs_list:
             if isinstance(system, dict) and system.get("sid"):

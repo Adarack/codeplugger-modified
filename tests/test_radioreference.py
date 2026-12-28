@@ -48,7 +48,10 @@ def answer(method, body):
 def freq(fid, out, mode, tone="", alpha="", tag="Fire Dispatch", enc=0, **more):
     return item("freq", fid=fid, out=out, **{"in": 0.0}, callsign="", descr=f"{alpha} desc", alpha=alpha, tone=tone,
                 colorCode=more.get("cc", ""), tg=more.get("tg", ""), slot=more.get("slot", ""), mode=mode, enc=enc,
-                tags=[item("tag", tagId=1, tagDescr=tag)], lastUpdated="2026-01-02T00:00:00")
+                tags=[item("tag", tagId=TAG_IDS.get(tag, 9), tagDescr=tag)], scid=11, lastUpdated="2026-01-02T00:00:00")
+
+
+TAG_IDS = {"Fire Dispatch": 1, "Fire-Tac": 2, "Aircraft": 3}
 
 
 ANSWERS = {
@@ -86,6 +89,8 @@ ANSWERS = {
                                         item("TrsSiteFreq", lcn=2, freq=154.2, use="a", colorCode="", ch_id=""),
                                         item("TrsSiteFreq", lcn=3, freq=154.3, use="", colorCode="", ch_id="")]) + "</return>",
 }
+ANSWERS["getTag"] = ('<return xsi:type="SOAP-ENC:Array">' + "".join(item("tag", tagId=i, tagDescr=n) for n, i in TAG_IDS.items())
+                     + "</return>")
 AGENCY_FREQS = '<return xsi:type="SOAP-ENC:Array">' + freq(20, 124.6, "AM", "", "BAF Tower", tag="Aircraft") + "</return>"
 
 
@@ -315,3 +320,34 @@ def test_statewide_reads_the_states_own_agencies():
     rows = radioreference.county_rows(s, {"ctid": 999, "name": "Statewide", "state": "Massachusetts"},
                                       agencies=False, trunked=False)
     assert [(r["source"], r["alpha"], r["tags"]) for r in rows] == [("State Police", "MSP B", "Law Dispatch")]
+
+
+
+def test_counties_come_with_the_tags_to_pick(rr, two_accounts):
+    r = client.post("/api/radioreference/counties", json={"username": "kq9i", "password": PASSWORD, "states": ["Massachusetts"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["tags"] == [{"id": 3, "name": "Aircraft"}, {"id": 1, "name": "Fire Dispatch"}, {"id": 2, "name": "Fire-Tac"}]
+
+
+def test_picked_tags_keep_only_those_frequencies(rr, two_accounts):
+    r = download(rr_tags=[2], rr_agencies=False)
+    assert r.status_code == 200, r.text
+    conn = repeater_db.get_connection()
+    assert [row[0] for row in conn.execute("SELECT alpha FROM rr_freqs")] == ["SFD Tac"]
+    conn.close()
+
+
+def test_tags_are_asked_tag_by_tag_when_that_takes_fewer_requests():
+    subcats = [{"scid": n, "scName": f"Sub {n}", "lat": 42.0 + n / 100, "lon": -72.0} for n in (11, 12, 13)]
+    s = _Stub({
+        "getCountyInfo": {"countyName": "Hampden", "cats": [{"cName": "Springfield", "subcats": subcats}],
+                          "agencyList": [{"aid": 7, "aName": "Airport"}]},
+        "getCountyFreqsByTag": lambda p: [{"fid": 1, "out": 154.43, "mode": "FM", "alpha": "SFD Disp", "scid": 12,
+                                           "tags": [{"tagId": p["tag"], "tagDescr": "Fire Dispatch"}]}],
+        "getAgencyInfo": {"agencyName": "Airport", "cats": [{"cName": "Airport", "subcats": [{"scid": 40, "scName": "Ops"}]}]},
+        "getSubcatFreqs": [{"fid": 2, "out": 151.1, "mode": "FMN", "alpha": "Ops", "tags": [{"tagId": 8, "tagDescr": "Business"}]},
+                           {"fid": 3, "out": 151.2, "mode": "FMN", "alpha": "ARFF", "tags": [{"tagId": 1, "tagDescr": "Fire Dispatch"}]}],
+    })
+    rows = radioreference.county_rows(s, HAMPDEN, agencies=True, trunked=False, tags=[1])
+    assert [m for m, _ in s.calls] == ["getCountyInfo", "getCountyFreqsByTag", "getAgencyInfo", "getSubcatFreqs"]
+    assert [(r["alpha"], r["subcategory"], r["lat"]) for r in rows] == [("SFD Disp", "Sub 12", 42.12), ("ARFF", "Ops", None)]
