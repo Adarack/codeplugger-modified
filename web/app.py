@@ -1361,12 +1361,17 @@ def radioreference_counties(req: RRLogin):
     if not states:
         raise HTTPException(status_code=400, detail="Add at least one US state in step 3 first.")
     try:
-        found = radioreference.counties(radioreference.Session(req.username, req.password, max_requests=1 + len(states)),
-                                        states)
+        session = radioreference.Session(req.username, req.password, max_requests=2 + len(states))
+        found = radioreference.counties(session, states)
     except radioreference.RRError as e:
         log_error("RadioReference counties", str(e))
         raise HTTPException(status_code=400, detail=str(e))
-    return {"counties": found}
+    try:   # the tags to pick from; without them every frequency is downloaded, as before
+        tags = radioreference.tag_list(session)
+    except (radioreference.RRError, httpx.HTTPError) as e:
+        log_error("RadioReference tags", str(e))
+        tags = []
+    return {"counties": found, "tags": tags}
 
 
 @app.post("/api/search-scanner")
@@ -1516,6 +1521,7 @@ class FetchInput(BaseModel):
     rr_password: str = Field(default="", max_length=200, repr=False)
     rr_agencies: bool = True
     rr_trunked: bool = False
+    rr_tags: List[int] = Field(default=[], max_length=200)   # RadioReference tag ids; none = every frequency
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister", "dvref")
@@ -1635,7 +1641,8 @@ def fetch_data(service: str, req: FetchInput):
             messages = fetchers.fetch_dstarinfo(_report)
         elif service == "radioreference":
             messages = fetchers.fetch_radioreference([c.model_dump() for c in req.counties], req.rr_username,
-                                                     req.rr_password, req.rr_agencies, req.rr_trunked, _report)
+                                                     req.rr_password, req.rr_agencies, req.rr_trunked, _report,
+                                                     [t for t in req.rr_tags if 0 < t < 100000])
         elif chosen:
             messages = fetchers.fetch_continents(chosen, _report)
         else:

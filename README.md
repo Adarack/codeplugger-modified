@@ -29,9 +29,10 @@ you made, and kept in My files, stay. You can also upload a CSV exported from Re
 RepeaterBook's data, downloaded or uploaded, is seen only by the account that added it: RepeaterBook's terms allow no
 redistribution.
 
-**Scanner channels from RadioReference, receive only.** Pick counties in your states under *Data downloads* and sign
+**Scanner channels from RadioReference, receive only.** In step 7, *Scanner*, pick counties in your states and sign
 in with your own [RadioReference.com](https://www.radioreference.com/) Premium login; the password is sent to
-RadioReference for that download only and never saved. The app keeps the conventional frequencies the DM-32UV can
+RadioReference for that download only and never saved. Add tags (Law Dispatch, Fire-Tac, Aircraft …, or a whole
+group such as *Fire*) to download only those: a request a tag instead of one for every list in the county. The app keeps the conventional frequencies the DM-32UV can
 receive (FM, narrow FM and DMR; with WaveX also P25, NXDN, the air band as AM, and the control channels of P25 Phase 1
 and DMR Tier III trunked systems, which WaveX can follow). Fully encrypted ones are left out. They go into zones by
 county and service (*Hampden Fire*, *Hampden Law* …), with transmit locked off on every channel, after a separate
@@ -288,7 +289,7 @@ queued button again to take it out of the queue. Each still counts against its s
 | [TGIF Network](https://tgif.network/talkgroups.php) | Nothing | TGIF's talkgroup list for the TGIF tab. Shared; downloaded at most once a day. |
 | [FreeSTAR](https://freestar.network/services/) | Nothing | SystemX's talkgroups for the SystemX tab, and FreeSTAR's NXDN, P25, YSF and M17 destinations for those tabs. Shared; downloaded at most once a day, asking FreeSTAR whether its directory changed (its fair use is 60 requests an hour). |
 | [DSTARInfo](http://www2.dstarinfo.com/reflectors.aspx) | Nothing | D-STAR REF reflector modules and what each is used for, for the D-STAR tab. Shared; downloaded at most once a day. Information provided for personal use only; Compilation Copyright DSTARInfo. |
-| [WPSD](https://wpsd.radio/) (your own hotspot) | Your hotspot's address and an API token made in its dashboard | Step 7's hotspot frequencies (the radio's are the hotspot's the other way round), the TGIF and SystemX dial prefixes from DMRGateway's rewrite rules, your NXDN ID, and which modes are on: a codeplug with channels for a mode that is off on the hotspot gets a warning. The server asks the hotspot (only GETs of its settings; nothing is changed), so it must reach it on your network. Loopback and link-local addresses are refused. |
+| [WPSD](https://wpsd.radio/) (your own hotspot) | Your hotspot's address and an API token made in its dashboard | Step 8's hotspot frequencies (the radio's are the hotspot's the other way round), the TGIF and SystemX dial prefixes from DMRGateway's rewrite rules, your NXDN ID, and which modes are on: a codeplug with channels for a mode that is off on the hotspot gets a warning. The server asks the hotspot (only GETs of its settings; nothing is changed), so it must reach it on your network. Loopback and link-local addresses are refused. |
 | [DVRef](https://dvref.com/api/v2/) | Your own token from a free DVRef account | Talkgroup names for other DMR networks (DMR-MARC and others), used when a network's own list has none, and reflector lists for YSF, P25, NXDN and M17, plus URFD multimode reflectors as a reference list (each module's letter, mode and description, shown under the talkgroups step and never made into channels, since DVRef doesn't say what to dial to reach a module). Shared and kept, since DVRef's data is CC BY 4.0; downloaded at most once a day. |
 
 **Distance limit.** Under the states, enter "Within ___ miles of" a town such as `Boxford, MA` or a grid square such
@@ -330,7 +331,7 @@ Only the states you picked and the IDs you looked up are kept. The contact list 
 **Contacts by continent.** Tick one or more continents under the RadioID key before *Download contacts* to save everyone
 registered on them instead of the states in step 3; each continent is one list, and the same daily file serves them all.
 Countries are placed with a built-in table (`codeplug/continents.py`); a country it doesn't know is named in the message
-so it can be added. In step 7 (Options), tick the continents to put in the codeplug. The DM-32UV takes 50,000 contacts from
+so it can be added. In step 8 (Options), tick the continents to put in the codeplug. The DM-32UV takes 50,000 contacts from
 Baofeng's CPS (Baofeng's listing) and about 326,000 with WaveX; beyond that the codeplug keeps people in your states
 first, then your country, then your continent, and the README says how many were left out. **Whole world** ticks every
 continent at once: RadioID's whole user list (about 320,000 people), which fits on a radio running WaveX.
@@ -347,7 +348,7 @@ count, but can't change it: the format is only partly known.
 zones, channels by mode and contacts, not the file), the last 20 for each firmware. After a download it shows what changed
 since the last one for the same firmware, and warns when a count fell by a quarter or more or went to none, so a codeplug
 missing its analog zones (RepeaterBook's data deleted after 24 hours) or its DMR repeaters is noticed before it is
-written to the radio. Step 8 shows what the last one held.
+written to the radio. Step 9 shows what the last one held.
 
 **RepeaterBook comes first for DMR repeaters.** The RepeaterBook download asks for every mode in its one request per
 state, so it brings DMR (and P25, NXDN, System Fusion, D-STAR and M17) repeaters along with the analog ones; all of them
