@@ -1365,10 +1365,13 @@
               <div class="btn-inline" style="align-self:flex-end"><button class="secondary" type="button" id="btnRrTag" onclick="addRrTag()" disabled>+ Add</button></div>
             </div>
             <div id="rrTagsList"></div>
+            <label><input type="checkbox" id="rrRepeaters" checked onchange="rrCountyPicked()"> With tags added, also
+              the ham and GMRS repeaters (for step 5's lists): a few more requests</label>
             <label><input type="checkbox" id="rrAgencies" checked onchange="rrCountyPicked()"> Agencies listed under each county (an airport, a
               utility, a base …): more requests</label>
             <label><input type="checkbox" id="rrTrunked"> Trunked systems' control channels, for WaveX (it follows P25
-              Phase 1 and DMR Tier III, receive only)</label>
+              Phase 1 and DMR Tier III, receive only), with their talkgroups: a wide-area system's only within 50 miles
+              of the county</label>
           </div>
           <div class="row">
             <span class="muted" id="rrPicked" style="flex:1"></span>
@@ -2277,7 +2280,7 @@
         if (!qs('#rrUser').value.trim() || !qs('#rrPass').value) { say('Enter your RadioReference username and password first.', true); return; }
         body = JSON.stringify({ counties, rr_username: qs('#rrUser').value.trim(), rr_password: qs('#rrPass').value,
                                 rr_agencies: qs('#rrAgencies').checked, rr_trunked: qs('#rrTrunked').checked,
-                                rr_tags: rrChosenTags().map(t => t.id) });
+                                rr_tags: rrChosenTags().map(t => t.id), rr_repeaters: qs('#rrRepeaters').checked });
       }
       if (!downloading && !downloadQueue.length) qs(where).replaceChildren();
       button.dataset.dl = 'queued';
@@ -2444,6 +2447,7 @@
         rr_counties: rrChosenCounties(),
         rr_agencies: qs('#rrAgencies').checked,
         rr_trunked: qs('#rrTrunked').checked,
+        rr_repeaters: qs('#rrRepeaters').checked,
         rr_tags: rrChosenTags(),
         rr_tag_list: rrTagList,
         power: qs('#power').value,
@@ -2486,6 +2490,7 @@
       if (typeof s.rr_user === 'string') qs('#rrUser').value = s.rr_user;
       if (typeof s.rr_agencies === 'boolean') qs('#rrAgencies').checked = s.rr_agencies;
       if (typeof s.rr_trunked === 'boolean') qs('#rrTrunked').checked = s.rr_trunked;
+      if (typeof s.rr_repeaters === 'boolean') qs('#rrRepeaters').checked = s.rr_repeaters;
       if (Array.isArray(s.rr_tag_list)) rrTagList = s.rr_tag_list.filter(t => t && Number.isInteger(t.id) && typeof t.name === 'string');
       if (Array.isArray(s.rr_tags)) s.rr_tags.filter(t => t && Number.isInteger(t.id) && typeof t.name === 'string').forEach(addRrTagChip);
       renderRrTagSelect();
@@ -3025,7 +3030,7 @@
       }
       const n = rrChosenCounties().length, t = rrChosenTags().length;
       qs('#rrPicked').textContent = !n ? '' : `${n} count${n === 1 ? 'y' : 'ies'} chosen · ` + (t
-        ? `about ${n * (t + 1) + 1} requests${qs('#rrAgencies').checked ? ', plus a few for each agency' : ''}`
+        ? `about ${n * (t + 1) + 1 + (qs('#rrRepeaters').checked ? n + 8 * new Set(rrChosenCounties().map(c => c.state)).size : 0)} requests${qs('#rrAgencies').checked ? ', plus a few for each agency' : ''}`
         : 'a request for every list in each county (50 to 100 for a big one)');
     }
 

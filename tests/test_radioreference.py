@@ -90,6 +90,8 @@ ANSWERS = {
                                         item("TrsSiteFreq", lcn=2, freq=154.2, use="a", colorCode="", ch_id=""),
                                         item("TrsSiteFreq", lcn=3, freq=154.3, use="", colorCode="", ch_id="")]) + "</return>",
 }
+ANSWERS["getTrsTalkgroupCats"] = '<return xsi:type="SOAP-ENC:Array"></return>'
+ANSWERS["searchStateFreq"] = '<return xsi:type="SOAP-ENC:Array"></return>'
 ANSWERS["getTag"] = ('<return xsi:type="SOAP-ENC:Array">' + "".join(item("tag", tagId=i, tagDescr=n) for n, i in TAG_IDS.items())
                      + "</return>")
 def talkgroup(dec, alpha, enc=0, tag="Fire Dispatch"):
@@ -360,7 +362,7 @@ def test_tags_are_asked_tag_by_tag_when_that_takes_fewer_requests():
         "getSubcatFreqs": [{"fid": 2, "out": 151.1, "mode": "FMN", "alpha": "Ops", "tags": [{"tagId": 8, "tagDescr": "Business"}]},
                            {"fid": 3, "out": 151.2, "mode": "FMN", "alpha": "ARFF", "tags": [{"tagId": 1, "tagDescr": "Fire Dispatch"}]}],
     })
-    rows = radioreference.county_rows(s, HAMPDEN, agencies=True, trunked=False, tags=[1])
+    rows = radioreference.county_rows(s, HAMPDEN, agencies=True, trunked=False, tags=[1], repeaters=False)
     assert [m for m, _ in s.calls] == ["getCountyInfo", "getCountyFreqsByTag", "getAgencyInfo", "getSubcatFreqs"]
     assert [(r["alpha"], r["subcategory"], r["lat"]) for r in rows] == [("SFD Disp", "Sub 12", 42.12), ("ARFF", "Ops", None)]
 
@@ -381,7 +383,7 @@ def test_agency_frequencies_in_the_countys_tag_answer_are_named_by_their_agency(
         "getSubcatFreqs": [],
     })
     rows = radioreference.county_rows(s, {"ctid": 1, "name": "Worcester", "state": "Massachusetts"},
-                                      agencies=True, trunked=False, tags=[5])
+                                      agencies=True, trunked=False, tags=[5], repeaters=False)
     got = {r["alpha"]: (r["source"], r["category"], r["subcategory"], r["lat"]) for r in rows}
     assert got == {"MedstarWorc": ("Private Ambulance Service", "Medstar", "Worcester Ops", 42.27),
                    "Nowhere": ("Worcester", "", "", 42.3)}
@@ -449,3 +451,53 @@ def test_ham_and_gmrs_repeaters_join_the_repeater_lists(rr, two_accounts, monkey
     two_accounts[0](two_accounts[2])
     assert not [a for a in client.post("/api/search-analog", json=where).json()["repeaters"] if a["listed_by"]]
     assert not [g for g in client.post("/api/search-gmrs", json=where).json()["repeaters"] if g["access"] == "RadioReference"]
+
+
+
+def test_a_wide_area_systems_far_away_talkgroups_are_left_out():
+    near, far = {"tgCid": 1, "tgCname": "Westover ARB", "lat": 42.19, "lon": -72.53}, \
+                {"tgCid": 2, "tgCname": "Tyndall AFB", "lat": 30.07, "lon": -85.58}
+    named = {"tgCid": 3, "tgCname": "Hampden County Interop", "lat": 0, "lon": 0}
+    other = {"tgCid": 4, "tgCname": "Nationwide", "lat": 0, "lon": 0}
+    s = _Stub({"getTrsTalkgroups": [{"tgDec": 13000, "tgAlpha": "WARB FireDsp", "tgCid": 1, "enc": 0},
+                                    {"tgDec": 14000, "tgAlpha": "TAFB FIRE", "tgCid": 2, "enc": 0},
+                                    {"tgDec": 15000, "tgAlpha": "HC Interop", "tgCid": 3, "enc": 0},
+                                    {"tgDec": 16000, "tgAlpha": "Nation 1", "tgCid": 4, "enc": 0}],
+               "getTrsTalkgroupCats": [near, far, named, other]})
+    cache = {}
+    tgs, why = radioreference._talkgroups(s, {"sid": 9, "sName": "USAF"}, cache, None, (42.1, -72.6), "Hampden")
+    assert (tgs, why) == ([[13000, "WARB FireDsp", 0], [15000, "HC Interop", 0]], "")
+    assert cache["far"] == ["USAF: 2 talkgroups more than 50 miles away"]
+
+    s.answers["getTrsTalkgroupCats"] = [near, named]          # a local system: every talkgroup
+    tgs, _ = radioreference._talkgroups(s, {"sid": 10, "sName": "Local"}, {}, None, (42.1, -72.6), "Hampden")
+    assert len(tgs) == 4
+
+    s.answers["getTrsTalkgroupCats"] = [far, other]            # nothing near this county: the system is left out
+    assert radioreference._talkgroups(s, {"sid": 11, "sName": "Far"}, {}, None, (42.1, -72.6), "Hampden") == \
+        ([], "no talkgroups within 50 miles")
+
+
+def test_tag_picks_still_bring_the_countys_ham_and_gmrs_repeaters():
+    subcats = [{"scid": n, "scName": f"Sub {n}"} for n in (11, 12, 13)]
+    ham = {"fid": 30, "out": 146.94, "in": 146.34, "mode": "FM", "alpha": "W1ABC", "callsign": "W1ABC", "scid": 12,
+           "tone": "100.0 PL", "tags": [{"tagId": 40, "tagDescr": "Ham"}]}
+    simplex = {**ham, "fid": 31, "out": 146.52, "in": 0, "alpha": "Calling"}
+    gmrs_here = {"out": 462.675, "in": 467.675, "mode": "FMN", "alpha": "Hampden GMRS", "ctid": 1234, "scid": 11,
+                 "tone": "141.3 PL", "tags": [{"tagId": 8, "tagDescr": "Business"}]}
+    gmrs_there = {**gmrs_here, "alpha": "Boston GMRS", "ctid": 9999}
+    s = _Stub({
+        "getCountyInfo": {"countyName": "Hampden", "lat": 42.1, "lon": -72.6, "cats": [{"cName": "Springfield", "subcats": subcats}]},
+        "getCountyFreqsByTag": lambda p: [ham, simplex] if p["tag"] == 40 else [],
+        "getTag": [{"tagId": 1, "tagDescr": "Fire Dispatch"}, {"tagId": 40, "tagDescr": "Ham"}],
+        "getCountryInfo": {"stateList": [{"stid": 25, "stateName": "Massachusetts"}]},
+        "searchStateFreq": lambda p: [gmrs_here, gmrs_there] if abs(p["freq"] - 462.675) < 0.001 else [],
+    })
+    rows = radioreference.county_rows(s, HAMPDEN, agencies=False, trunked=False, tags=[1])
+    assert sorted((r["alpha"], radioreference.repeater_kind(r)) for r in rows) == [("Hampden GMRS", "gmrs"), ("W1ABC", "ham")]
+    assert [m for m, _ in s.calls].count("searchStateFreq") == 8
+    rows = radioreference.county_rows(s, HAMPDEN, agencies=False, trunked=False, tags=[1])   # same download, next county
+    assert [m for m, _ in s.calls].count("searchStateFreq") == 8                           # the state was asked once
+    s.calls.clear()
+    assert radioreference.county_rows(s, HAMPDEN, agencies=False, trunked=False, tags=[1], repeaters=False) == []
+    assert "searchStateFreq" not in [m for m, _ in s.calls]
