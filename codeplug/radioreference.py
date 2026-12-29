@@ -79,6 +79,8 @@ def _param(name: str, value) -> str:
         raise TypeError(name)
     if isinstance(value, int):
         return f'<{name} xsi:type="xsd:int">{value}</{name}>'
+    if isinstance(value, float):   # a frequency (searchStateFreq)
+        return f'<{name} xsi:type="xsd:decimal">{value:.4f}</{name}>'
     if isinstance(value, list):   # an array of ids (getCountiesByList)
         items = "".join(f'<item xsi:type="xsd:int">{int(v)}</item>' for v in value)
         return f'<{name} xsi:type="SOAP-ENC:Array" SOAP-ENC:arrayType="xsd:int[{len(value)}]">{items}</{name}>'
@@ -146,9 +148,12 @@ class Session:
 # ---------------------------------------------------------------------------
 
 def state_ids(s: Session) -> dict[str, int]:
-    """US state name -> RadioReference state id."""
-    info = s.call("getCountryInfo", coid=USA) or {}
-    return {st.get("stateName", ""): st.get("stid") for st in info.get("stateList") or [] if st.get("stid")}
+    """US state name -> RadioReference state id (asked once a download)."""
+    cache = s.__dict__.setdefault("_cache", {})
+    if "state_ids" not in cache:
+        info = s.call("getCountryInfo", coid=USA) or {}
+        cache["state_ids"] = {st.get("stateName", ""): st.get("stid") for st in info.get("stateList") or [] if st.get("stid")}
+    return cache["state_ids"]
 
 
 def counties(s: Session, states: list[str]) -> list[dict]:
@@ -267,13 +272,7 @@ def _tag_text(s: Session, tags, cache: dict) -> str:
         text = str(t.get("tagDescr") or "").strip() if isinstance(t, dict) else ""
         tid = t.get("tagId") if isinstance(t, dict) else t
         if not text and tid not in (None, ""):
-            if "tags" not in cache:
-                try:
-                    cache["tags"] = {str(x.get("tagId")): str(x.get("tagDescr") or "").strip()
-                                     for x in s.call("getTag", id=0) or [] if isinstance(x, dict)}
-                except RRError:
-                    cache["tags"] = {}
-            text = cache["tags"].get(str(tid), "")
+            text = _tag_names(s, cache).get(str(tid), "")
         if text and text not in names:
             names.append(text)
     return ", ".join(names)[:120]
@@ -382,14 +381,53 @@ def _encrypted(t: dict) -> bool:
     return str(t.get("tgMode") or "").strip().upper().endswith("E")
 
 
-def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None) -> tuple[list[list], str]:
-    """A system's talkgroups the radio could hear: [[number, name, enc], ...], fully encrypted ones and (with tag
-    picks) other tags' left out. The second value says why there are none ("" when RadioReference lists none)."""
+LOCAL_MILES = 50   # a wide-area system's talkgroup categories kept: those this close to the county
+
+
+def _local_categories(s: Session, sid: int, cache: dict, center, county: str) -> set | None:
+    """The talkgroup categories of a wide-area system (one with categories located far apart, like a statewide or
+    nationwide one) that belong near this county: located within LOCAL_MILES of it, or unlocated and named after
+    it. None for a local system, or when the county's location isn't known: then every category is kept."""
+    from .places import miles
+    if not center:
+        return None
+    if sid not in cache.setdefault("tg_cats", {}):
+        cache["tg_cats"][sid] = [c for c in s.call("getTrsTalkgroupCats", sid=sid) or [] if isinstance(c, dict)]
+    near, far, unlocated = set(), 0, []
+    for c in cache["tg_cats"][sid]:
+        lat, lon = _number(c.get("lat")), _number(c.get("lon"))
+        if lat and lon:
+            if miles(center, (lat, lon)) <= LOCAL_MILES:
+                near.add(c.get("tgCid"))
+            else:
+                far += 1
+        else:
+            unlocated.append(c)
+    if not far:
+        return None
+    name = re.sub(r"\s+county$", "", county.strip(), flags=re.I).lower()
+    return near | {c.get("tgCid") for c in unlocated if name and name in str(c.get("tgCname") or "").lower()}
+
+
+def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None, center=None,
+                county: str = "") -> tuple[list[list], str]:
+    """A system's talkgroups the radio could hear: [[number, name, enc], ...], fully encrypted ones, (with tag
+    picks) other tags', and a wide-area system's far-away ones left out. The second value says why there are none
+    ("" when RadioReference lists none)."""
     sid = system["sid"]
     if sid not in cache.setdefault("talkgroups", {}):
         cache["talkgroups"][sid] = [t for t in s.call("getTrsTalkgroups", sid=sid, tgCid=0, tgTag=0, tgDec=0) or []
                                     if isinstance(t, dict) and str(t.get("tgDec") or "").strip().isdigit()]
     listed = cache["talkgroups"][sid]
+    local = _local_categories(s, sid, cache, center, county) if listed else None
+    if local is not None:
+        here = [t for t in listed if t.get("tgCid") in local]
+        if len(here) < len(listed):
+            cache.setdefault("far", []).append(f"{str(system.get('sName') or '').strip()}: {len(listed) - len(here)} "
+                                               f"talkgroups more than {LOCAL_MILES} miles away")
+        if not here:
+            return [], f"no talkgroups within {LOCAL_MILES} miles"
+        listed = here
     clear = [t for t in listed if not _encrypted(t)]
     if keep:
         clear = [t for t in clear if _tag_ids(t.get("tags")) & keep]
@@ -416,7 +454,8 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
     else:
         return []          # Motorola, EDACS, LTR, Capacity Plus ...: not ones WaveX follows
     name = str(system.get("sName") or "").strip()[:60]
-    talkgroups, why = _talkgroups(s, system, cache, keep)
+    center = (where["lat"], where["lon"]) if where.get("lat") and where.get("lon") else None
+    talkgroups, why = _talkgroups(s, system, cache, keep, center, where.get("county") or "")
     if why:
         cache.setdefault("left_out", []).append(f"{name} ({why})")
         return []
@@ -444,8 +483,48 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
     return rows
 
 
+def _tag_names(s: Session, cache: dict) -> dict:
+    """RadioReference's tag names by id (as text), asked once a download."""
+    if "tags" not in cache:
+        try:
+            cache["tags"] = {str(x.get("tagId")): str(x.get("tagDescr") or "").strip()
+                             for x in s.call("getTag", id=0) or [] if isinstance(x, dict)}
+        except RRError:
+            cache["tags"] = {}
+    return cache["tags"]
+
+
+def _extra_repeaters(s: Session, county: dict, where: dict, places: dict, agency_ids: set, statewide: bool,
+                     keep: set, cache: dict, step) -> list[dict]:
+    """With tag picks, the county's ham and GMRS repeaters too (they join step 5's lists): the Ham tag's frequencies
+    (one request, unless Ham is picked anyway) and the state's frequencies on the 8 GMRS repeater outputs
+    (searchStateFreq, 8 requests a state, shared by its counties)."""
+    rows = []
+    ham = next((int(i) for i, n in _tag_names(s, cache).items() if n.lower() == "ham" and i.isdigit()), None)
+    if ham and ham not in keep:
+        rows += [r for r in _by_tags(s, "getCountyFreqsByTag", "ctid", county["ctid"], [ham], places, where, cache, step)
+                 if repeater_kind(r) == "ham"]
+    stid = county.get("stid") or state_ids(s).get(county["state"])
+    if not stid:
+        return rows
+    found = cache.setdefault("gmrs", {})
+    for mhz in GMRS_OUTPUTS:
+        if (stid, mhz) not in found:
+            step(f"{county['state']}: GMRS {mhz:.3f}")
+            found[(stid, mhz)] = [f for f in s.call("searchStateFreq", stid=stid, freq=float(mhz), tone="") or []
+                                  if isinstance(f, dict)]
+        for f in found[(stid, mhz)]:
+            here = f.get("ctid") == county["ctid"] or f.get("aid") in agency_ids or (statewide and not f.get("ctid"))
+            if not here:
+                continue
+            row = _freq_row(s, f, places.get(f.get("scid")) or {**where, "category": "", "subcategory": ""}, cache)
+            if row and repeater_kind(row) == "gmrs":
+                rows.append(row)
+    return rows
+
+
 def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progress=lambda text: None,
-                tags: list[int] | None = None) -> list[dict]:
+                tags: list[int] | None = None, repeaters: bool = True) -> list[dict]:
     """Every frequency the radio can use in one county (and its agencies, and trunked control channels if asked).
     With `tags`, only frequencies with one of those tags: asked tag by tag, which takes far fewer requests than
     subcategory by subcategory (an agency with fewer subcategories than tags is still asked the old way)."""
@@ -468,7 +547,7 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
         state = (s.call("getStateInfo", stid=stid) or {}) if stid else {}
         agency_list = list(agency_list) + list(state.get("agencyList") or [])
         trs_list = list(trs_list) + list(state.get("trsList") or [])
-    agency_places = {}
+    agency_places, agency_ids = {}, set()
     if agencies or statewide:
         for agency in agency_list:
             if not isinstance(agency, dict) or not agency.get("aid"):
@@ -477,11 +556,15 @@ def county_rows(s: Session, county: dict, agencies: bool, trunked: bool, progres
             aw = {**where, "source": str(a.get("agencyName") or agency.get("aName") or "").strip()[:60],
                   "lat": _number(a.get("lat")) or where["lat"], "lon": _number(a.get("lon")) or where["lon"]}
             agency_places.update(_subcats(a.get("cats"), aw))
+            agency_ids.add(agency["aid"])
             if tags and _count_subcats(a.get("cats")) > len(tags):
                 rows += _by_tags(s, "getAgencyFreqsByTag", "aid", agency["aid"], tags, _subcats(a.get("cats"), aw),
                                  aw, cache, progress)
             else:
                 rows += _cats(s, a.get("cats"), aw, cache, progress, progress, keep)
+    if tags and repeaters:
+        rows += _extra_repeaters(s, county, where, {**_subcats(info.get("cats"), where), **agency_places}, agency_ids,
+                                 statewide, keep, cache, progress)
     if trunked:
         for system in trs_list:
             if isinstance(system, dict) and system.get("sid"):

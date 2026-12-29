@@ -692,7 +692,7 @@ def fetch_dstarinfo(progress=_no_progress) -> list[dict]:
 
 
 def fetch_radioreference(counties: list[dict], username: str, password: str, agencies: bool, trunked: bool,
-                         progress=_no_progress, tags: list[int] | None = None) -> list[dict]:
+                         progress=_no_progress, tags: list[int] | None = None, repeaters: bool = True) -> list[dict]:
     """RadioReference's frequencies for these counties, with the user's own login (used here, never saved), into
     that account's own list. Each county replaces the account's last copy of it; all are deleted after 24 hours."""
     uid = users.user_id()
@@ -706,7 +706,7 @@ def fetch_radioreference(counties: list[dict], username: str, password: str, age
         progress(i, total, label)
         try:
             rows = radioreference.county_rows(session, county, agencies, trunked,
-                                              lambda text: progress(i, total, f"{label}: {text}"), tags)
+                                              lambda text: progress(i, total, f"{label}: {text}"), tags, repeaters)
         except (radioreference.RRError, httpx.HTTPError) as e:
             text = (str(e) if isinstance(e, radioreference.RRError) else explain("RadioReference", e))
             _log(uid, "radioreference", label, False, text)
@@ -726,10 +726,12 @@ def fetch_radioreference(counties: list[dict], username: str, password: str, age
                  or r["mode"].replace("FMN", "FM"))
             kinds[k] = kinds.get(k, 0) + 1
         left_out = session.__dict__.get("_cache", {}).pop("left_out", [])
+        far = session.__dict__.get("_cache", {}).pop("far", [])
         out.append({"text": f"{label}: {saved} frequenc{'y' if saved == 1 else 'ies'} saved from RadioReference"
                             + (f" ({', '.join(f'{n} {k[:-1] if n == 1 and k.endswith(chr(115)) else k}' for k, n in kinds.items())})"
                                if kinds else "")
                             + (f". Trunked systems left out: {'; '.join(left_out)}" if left_out else "")
+                            + (f". Wide-area systems, talkgroups elsewhere left out: {'; '.join(far)}" if far else "")
                             + ". Only you see them; they're deleted after 24 hours.", "error": False})
     progress(total, total, f"Done: {session.requests} requests to RadioReference")
     return out

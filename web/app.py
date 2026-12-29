@@ -1595,6 +1595,7 @@ class FetchInput(BaseModel):
     rr_agencies: bool = True
     rr_trunked: bool = False
     rr_tags: List[int] = Field(default=[], max_length=200)   # RadioReference tag ids; none = every frequency
+    rr_repeaters: bool = True   # with tag picks, the ham and GMRS repeaters too
 
 
 _SERVICES = ("radioid", "repeaterbook", "brandmeister", "dvref")
@@ -1715,7 +1716,7 @@ def fetch_data(service: str, req: FetchInput):
         elif service == "radioreference":
             messages = fetchers.fetch_radioreference([c.model_dump() for c in req.counties], req.rr_username,
                                                      req.rr_password, req.rr_agencies, req.rr_trunked, _report,
-                                                     [t for t in req.rr_tags if 0 < t < 100000])
+                                                     [t for t in req.rr_tags if 0 < t < 100000], req.rr_repeaters)
         elif chosen:
             messages = fetchers.fetch_continents(chosen, _report)
         else:
