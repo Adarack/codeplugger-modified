@@ -398,6 +398,11 @@ def test_trunked_systems_bring_their_talkgroups_and_fully_encrypted_ones_are_lef
     r = download(rr_trunked=True)
     text = r.json()["messages"][0]["text"]
     assert "Trunked systems left out: Feds Secure (every talkgroup is encrypted)" in text
+    conn = repeater_db.get_connection()   # the server keeps the message, so what was left out can be read later
+    kept = conn.execute("SELECT state, ok, message FROM downloads WHERE service = 'radioreference'").fetchall()
+    conn.close()
+    assert [(st, ok) for st, ok, _ in kept] == [(text.split(":")[0], 1)] and kept[0][2] in text
+    assert "left out: Feds Secure" in kept[0][2]
     found = search()["frequencies"]
     trunk = [f for f in found if f["kind"] == "trunk"]
     assert trunk and {f["category"] for f in trunk} == {"Mass Fire P25"} and all(f["tg_count"] == 2 for f in trunk)

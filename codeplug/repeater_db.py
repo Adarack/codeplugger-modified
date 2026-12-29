@@ -364,7 +364,7 @@ def get_connection(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
     conn.executescript(_SCHEMA)  # every statement is IF NOT EXISTS
     _add_column(conn, "uploaded_dmr", "network")
     _add_column(conn, "repeaterbook_requests", "state")
-    _add_column(conn, "downloads", "message")  # why a download failed, as the user was told; never a key
+    _add_column(conn, "downloads", "message")  # what the user was told (why it failed; RadioReference: what was left out); never a key
     for table in ("repeaters", "uploaded_dmr"):  # the account that uploaded a row; none for a site's download
         _add_column(conn, table, "added_by", "INTEGER")
     # A repeater is kept once per account that uploaded it (RepeaterBook's are private); an older key without the
@@ -882,7 +882,7 @@ def log_download(conn: sqlite3.Connection, user_id: int | None, service: str, st
                  now: float | None = None, message: str = "") -> None:
     with conn:
         conn.execute("INSERT INTO downloads (at, user_id, service, state, ok, message) VALUES (?, ?, ?, ?, ?, ?)",
-                     (time.time() if now is None else now, user_id, service, state or "", int(ok), message[:500]))
+                     (time.time() if now is None else now, user_id, service, state or "", int(ok), message[:2000]))
 
 
 def last_download(conn: sqlite3.Connection, service: str, state: str = "", user=None) -> tuple[float, str] | None:
