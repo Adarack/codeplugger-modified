@@ -102,7 +102,25 @@ class Session:
                           "and never saved.")
         self.spacing, self.max_requests, self.requests, self._last = spacing, max_requests, 0, 0.0
 
+    # Answers that describe how RadioReference's listings are arranged, never frequencies or talkgroups: a county's
+    # and an agency's lists, a state's agencies and systems, a system's talkgroup categories, the system types and
+    # modes. They hardly change, so with a store (fetchers.RRStore) they are kept STRUCTURE_DAYS and reused.
+    STRUCTURE = {"getCountyInfo": "ctid", "getAgencyInfo": "aid", "getStateInfo": "stid", "getTrsTalkgroupCats": "sid",
+                 "getTrsType": "id", "getMode": "mode"}
+    store = None
+
     def call(self, method: str, **params):
+        if self.store is not None and method in self.STRUCTURE:
+            name = f"{method}:{params.get(self.STRUCTURE[method])}"
+            kept = self.store.get(name)
+            if kept is not None:
+                return kept
+            answer = self._ask(method, **params)
+            self.store.put(name, answer)
+            return answer
+        return self._ask(method, **params)
+
+    def _ask(self, method: str, **params):
         if self.requests >= self.max_requests:
             raise RRError(f"Stopped after {self.max_requests} requests to RadioReference, this app's limit for one "
                           f"download. Download fewer counties at a time.")

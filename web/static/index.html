@@ -628,10 +628,12 @@
   /* the Miles column shows only when a location is set (step 4's "Measure from") */
   body.no-origin .miles-col { display: none; }
   .gmrs-warning { border-left: 4px solid #b45309; padding: .5rem .75rem; background: rgba(180, 83, 9, .08); }
-  .rr-counties { display: flex; flex-wrap: wrap; gap: .3rem 1rem; max-height: 14rem; overflow: auto; margin: .5rem 0; }
-  .rr-counties fieldset { border: 0; padding: 0; margin: 0 0 .4rem; width: 100%; display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
-  .rr-counties legend { font-weight: 600; width: 100%; }
-  .rr-counties label { font-weight: normal; white-space: nowrap; }
+  .rr-counties { margin: .3rem 0 .6rem; }
+  .rr-counties .tg-group-body { display: none; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0 .5rem;
+                                max-height: 16rem; overflow: auto; }
+  .rr-counties .tg-group.open .tg-group-body { display: grid; }
+  .rr-counties .tg-item { font-weight: normal; }
+  .rr-counties .rr-chosen-count { font-weight: 400; color: var(--text-faint); }
   dialog#gmrsDialog { max-width: 34rem; border-radius: 8px; border: 1px solid #b45309; padding: 1.2rem 1.4rem; }
   dialog#gmrsDialog::backdrop { background: rgba(0, 0, 0, .45); }
 </style>
@@ -1356,6 +1358,8 @@
             <div class="dl-col"><button class="secondary" type="button" id="btnRrCounties" onclick="loadRrCounties()">Choose counties</button></div>
           </div>
           <div id="rrCountyBox" class="hidden">
+            <input type="text" class="tg-search" id="rrCountySearch" placeholder="Search counties…" style="margin-top:.5rem"
+                   oninput="filterRrCounties()" aria-label="Search counties">
             <div id="rrCountyList" class="rr-counties" onchange="rrCountyPicked(event)"></div>
             <div class="row mb-1" style="align-items:flex-end;gap:.5rem">
               <div style="flex:1">
@@ -2279,6 +2283,10 @@
         const counties = rrChosenCounties();
         if (!counties.length) { say('Choose at least one county first ("Choose counties").', true); return; }
         if (!qs('#rrUser').value.trim() || !qs('#rrPass').value) { say('Enter your RadioReference username and password first.', true); return; }
+        const recent = rrRecent(counties);
+        if (recent.length && !confirm(`${recent.map(c => `${c.name} was downloaded ${ago(Date.now() - rrDone[c.ctid].at)}`).join(', ')}, `
+            + `with these same choices, and is still kept (24 hours). Downloading again uses RadioReference requests `
+            + `and gets the same frequencies. Download anyway?`)) return;
         body = JSON.stringify({ counties, rr_username: qs('#rrUser').value.trim(), rr_password: qs('#rrPass').value,
                                 rr_agencies: qs('#rrAgencies').checked, rr_trunked: qs('#rrTrunked').checked,
                                 rr_tags: rrChosenTags().map(t => t.id), rr_repeaters: qs('#rrRepeaters').checked });
@@ -2320,6 +2328,13 @@
         try { ({ messages } = await fetchWhenFree(service, body)); }
         finally { stop(); }
         messages.forEach(m => say(m.text, m.error));
+        if (service === 'radioreference') {   // the counties that came, for the next download's question
+          const sent = JSON.parse(body), picks = rrPicksOf(sent);
+          sent.counties.forEach(c => {
+            if (messages.some(m => !m.error && m.text.startsWith(`${c.name}, ${c.state}:`))) rrDone[c.ctid] = { at: Date.now(), picks };
+          });
+          saveSelectionsSoon();
+        }
         await loadPauses();
         clearResults();
         await loadLists();
@@ -2449,6 +2464,7 @@
         rr_agencies: qs('#rrAgencies').checked,
         rr_trunked: qs('#rrTrunked').checked,
         rr_repeaters: qs('#rrRepeaters').checked,
+        rr_done: rrDone,
         rr_tags: rrChosenTags(),
         rr_tag_list: rrTagList,
         power: qs('#power').value,
@@ -2492,6 +2508,7 @@
       if (typeof s.rr_agencies === 'boolean') qs('#rrAgencies').checked = s.rr_agencies;
       if (typeof s.rr_trunked === 'boolean') qs('#rrTrunked').checked = s.rr_trunked;
       if (typeof s.rr_repeaters === 'boolean') qs('#rrRepeaters').checked = s.rr_repeaters;
+      if (s.rr_done && typeof s.rr_done === 'object') rrDone = s.rr_done;
       if (Array.isArray(s.rr_tag_list)) rrTagList = s.rr_tag_list.filter(t => t && Number.isInteger(t.id) && typeof t.name === 'string');
       if (Array.isArray(s.rr_tags)) s.rr_tags.filter(t => t && Number.isInteger(t.id) && typeof t.name === 'string').forEach(addRrTagChip);
       renderRrTagSelect();
@@ -3010,18 +3027,57 @@
       renderRrTagSelect();
     }
     function rrChosenCounties() {
-      return [...qsa('#rrCountyList input:checked')].map(cb => ({ ctid: parseInt(cb.value, 10), name: cb.dataset.name, state: cb.dataset.state }));
+      return [...qsa('#rrCountyList input:checked')].map(cb => ({ ctid: parseInt(cb.value, 10), name: cb.dataset.name,
+        state: cb.dataset.state, ...(cb.dataset.stid ? { stid: parseInt(cb.dataset.stid, 10) } : {}) }));
     }
+    // Counties downloaded in the last 24 hours, with what was picked (ctid -> {at, picks}): asking again for the same
+    // thing only uses up requests, so the download asks first. Kept in the saved selections.
+    let rrDone = {};
+    const rrPicksOf = b => JSON.stringify({ a: b.rr_agencies, t: b.rr_trunked, r: b.rr_repeaters,
+      g: [...b.rr_tags].sort((x, y) => x - y) });
+    const rrPicks = () => JSON.stringify({ a: qs('#rrAgencies').checked, t: qs('#rrTrunked').checked,
+      r: qs('#rrRepeaters').checked, g: rrChosenTags().map(t => t.id).sort((x, y) => x - y) });
+    function rrRecent(counties) {
+      const now = Date.now(), picks = rrPicks();
+      Object.keys(rrDone).forEach(k => { if (now - rrDone[k].at >= 864e5) delete rrDone[k]; });
+      return counties.filter(c => rrDone[c.ctid] && rrDone[c.ctid].picks === picks);
+    }
+    function ago(ms) {
+      const m = Math.round(ms / 6e4);
+      return m < 1 ? 'just now' : m < 60 ? `${m} minute${m === 1 ? '' : 's'} ago` : `${Math.round(m / 60)} hour${Math.round(m / 60) === 1 ? '' : 's'} ago`;
+    }
+    /** One closed group a state, like the talkgroups in step 6: the header counts what is chosen in it. */
     function renderRrCounties(list, chosen = []) {
       const on = new Set(chosen.map(c => String(c.ctid)));
+      const open = new Set([...qsa('#rrCountyList .tg-group.open')].map(g => g.dataset.state));
       const byState = {};
       list.forEach(c => (byState[c.state] = byState[c.state] || []).push(c));
       qs('#rrCountyList').innerHTML = Object.entries(byState).map(([state, cs]) =>
-        `<fieldset><legend>${escapeHtml(state)}</legend>${cs.map(c => `<label><input type="checkbox" value="${c.ctid}"
-          data-name="${escapeHtml(c.name)}" data-state="${escapeHtml(c.state)}" ${on.has(String(c.ctid)) ? 'checked' : ''}>
-          ${escapeHtml(c.name)}</label>`).join('')}</fieldset>`).join('');
+        `<div class="tg-group${open.has(state) ? ' open' : ''}" data-state="${escapeHtml(state)}">
+          <div class="tg-group-header" onclick="toggleTGGroup(this.parentElement)" role="button" tabindex="0"
+               onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleTGGroup(this.parentElement); }">
+            <span>${escapeHtml(state)} <span class="rr-chosen-count"></span></span><span class="chevron">▸</span>
+          </div>
+          <div class="tg-group-body">${cs.map(c => `<label class="tg-item"><input type="checkbox" value="${c.ctid}"
+            data-name="${escapeHtml(c.name)}" data-state="${escapeHtml(c.state)}"${c.stid ? ` data-stid="${c.stid}"` : ''}
+            ${on.has(String(c.ctid)) ? 'checked' : ''}><span>${escapeHtml(c.name)}</span></label>`).join('')}</div>
+        </div>`).join('');
       show(qs('#rrCountyBox'));
+      filterRrCounties();
       rrCountyPicked();
+    }
+    /** Hides the counties that don't match, and opens the states that have a match. */
+    function filterRrCounties() {
+      const f = qs('#rrCountySearch').value.trim().toLowerCase();
+      qsa('#rrCountyList .tg-group').forEach(g => {
+        let shown = 0;
+        g.querySelectorAll('.tg-item').forEach(l => {
+          const hit = !f || l.textContent.toLowerCase().includes(f);
+          l.classList.toggle('hidden', !hit); shown += hit;
+        });
+        g.classList.toggle('hidden', !shown);
+        if (f && shown) g.classList.add('open');
+      });
     }
     function rrCountyPicked(e) {
       const picked = rrChosenCounties();
@@ -3029,6 +3085,11 @@
         e.target.checked = false;
         listMessage(`Up to ${RR_MAX} counties a download: download these, then choose more.`, true, '#rrMessages');
       }
+      qsa('#rrCountyList .tg-group').forEach(g => {
+        const names = [...g.querySelectorAll('input:checked')].map(cb => cb.dataset.name);
+        g.querySelector('.rr-chosen-count').textContent =
+          `(${g.querySelectorAll('input').length} counties${names.length ? ' · chosen: ' + names.join(', ') : ''})`;
+      });
       const n = rrChosenCounties().length, t = rrChosenTags().length;
       qs('#rrPicked').textContent = !n ? '' : `${n} count${n === 1 ? 'y' : 'ies'} chosen · ` + (t
         ? `about ${n * (t + 1) + 1 + (qs('#rrRepeaters').checked ? n + 8 * new Set(rrChosenCounties().map(c => c.state)).size : 0)} requests${qs('#rrAgencies').checked ? ', plus a few for each agency' : ''}`
