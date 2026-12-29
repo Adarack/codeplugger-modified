@@ -573,6 +573,23 @@ Without a list you can still add talkgroups by hand.
 Check that each source allows your use before you import it. Don't commit or redistribute the results;
 `.gitignore` and `.dockerignore` exclude them.
 
+### Moving your data to another copy (for use offline)
+
+Do the downloads and searches on a server, then take everything to your own copy of CodePlugger (on a laptop in the
+field, say): *My files › Move your data to another copy*. **Export my data** makes one ZIP with your settings and
+choices, your own repeaters, My files, codeplug history, what you downloaded (RepeaterBook, RadioReference, myGMRS,
+your uploads) and the shared lists (RadioID's repeaters and, if ticked, its contacts; NEDECN, DVRef, TGIF, SystemX,
+D-STAR, BrandMeister, RadioReference's county lists). In the other copy, **Import an export** brings it in.
+
+- API keys, passwords and other accounts' data are never in the file: enter your keys again in the other copy.
+- RepeaterBook's and RadioReference's data keeps the time it was first downloaded, so it is still deleted 24 hours
+  after that, in the other copy too; rows already older aren't imported. Your RepeaterBook requests come along, so
+  the daily limits still count them. Codeplugs you made stay in My files.
+- Settings and choices in the file replace the other copy's; repeaters, files and lists are added, and a list the
+  other copy has a newer version of is kept.
+- On a server with several accounts, only an admin's import replaces the shared lists.
+- The file is for your own use: don't share it.
+
 ---
 
 ## Output
