@@ -34,7 +34,8 @@ in with your own [RadioReference.com](https://www.radioreference.com/) Premium l
 RadioReference for that download only and never saved. Add tags (Law Dispatch, Fire-Tac, Aircraft …, or a whole
 group such as *Fire*) to download only those: a request a tag instead of one for every list in the county. The app keeps the conventional frequencies the DM-32UV can
 receive (FM, narrow FM and DMR; with WaveX also P25, NXDN, the air band as AM, and the control channels of P25 Phase 1
-and DMR Tier III trunked systems, which WaveX can follow, with their talkgroups' names; for a wide-area system
+and DMR Tier III trunked systems, which WaveX can follow, with their talkgroups' names (a Phase II system's
+Phase I talkgroups only; Capacity Max, Connect Plus and Capacity Plus left out); for a wide-area system
 such as a statewide or nationwide one, only the talkgroups within 50 miles of the county). Fully encrypted
 frequencies and talkgroups are left out, and so is a trunked system whose talkgroups are all encrypted. Ham and
 GMRS repeaters RadioReference lists join step 5's lists (Analog FM, DMR, Other digital, GMRS) instead, marked

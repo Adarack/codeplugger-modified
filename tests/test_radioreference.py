@@ -562,7 +562,9 @@ def test_the_flavor_decides_dmr_tier_iii_and_p25_phase_ii_and_far_bands_cost_no_
                "getTrsFlavor": [{"sType": 8, "sFlavor": 20, "sFlavorDescr": "Phase I"},
                                 {"sType": 8, "sFlavor": 33, "sFlavorDescr": "Phase II"},
                                 {"sType": 12, "sFlavor": 49, "sFlavorDescr": "Tier III"},
-                                {"sType": 12, "sFlavor": 32, "sFlavorDescr": "Connect Plus"}],
+                                {"sType": 12, "sFlavor": 32, "sFlavorDescr": "Connect Plus"},
+                                {"sType": 12, "sFlavor": 46, "sFlavorDescr": "Tier 3 Capacity Max"},
+                                {"sType": 12, "sFlavor": 38, "sFlavorDescr": "Tier 3 Standard"}],
                "getTrsSites": lambda p: sites[p["sid"]],
                "getTrsTalkgroupCats": [],
                "getTrsTalkgroups": [{"tgDec": 100, "tgAlpha": "Dispatch", "enc": 0}]})
@@ -571,12 +573,39 @@ def test_the_flavor_decides_dmr_tier_iii_and_p25_phase_ii_and_far_bands_cost_no_
         s, {"sid": sid, "sName": f"System {sid}", "sType": stype, "sFlavor": flavor}, 1234, where, cache)
     dmr = rows(1, 12, 49)
     assert [(r["mode"], r["rx_freq"], r["system"]) for r in dmr] == [("DMR", 452.1, "DMR Tier III")]
-    assert rows(2, 12, 32) == [] and rows(3, 8, 33) == []
+    assert rows(2, 12, 32) == []
+    s.answers["getTrsTalkgroups"] = [{"tgDec": 100, "tgAlpha": "Dispatch", "enc": 0, "tgMode": "T"}]
+    assert rows(3, 8, 33) == []                           # Phase II with only TDMA talkgroups
+    s.answers["getTrsTalkgroups"] = [{"tgDec": 100, "tgAlpha": "Dispatch", "enc": 0}]
     s.calls.clear()
     assert rows(4, 8, 20) == []                           # 800 MHz: no talkgroups asked for
     assert [m for m, _ in s.calls] == ["getTrsSites"]
     assert [r["mode"] for r in rows(5, 8, 20)] == ["P25"]
     assert cache["left_out"] == ["System 2 (Connect Plus: WaveX follows DMR Tier III only)",
-                                 "System 3 (P25 Phase II: WaveX hears Phase I only)",
+                                 "System 3 (P25 Phase II, every talkgroup TDMA: WaveX hears Phase I only)",
                                  "System 4 (control channels on 800 MHz: outside the radio's bands)"]
     assert [m for m, _ in s.calls].count("getTrsFlavor") == 0   # asked once, at the first system
+
+
+
+def test_a_phase_ii_system_keeps_its_phase_i_talkgroups_and_capacity_max_is_left_out():
+    site = [{"siteNumber": 1, "siteCtid": 1234, "tdma_cc": 0, "nac": "1A3",
+             "siteFreqs": [{"freq": 453.7375, "use": "c", "colorCode": ""}]}]
+    s = _Stub({"getTrsType": [{"sType": 8, "sTypeDescr": "Project 25"}, {"sType": 12, "sTypeDescr": "DMR"}],
+               "getTrsFlavor": [{"sType": 8, "sFlavor": 33, "sFlavorDescr": "Phase II"},
+                                {"sType": 12, "sFlavor": 46, "sFlavorDescr": "Tier 3 Capacity Max"},
+                                {"sType": 12, "sFlavor": 49, "sFlavorDescr": "Tier 3 Non-Standard"}],
+               "getTrsSites": site, "getTrsTalkgroupCats": [],
+               "getTrsTalkgroups": [{"tgDec": 1, "tgAlpha": "Regional PD", "enc": 0, "tgMode": "D"},
+                                    {"tgDec": 2, "tgAlpha": "Chicopee PD", "enc": 0, "tgMode": "T"},
+                                    {"tgDec": 3, "tgAlpha": "Regional FD", "enc": 0, "tgMode": "TE"},
+                                    {"tgDec": 4, "tgAlpha": "Ops", "enc": 1, "tgMode": "DE"}]})
+    cache = {}
+    rows = radioreference._trunk_rows(s, {"sid": 1, "sName": "WestComm", "sType": 8, "sFlavor": 33}, 1234,
+                                      {"county": "Hampden", "state": "Massachusetts"}, cache)
+    assert [(r["mode"], r["system"]) for r in rows] == [("P25", "Project 25 Phase II")]
+    assert json.loads(rows[0]["talkgroups"]) == [[1, "Regional PD", 0], [4, "Ops", 1]]
+    assert cache["tdma"] == ["WestComm: 2"] and cache["tg_modes"] == {"D", "T", "TE", "DE"}
+    assert radioreference._trunk_rows(s, {"sid": 2, "sName": "Cap Max", "sType": 12, "sFlavor": 46}, 1234, {}, cache) == []
+    assert cache["left_out"] == ["Cap Max (Tier 3 Capacity Max: WaveX follows DMR Tier III only)"]
+    assert radioreference._trunk_rows(s, {"sid": 3, "sName": "ICE T3", "sType": 12, "sFlavor": 49}, 1234, {}, cache)

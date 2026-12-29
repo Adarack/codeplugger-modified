@@ -749,11 +749,21 @@ def fetch_radioreference(counties: list[dict], username: str, password: str, age
             kinds[k] = kinds.get(k, 0) + 1
         left_out = session.__dict__.get("_cache", {}).pop("left_out", [])
         far = session.__dict__.get("_cache", {}).pop("far", [])
+        tdma = session.__dict__.get("_cache", {}).pop("tdma", [])
         out.append({"text": f"{label}: {saved} frequenc{'y' if saved == 1 else 'ies'} saved from RadioReference"
                             + (f" ({', '.join(f'{n} {k[:-1] if n == 1 and k.endswith(chr(115)) else k}' for k, n in kinds.items())})"
                                if kinds else "")
                             + (f". Trunked systems left out: {'; '.join(left_out)}" if left_out else "")
                             + (f". Wide-area systems, talkgroups elsewhere left out: {'; '.join(far)}" if far else "")
+                            + (f". Phase II (TDMA) talkgroups left out, WaveX hears Phase I only: {'; '.join(tdma)}"
+                               if tdma else "")
                             + ". Only you see them; they're deleted after 24 hours.", "error": False})
+    modes = session.__dict__.get("_cache", {}).get("tg_modes")
+    if modes:   # the talkgroup mode letters RadioReference uses ("D", "T", "DE" ...), never the data: to check them
+        conn = repeater_db.get_connection()
+        try:
+            repeater_db.save_site_fields(conn, "radioreference-tgmode", modes)
+        finally:
+            conn.close()
     progress(total, total, f"Done: {session.requests} requests to RadioReference")
     return out
