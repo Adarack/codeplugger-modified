@@ -796,6 +796,24 @@
           <thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Kept</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="filesTbody"></tbody>
         </table>
+        <details id="moveDetails" style="margin-top:1rem">
+          <summary style="cursor:pointer;font-size:.88rem;font-weight:600;color:var(--text-dim)">
+            Move your data to another copy (for use offline)
+          </summary>
+          <p class="muted mt-1">Do the downloads and searches here, then take everything to your own copy of CodePlugger
+            (on a laptop in the field, say): your settings and choices, your repeaters, My files, what you downloaded,
+            and the shared lists. Export here, then import the file there. API keys and passwords are never in it.
+            RepeaterBook's and RadioReference's data is still deleted 24 hours after you first downloaded it, in the
+            other copy too: move it the same day. The file is for your own use: don't share it.</p>
+          <div class="row" style="align-items:center;gap:.75rem;flex-wrap:wrap">
+            <label style="font-weight:normal"><input type="checkbox" id="exportContacts" checked> With RadioID's contact
+              list (large)</label>
+            <button class="secondary" type="button" id="btnExport" onclick="exportMyData()">Export my data</button>
+          </div>
+          <label for="importData" class="mt-1">Import an export (from another copy)</label>
+          <input type="file" id="importData" accept=".zip,application/zip" onchange="importMyData(this)">
+          <div id="moveMessages" class="mt-1" role="status"></div>
+        </details>
         </details>
       </section>
 
@@ -1742,6 +1760,39 @@
           </td>
         </tr>`).join('');
       showKeptProjects();
+    }
+    /** The whole account as one ZIP (GET /api/export): the browser downloads it. */
+    function exportMyData() {
+      const b = qs('#btnExport'), label = b.textContent;
+      busy(b, 'Preparing the file…');
+      location.href = '/api/export?contacts=' + qs('#exportContacts').checked;
+      setTimeout(() => idle(b, label), 4000);
+    }
+    /** An export from another copy, brought into this account (PUT /api/import); then the page is read again. */
+    async function importMyData(input) {
+      const f = input.files[0], say = (t, e) => listMessage(t, e, '#moveMessages');
+      if (!f) return;
+      qs('#moveMessages').replaceChildren();
+      if (!confirm(`Bring ${f.name} into this account? Its settings and choices replace yours here; your repeaters, `
+          + 'files and lists are added, unless this copy already has newer ones.')) { input.value = ''; return; }
+      input.disabled = true;
+      say('Importing…');
+      try {
+        const r = await api('/api/import', { method: 'PUT', headers: { 'Content-Type': 'application/zip' }, body: f });
+        qs('#moveMessages').replaceChildren();
+        const got = Object.entries(r.imported || {}).map(([k, n]) => `${k.replace(/_/g, ' ')}: ${n}`);
+        say(got.length ? `Imported. ${got.join(' · ')}.` : 'Nothing new to import: this copy already has all of it.');
+        (r.notes || []).forEach(n => say(n, true));
+        const again = document.createElement('button');
+        again.className = 'secondary'; again.type = 'button'; again.textContent = 'Reload the page to use it';
+        again.onclick = () => location.reload();
+        qs('#moveMessages').appendChild(again);
+      } catch (e) {
+        qs('#moveMessages').replaceChildren();
+        say(why(e, 'The export could not be imported.'), true);
+      } finally {
+        input.value = ''; input.disabled = false;
+      }
     }
     async function uploadMyFiles(input) {
       qs('#fileMessages').replaceChildren();

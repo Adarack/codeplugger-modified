@@ -2931,3 +2931,63 @@ def generate(req: GenerateRequest):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+
+
+# ---------------------------------------------------------------------------
+# Move your data to another copy (codeplug/transfer.py): export everything to one ZIP, bring it in elsewhere
+# ---------------------------------------------------------------------------
+@app.get("/api/export")
+def export_my_data(contacts: bool = True):
+    """This account's data and the shared lists, as one ZIP for another copy of CodePlugger (no keys, no passwords)."""
+    import tempfile
+    from starlette.background import BackgroundTask
+    from codeplug import transfer
+    uid = users.user_id()
+    fd, name = tempfile.mkstemp(suffix=".zip")
+    os.close(fd)
+    conn = repeater_db.get_connection()
+    try:
+        transfer.export(conn, uid, Path(name), contacts=contacts)
+        who = re.sub(r"[^A-Za-z0-9_-]+", "-", str((users.get(conn, uid) or {}).get("username") or "me"))[:40]
+    except Exception:
+        os.unlink(name)
+        raise
+    finally:
+        conn.close()
+    return FileResponse(name, media_type="application/zip", headers={"Cache-Control": "no-store"},
+                        filename=f"codeplugger-export-{who}-{datetime.now():%Y%m%d-%H%M}.zip",
+                        background=BackgroundTask(os.unlink, name))
+
+
+@app.put("/api/import")
+async def import_my_data(request: Request):
+    """An export from another copy, sent as the request body, brought into this account (transfer.import_)."""
+    import tempfile
+    from codeplug import transfer
+    fd, name = tempfile.mkstemp(suffix=".zip")
+    try:
+        size = 0
+        with os.fdopen(fd, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > transfer.MAX_IMPORT:
+                    raise HTTPException(status_code=413, detail=f"That file is too big: at most "
+                                                                f"{transfer.MAX_IMPORT // (1024 * 1024)} MB.")
+                out.write(chunk)
+        uid = users.user_id()
+        if not _fetching.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="A download is running: bring the export in when it's done.")
+        try:
+            def work():
+                conn = repeater_db.get_connection()
+                try:
+                    return transfer.import_(conn, uid, Path(name), admin=users.is_admin(uid))
+                finally:
+                    conn.close()
+            return await run_in_threadpool(work)
+        except transfer.TransferError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        finally:
+            _fetching.release()
+    finally:
+        os.unlink(name)
