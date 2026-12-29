@@ -106,7 +106,7 @@ class Session:
     # and an agency's lists, a state's agencies and systems, a system's talkgroup categories, the system types and
     # modes. They hardly change, so with a store (fetchers.RRStore) they are kept STRUCTURE_DAYS and reused.
     STRUCTURE = {"getCountyInfo": "ctid", "getAgencyInfo": "aid", "getStateInfo": "stid", "getTrsTalkgroupCats": "sid",
-                 "getTrsType": "id", "getMode": "mode"}
+                 "getTrsType": "id", "getTrsFlavor": "id", "getMode": "mode"}
     store = None
 
     def call(self, method: str, **params):
@@ -463,41 +463,69 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
     if "types" not in cache:
         cache["types"] = {t.get("sType"): str(t.get("sTypeDescr") or "") for t in s.call("getTrsType", id=0) or []}
     kind_text = cache["types"].get(system.get("sType"), "")
-    if re.search(r"phase\s*(ii|2)", kind_text, re.I):
-        return []
     if re.search(r"project\s*25|p25|apco", kind_text, re.I):
         mode = "P25"
-    elif re.search(r"tier\s*(iii|3)", kind_text, re.I):
+    elif re.search(r"\bdmr\b|tier\s*(iii|3)", kind_text, re.I):
         mode = "DMR"
     else:
-        return []          # Motorola, EDACS, LTR, Capacity Plus ...: not ones WaveX follows
+        return []          # Motorola, EDACS, LTR, NXDN trunking ...: not ones WaveX follows
+    # The flavor says which P25 phase or which DMR kind (Tier III, Connect Plus, Capacity Plus/Max ...): the type
+    # alone doesn't. One request for every flavor, kept with the structure.
+    if "flavors" not in cache:
+        try:
+            cache["flavors"] = {(f.get("sType"), f.get("sFlavor")): str(f.get("sFlavorDescr") or "")
+                                for f in s.call("getTrsFlavor", id=0) or [] if isinstance(f, dict)}
+        except (RRError, httpx.HTTPError):
+            cache["flavors"] = {}
+    flavor = cache["flavors"].get((system.get("sType"), system.get("sFlavor")), "")
     name = str(system.get("sName") or "").strip()[:60]
-    center = (where["lat"], where["lon"]) if where.get("lat") and where.get("lon") else None
-    talkgroups, why = _talkgroups(s, system, cache, keep, center, where.get("county") or "")
-    if why:
-        cache.setdefault("left_out", []).append(f"{name} ({why})")
+    both = f"{kind_text} {flavor}"
+    if re.search(r"phase\s*(ii|2)", both, re.I):
+        cache.setdefault("left_out", []).append(f"{name} (P25 Phase II: WaveX hears Phase I only)")
         return []
+    if mode == "DMR" and not re.search(r"tier\s*(iii|3)", both, re.I):
+        if flavor:   # without the flavor list nothing is known: say nothing rather than guess
+            cache.setdefault("left_out", []).append(f"{name} ({flavor}: WaveX follows DMR Tier III only)")
+        return []
+    # The sites first: a system with no control channel in the radio's bands (800 MHz ...) costs no more requests.
     sites = [x for x in s.call("getTrsSites", sid=system["sid"]) or [] if isinstance(x, dict)]
     here = [x for x in sites if x.get("siteCtid") == ctid] or sites[:10]
-    rows = []
+    controls, bands = [], set()
     for site in here:
         if int(site.get("tdma_cc") or 0):
             continue
         for f in site.get("siteFreqs") or []:
             use = str(f.get("use") or "").strip().lower()
             mhz = _number(f.get("freq"))
-            if use not in ("c", "d", "a") or receivable(mhz) != "radio":
+            if use not in ("c", "d", "a"):
                 continue
-            rows.append({**where, "kind": "trunk", "fid": None, "rx_freq": mhz, "input": None, "mode": mode, "tone": "",
-                         "nac": str(site.get("nac") or "").strip(), "ran": None, "tone_text": "",
-                         "alpha": f"{name[:10]} {site.get('siteNumber') or ''}".strip()[:30],
-                         "descr": f"{name}, site {site.get('siteNumber') or '?'} {str(site.get('siteDescr') or '').strip()}"
-                                  f" ({'control' if use in ('c', 'd') else 'alternate control'})"[:120],
-                         "tags": "Trunked control", "enc": 0, "color_code": str(f.get("colorCode") or "").strip(),
-                         "tg": "", "slot": "", "category": name, "subcategory": f"Site {site.get('siteNumber') or ''}",
-                         "lat": _number(site.get("lat")) or where.get("lat"), "lon": _number(site.get("lon")) or where.get("lon"),
-                         "system": kind_text[:40], "updated": str(system.get("lastUpdated") or "")[:10],
-                         "sid": system["sid"], "talkgroups": json.dumps(talkgroups, separators=(",", ":"))})
+            if receivable(mhz) != "radio":
+                if mhz:
+                    bands.add(f"{int(mhz // 100) * 100} MHz")
+                continue
+            controls.append((site, f, use, mhz))
+    if not controls:
+        why = (f"control channels on {', '.join(sorted(bands))}: outside the radio's bands" if bands
+               else "no control channel listed the radio can use")
+        cache.setdefault("left_out", []).append(f"{name} ({why})")
+        return []
+    center = (where["lat"], where["lon"]) if where.get("lat") and where.get("lon") else None
+    talkgroups, why = _talkgroups(s, system, cache, keep, center, where.get("county") or "")
+    if why:
+        cache.setdefault("left_out", []).append(f"{name} ({why})")
+        return []
+    rows = []
+    for site, f, use, mhz in controls:
+        rows.append({**where, "kind": "trunk", "fid": None, "rx_freq": mhz, "input": None, "mode": mode, "tone": "",
+                     "nac": str(site.get("nac") or "").strip(), "ran": None, "tone_text": "",
+                     "alpha": f"{name[:10]} {site.get('siteNumber') or ''}".strip()[:30],
+                     "descr": f"{name}, site {site.get('siteNumber') or '?'} {str(site.get('siteDescr') or '').strip()}"
+                              f" ({'control' if use in ('c', 'd') else 'alternate control'})"[:120],
+                     "tags": "Trunked control", "enc": 0, "color_code": str(f.get("colorCode") or "").strip(),
+                     "tg": "", "slot": "", "category": name, "subcategory": f"Site {site.get('siteNumber') or ''}",
+                     "lat": _number(site.get("lat")) or where.get("lat"), "lon": _number(site.get("lon")) or where.get("lon"),
+                     "system": f"{kind_text} {flavor}".strip()[:40], "updated": str(system.get("lastUpdated") or "")[:10],
+                     "sid": system["sid"], "talkgroups": json.dumps(talkgroups, separators=(",", ":"))})
     return rows
 
 

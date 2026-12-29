@@ -84,6 +84,8 @@ ANSWERS = {
         + "</return>",
     "getTrsType": '<return xsi:type="SOAP-ENC:Array">' + item("trsTypeDef", sType=8, sTypeDescr="Project 25 Phase I")
         + item("trsTypeDef", sType=1, sTypeDescr="Motorola Type II Smartnet") + "</return>",
+    "getTrsFlavor": '<return xsi:type="SOAP-ENC:Array">' + item("trsFlavorDef", sType=8, sFlavor=1, sFlavorDescr="Phase I")
+        + item("trsFlavorDef", sType=1, sFlavor=1, sFlavorDescr="Type II") + "</return>",
     "getTrsSites": '<return xsi:type="SOAP-ENC:Array">' + item(
         "TrsSite", siteId=1, sid=500, siteNumber=3, siteDescr="Mount Tom", nac="5A1", siteCtid=1234, tdma_cc=0,
         lat=42.2, lon=-72.6, siteFreqs=[item("TrsSiteFreq", lcn=1, freq=154.1, use="c", colorCode="", ch_id=""),
@@ -400,7 +402,8 @@ def test_trunked_systems_bring_their_talkgroups_and_fully_encrypted_ones_are_lef
     trunk = [f for f in found if f["kind"] == "trunk"]
     assert trunk and {f["category"] for f in trunk} == {"Mass Fire P25"} and all(f["tg_count"] == 2 for f in trunk)
     assert all(f["sid"] == 500 for f in trunk)
-    assert not any(m == "getTrsSites" and "<sid xsi:type=\"xsd:int\">502<" in b for m, b in rr)   # no more requests
+    asked = [m for m, b in rr if '<sid xsi:type="xsd:int">502<' in b]
+    assert asked.index("getTrsSites") < asked.index("getTrsTalkgroups")     # sites first: out-of-band costs less
 
     g = generate(scanner_rows(), scanner_listen_only=True, firmware="wavex", wavex_project=project())
     assert g.status_code == 200, g.text
@@ -548,3 +551,32 @@ def test_a_second_download_reuses_the_structure_but_asks_for_frequencies_again(r
     rr.clear()
     download(rr_trunked=True)
     assert "getCountyInfo" in [m for m, _ in rr]
+
+
+
+def test_the_flavor_decides_dmr_tier_iii_and_p25_phase_ii_and_far_bands_cost_no_talkgroup_requests():
+    site = lambda mhz: [{"siteNumber": 1, "siteCtid": 1234, "tdma_cc": 0, "nac": "293",
+                         "siteFreqs": [{"freq": mhz, "use": "c", "colorCode": "1"}]}]
+    sites = {1: site(452.1), 2: site(452.2), 3: site(452.3), 4: site(851.0125), 5: site(453.4)}
+    s = _Stub({"getTrsType": [{"sType": 8, "sTypeDescr": "Project 25"}, {"sType": 12, "sTypeDescr": "DMR"}],
+               "getTrsFlavor": [{"sType": 8, "sFlavor": 20, "sFlavorDescr": "Phase I"},
+                                {"sType": 8, "sFlavor": 33, "sFlavorDescr": "Phase II"},
+                                {"sType": 12, "sFlavor": 49, "sFlavorDescr": "Tier III"},
+                                {"sType": 12, "sFlavor": 32, "sFlavorDescr": "Connect Plus"}],
+               "getTrsSites": lambda p: sites[p["sid"]],
+               "getTrsTalkgroupCats": [],
+               "getTrsTalkgroups": [{"tgDec": 100, "tgAlpha": "Dispatch", "enc": 0}]})
+    where, cache = {"county": "Hampden", "state": "Massachusetts"}, {}
+    rows = lambda sid, stype, flavor: radioreference._trunk_rows(
+        s, {"sid": sid, "sName": f"System {sid}", "sType": stype, "sFlavor": flavor}, 1234, where, cache)
+    dmr = rows(1, 12, 49)
+    assert [(r["mode"], r["rx_freq"], r["system"]) for r in dmr] == [("DMR", 452.1, "DMR Tier III")]
+    assert rows(2, 12, 32) == [] and rows(3, 8, 33) == []
+    s.calls.clear()
+    assert rows(4, 8, 20) == []                           # 800 MHz: no talkgroups asked for
+    assert [m for m, _ in s.calls] == ["getTrsSites"]
+    assert [r["mode"] for r in rows(5, 8, 20)] == ["P25"]
+    assert cache["left_out"] == ["System 2 (Connect Plus: WaveX follows DMR Tier III only)",
+                                 "System 3 (P25 Phase II: WaveX hears Phase I only)",
+                                 "System 4 (control channels on 800 MHz: outside the radio's bands)"]
+    assert [m for m, _ in s.calls].count("getTrsFlavor") == 0   # asked once, at the first system
