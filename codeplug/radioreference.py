@@ -167,7 +167,7 @@ def counties(s: Session, states: list[str]) -> list[dict]:
         info = s.call("getStateInfo", stid=stid) or {}
         for c in info.get("countyList") or []:
             if c.get("ctid"):
-                out.append({"ctid": c["ctid"], "name": str(c.get("countyName") or "").strip(), "state": state})
+                out.append({"ctid": c["ctid"], "name": str(c.get("countyName") or "").strip(), "state": state, "stid": stid})
     return out
 
 

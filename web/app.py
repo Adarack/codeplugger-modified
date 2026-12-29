@@ -1387,22 +1387,47 @@ def radioreference_status():
 
 @app.post("/api/radioreference/counties")
 def radioreference_counties(req: RRLogin):
-    """The counties of the chosen states, asked of RadioReference with the user's own login (not saved)."""
+    """The counties of the chosen states and RadioReference's tags. They're the same for everyone and hardly change, so
+    they are stored (repeater_db.rr_lists): RadioReference is asked, with the user's own login (not saved), only for
+    states never asked for, or when a stored list is RR_LIST_DAYS old and a login is given. Without a login, what is
+    stored is answered, and `missing_states` names the rest."""
     states = [s for s in dict.fromkeys(req.states) if s in fetchers._FIPS]
     if not states:
         raise HTTPException(status_code=400, detail="Add at least one US state in step 3 first.")
+    login = bool(req.username.strip() and req.password)
+    conn = repeater_db.get_connection()
     try:
-        session = radioreference.Session(req.username, req.password, max_requests=2 + len(states))
-        found = radioreference.counties(session, states)
-    except radioreference.RRError as e:
-        log_error("RadioReference counties", str(e))
-        raise HTTPException(status_code=400, detail=str(e))
-    try:   # the tags to pick from; without them every frequency is downloaded, as before
-        tags = radioreference.tag_list(session)
-    except (radioreference.RRError, httpx.HTTPError) as e:
-        log_error("RadioReference tags", str(e))
-        tags = []
-    return {"counties": found, "tags": tags}
+        stored = {st: repeater_db.rr_list(conn, f"counties:{st}") for st in states}
+        tags, tags_fresh = repeater_db.rr_list(conn, "tags")
+    finally:
+        conn.close()
+    ask = [st for st, (value, fresh) in stored.items() if value is None or (login and not fresh)]
+    if ask and login:
+        try:
+            session = radioreference.Session(req.username, req.password, max_requests=2 + len(ask))
+            found = radioreference.counties(session, ask)
+        except radioreference.RRError as e:
+            log_error("RadioReference counties", str(e))
+            raise HTTPException(status_code=400, detail=str(e))
+        conn = repeater_db.get_connection()
+        try:
+            for st in ask:
+                stored[st] = ([c for c in found if c["state"] == st], True)
+                repeater_db.save_rr_list(conn, f"counties:{st}", stored[st][0])
+            if tags is None or not tags_fresh:   # the tags to pick from; without them every frequency is downloaded
+                try:
+                    tags = radioreference.tag_list(session)
+                    repeater_db.save_rr_list(conn, "tags", tags)
+                except (radioreference.RRError, httpx.HTTPError) as e:
+                    log_error("RadioReference tags", str(e))
+        finally:
+            conn.close()
+        ask = []
+    elif ask and not any(value is not None for value, _ in stored.values()):
+        raise HTTPException(status_code=400, detail="Enter your RadioReference username and password: the counties of "
+                                                    f"{', '.join(ask)} haven't been asked for yet.")
+    counties = [c for st in states for c in (stored[st][0] or [])]
+    return {"counties": counties, "tags": tags or [], "missing_states": [st for st in ask if stored[st][0] is None]}
 
 
 def _rr_repeaters(states: list[str], kind: str) -> list[dict]:
@@ -1583,6 +1608,7 @@ class RRCounty(BaseModel):
     ctid: int = Field(ge=1)
     name: str = Field(default="", max_length=80)
     state: str = Field(max_length=40)
+    stid: Optional[int] = Field(default=None, ge=1)   # RadioReference's state id: saves asking for it
 
 
 class FetchInput(BaseModel):
