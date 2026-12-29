@@ -399,6 +399,11 @@ def _encrypted(t: dict) -> bool:
     return str(t.get("tgMode") or "").strip().upper().endswith("E")
 
 
+def _tdma(t: dict) -> bool:
+    """A talkgroup RadioReference marks as P25 Phase II (TDMA): its mode starts with T ("T", "TE")."""
+    return str(t.get("tgMode") or "").strip().upper().startswith("T")
+
+
 LOCAL_MILES = 50   # a wide-area system's talkgroup categories kept: those this close to the county
 
 
@@ -428,7 +433,7 @@ def _local_categories(s: Session, sid: int, cache: dict, center, county: str) ->
 
 
 def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None, center=None,
-                county: str = "") -> tuple[list[list], str]:
+                county: str = "", phase1_only: bool = False) -> tuple[list[list], str]:
     """A system's talkgroups the radio could hear: [[number, name, enc], ...], fully encrypted ones, (with tag
     picks) other tags', and a wide-area system's far-away ones left out. The second value says why there are none
     ("" when RadioReference lists none)."""
@@ -437,6 +442,14 @@ def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None, center=
         cache["talkgroups"][sid] = [t for t in s.call("getTrsTalkgroups", sid=sid, tgCid=0, tgTag=0, tgDec=0) or []
                                     if isinstance(t, dict) and str(t.get("tgDec") or "").strip().isdigit()]
     listed = cache["talkgroups"][sid]
+    cache.setdefault("tg_modes", set()).update(str(t.get("tgMode") or "").strip() for t in listed)
+    if phase1_only and listed:   # a Phase II system: only its Phase I talkgroups can be heard
+        phase1 = [t for t in listed if not _tdma(t)]
+        if len(phase1) < len(listed):
+            cache.setdefault("tdma", []).append(f"{str(system.get('sName') or '').strip()}: {len(listed) - len(phase1)}")
+        if not phase1:
+            return [], "P25 Phase II, every talkgroup TDMA: WaveX hears Phase I only"
+        listed = phase1
     local = _local_categories(s, sid, cache, center, county) if listed else None
     if local is not None:
         here = [t for t in listed if t.get("tgCid") in local]
@@ -480,10 +493,10 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
     flavor = cache["flavors"].get((system.get("sType"), system.get("sFlavor")), "")
     name = str(system.get("sName") or "").strip()[:60]
     both = f"{kind_text} {flavor}"
-    if re.search(r"phase\s*(ii|2)", both, re.I):
-        cache.setdefault("left_out", []).append(f"{name} (P25 Phase II: WaveX hears Phase I only)")
-        return []
-    if mode == "DMR" and not re.search(r"tier\s*(iii|3)", both, re.I):
+    # Phase II systems are kept for their Phase I talkgroups (RadioReference's mode "D"; "T" is TDMA)
+    phase2 = bool(re.search(r"phase\s*(ii|2)", both, re.I))
+    # DMR: Tier III, standard or not; Capacity Max (Motorola's own, though named "Tier 3") and the rest are left out
+    if mode == "DMR" and (not re.search(r"tier\s*(iii|3)", both, re.I) or re.search(r"capacity\s*max", both, re.I)):
         if flavor:   # without the flavor list nothing is known: say nothing rather than guess
             cache.setdefault("left_out", []).append(f"{name} ({flavor}: WaveX follows DMR Tier III only)")
         return []
@@ -510,7 +523,7 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
         cache.setdefault("left_out", []).append(f"{name} ({why})")
         return []
     center = (where["lat"], where["lon"]) if where.get("lat") and where.get("lon") else None
-    talkgroups, why = _talkgroups(s, system, cache, keep, center, where.get("county") or "")
+    talkgroups, why = _talkgroups(s, system, cache, keep, center, where.get("county") or "", phase1_only=phase2)
     if why:
         cache.setdefault("left_out", []).append(f"{name} ({why})")
         return []
