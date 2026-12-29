@@ -141,6 +141,7 @@ def two_accounts(monkeypatch):
         conn.execute("INSERT OR IGNORE INTO users (username) VALUES ('alice')")
         alice = conn.execute("SELECT id FROM users WHERE username = 'alice'").fetchone()[0]
         conn.execute("DELETE FROM rr_freqs")
+        conn.execute("DELETE FROM rr_lists")
         conn.execute("DELETE FROM downloads WHERE service = 'radioreference'")
     conn.close()
 
@@ -184,8 +185,8 @@ def test_counties_are_asked_with_the_users_login(rr, two_accounts):
     r = client.post("/api/radioreference/counties", json={"username": "kq9i", "password": PASSWORD,
                                                           "states": ["Massachusetts"]})
     assert r.status_code == 200
-    assert r.json()["counties"] == [{"ctid": 1234, "name": "Hampden", "state": "Massachusetts"},
-                                    {"ctid": 1235, "name": "Hampshire", "state": "Massachusetts"}]
+    assert r.json()["counties"] == [{"ctid": 1234, "name": "Hampden", "state": "Massachusetts", "stid": 25},
+                                    {"ctid": 1235, "name": "Hampshire", "state": "Massachusetts", "stid": 25}]
     method, body = rr[0]
     assert method == "getCountryInfo" and "<appKey" in body and "test-app-key" in body and PASSWORD in body
     assert all(PASSWORD not in json.dumps(x) for x in r.json()["counties"])
@@ -501,3 +502,27 @@ def test_tag_picks_still_bring_the_countys_ham_and_gmrs_repeaters():
     s.calls.clear()
     assert radioreference.county_rows(s, HAMPDEN, agencies=False, trunked=False, tags=[1], repeaters=False) == []
     assert "searchStateFreq" not in [m for m, _ in s.calls]
+
+
+def test_county_and_tag_lists_are_stored_and_asked_for_once(rr, two_accounts):
+    login = {"username": "kq9i", "password": PASSWORD, "states": ["Massachusetts"]}
+    r = client.post("/api/radioreference/counties", json={**login, "username": "", "password": ""})
+    assert r.status_code == 400 and "username and password" in r.json()["detail"]      # never asked: a login is needed
+    first = client.post("/api/radioreference/counties", json=login).json()
+    assert [c["name"] for c in first["counties"]] == ["Hampden", "Hampshire"] and first["tags"]
+    assert first["counties"][0]["stid"] == 25
+    asked = len(rr)
+    two_accounts[0](two_accounts[2])                      # anyone, without a login: what is stored, no request
+    again = client.post("/api/radioreference/counties", json={"states": ["Massachusetts"]}).json()
+    assert again["counties"] == first["counties"] and again["tags"] == first["tags"] and len(rr) == asked
+    mixed = client.post("/api/radioreference/counties", json={"states": ["Massachusetts", "Vermont"]}).json()
+    assert mixed["missing_states"] == ["Vermont"] and len(mixed["counties"]) == 2
+
+    conn = repeater_db.get_connection()                   # 180 days later: asked again, when a login comes
+    with conn:
+        conn.execute("UPDATE rr_lists SET saved_at = saved_at - ?", (repeater_db.RR_LIST_DAYS * 86400 + 60,))
+    conn.close()
+    assert client.post("/api/radioreference/counties", json={"states": ["Massachusetts"]}).json()["counties"]
+    assert len(rr) == asked                               # stale, but no login: still answered from what is stored
+    client.post("/api/radioreference/counties", json=login)
+    assert len(rr) > asked

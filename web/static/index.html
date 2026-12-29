@@ -1819,6 +1819,7 @@
       states.forEach(s => addState(s));
       savedStates = getSelectedStates();
       if (savedStates.length) searchAgain();  // the lists in step 5 are back, with your saved ticks
+      if (savedStates.length) loadRrCounties(true);   // step 7's stored county lists: no request, no login
       if (Number.isInteger(saved.nxdn_id) && !qs('#nxdnId').value) qs('#nxdnId').value = saved.nxdn_id;
       if (Number.isInteger(saved.dmr_id) && !qs('#dmrId').value) {
         qs('#dmrId').value = saved.dmr_id;
@@ -3076,24 +3077,26 @@
       btn.closest('.rr-tag').remove();
       renderRrTagSelect(); rrCountyPicked(); saveSelectionsSoon();
     }
-    async function loadRrCounties() {
-      const say = (text, isError) => listMessage(text, isError, '#rrMessages');
+    /** The counties of the chosen states. The server keeps them (they hardly change), so RadioReference is asked,
+     *  with your login, only for a state never asked for before. quiet: at start-up, show what is stored, say nothing. */
+    async function loadRrCounties(quiet = false) {
+      const say = (text, isError) => { if (!quiet) listMessage(text, isError, '#rrMessages'); };
       const states = getSelectedStates();
       if (!states.length) { say('Add at least one state in step 3 first.', true); return; }
-      if (!qs('#rrUser').value.trim() || !qs('#rrPass').value) { say('Enter your RadioReference username and password first.', true); return; }
       const button = qs('#btnRrCounties'), label = button.textContent;
-      busy(button, 'Asking RadioReference…');
+      if (!quiet) busy(button, 'Asking RadioReference…');
       try {
         const data = await api('/api/radioreference/counties', { method: 'POST', body: JSON.stringify({
           username: qs('#rrUser').value.trim(), password: qs('#rrPass').value, states }) });
-        renderRrCounties(data.counties || [], rrChosenCounties());
+        if ((data.counties || []).length) renderRrCounties(data.counties, rrChosenCounties());
         if ((data.tags || []).length) { rrTagList = data.tags; renderRrTagSelect(); }
-        if (!(data.counties || []).length) say('RadioReference listed no counties for those states.', true);
-        saveSelectionsSoon();
+        if ((data.missing_states || []).length) say(`Enter your RadioReference username and password to list the counties of ${data.missing_states.join(', ')}.`, true);
+        else if (!(data.counties || []).length) say('RadioReference listed no counties for those states.', true);
+        if (!quiet) saveSelectionsSoon();
       } catch (e) {
         say(why(e, 'RadioReference could not be asked for the counties.'), true);
       } finally {
-        idle(button, label);
+        if (!quiet) idle(button, label);
         if (!rrConfigured) button.disabled = true;
       }
     }
