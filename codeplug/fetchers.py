@@ -691,6 +691,27 @@ def fetch_dstarinfo(progress=_no_progress) -> list[dict]:
              "error": False}]
 
 
+class RRStore:
+    """RadioReference's structure answers, kept repeater_db.STRUCTURE_DAYS for every account (Session.store)."""
+
+    def get(self, name: str):
+        conn = repeater_db.get_connection()
+        try:
+            value, fresh = repeater_db.rr_list(conn, "structure:" + name, repeater_db.STRUCTURE_DAYS)
+        finally:
+            conn.close()
+        return value if fresh else None
+
+    def put(self, name: str, value) -> None:
+        if value is None:
+            return
+        conn = repeater_db.get_connection()
+        try:
+            repeater_db.save_rr_list(conn, "structure:" + name, value)
+        finally:
+            conn.close()
+
+
 def fetch_radioreference(counties: list[dict], username: str, password: str, agencies: bool, trunked: bool,
                          progress=_no_progress, tags: list[int] | None = None, repeaters: bool = True) -> list[dict]:
     """RadioReference's frequencies for these counties, with the user's own login (used here, never saved), into
@@ -698,6 +719,7 @@ def fetch_radioreference(counties: list[dict], username: str, password: str, age
     uid = users.user_id()
     try:
         session = radioreference.Session(username, password)
+        session.store = RRStore()
     except radioreference.RRError as e:
         return [{"text": str(e), "error": True}]
     out, total = [], len(counties)

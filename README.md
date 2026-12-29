@@ -41,7 +41,10 @@ GMRS repeaters RadioReference lists join step 5's lists (Analog FM, DMR, Other d
 *RadioReference*, unless another list already has them. With tags added, they still come (the Ham tag, and the
 GMRS repeater outputs searched once a state), unless you untick that. They go into zones by
 county and service (*Hampden Fire*, *Hampden Law* …), with transmit locked off on every channel, after a separate
-receive-only warning. Only you see what you download, and it's deleted after 24 hours. Your own copy needs its own
+receive-only warning. Only you see what you download, and it's deleted after 24 hours. To save requests, the app
+keeps how RadioReference arranges its listings (a county's lists, its agencies and trunked systems) for 30 days,
+never the frequencies, and asks before downloading a county again that was downloaded in the last 24 hours with
+the same choices. Your own copy needs its own
 RadioReference application key (apply at https://www.radioreference.com/account/api/apply), set as
 `CODEPLUGGER_RADIOREFERENCE_APPKEY`; the key is never shown or logged.
 

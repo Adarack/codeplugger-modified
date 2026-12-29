@@ -684,8 +684,11 @@ def save_rr(conn: sqlite3.Connection, ctid: int, rows: list[dict], owner=ME) -> 
 RR_LIST_DAYS = 180   # a stored county or tag list is asked for again after this (the owner: they hardly change)
 
 
-def rr_list(conn: sqlite3.Connection, name: str) -> tuple[list | None, bool]:
-    """A stored RadioReference list and whether it is still fresh: (None, False) when there is none."""
+STRUCTURE_DAYS = 30  # RadioReference's structure answers (a county's lists, an agency's ...) are reused this long
+
+
+def rr_list(conn: sqlite3.Connection, name: str, days: float = RR_LIST_DAYS) -> tuple[list | None, bool]:
+    """A stored RadioReference list and whether it is still fresh (`days`): (None, False) when there is none."""
     row = conn.execute("SELECT value, saved_at FROM rr_lists WHERE name = ?", (name,)).fetchone()
     if not row:
         return None, False
@@ -693,10 +696,10 @@ def rr_list(conn: sqlite3.Connection, name: str) -> tuple[list | None, bool]:
         value = json.loads(row[0])
     except ValueError:
         return None, False
-    return value, time.time() - row[1] < RR_LIST_DAYS * 86400
+    return value, time.time() - row[1] < days * 86400
 
 
-def save_rr_list(conn: sqlite3.Connection, name: str, value: list) -> None:
+def save_rr_list(conn: sqlite3.Connection, name: str, value) -> None:
     with conn:
         conn.execute("INSERT OR REPLACE INTO rr_lists (name, value, saved_at) VALUES (?, ?, ?)",
                      (name, json.dumps(value, separators=(",", ":")), time.time()))

@@ -526,3 +526,25 @@ def test_county_and_tag_lists_are_stored_and_asked_for_once(rr, two_accounts):
     assert len(rr) == asked                               # stale, but no login: still answered from what is stored
     client.post("/api/radioreference/counties", json=login)
     assert len(rr) > asked
+
+
+def test_a_second_download_reuses_the_structure_but_asks_for_frequencies_again(rr, two_accounts):
+    download(rr_trunked=True)
+    first = [m for m, _ in rr]
+    assert {"getCountyInfo", "getAgencyInfo", "getTrsType", "getTrsTalkgroupCats"} <= set(first)
+    rr.clear()
+    two_accounts[0](two_accounts[2])                     # another account: the structure is the same for everyone
+    download(rr_trunked=True)
+    again = [m for m, _ in rr]
+    assert not {"getCountyInfo", "getAgencyInfo", "getTrsType", "getTrsTalkgroupCats"} & set(again)
+    assert {"getSubcatFreqs", "getTrsTalkgroups", "getTrsSites"} <= set(again)    # frequencies: always fresh
+    assert len(again) < len(first)
+
+    conn = repeater_db.get_connection()                  # 30 days later: asked again
+    with conn:
+        conn.execute("UPDATE rr_lists SET saved_at = saved_at - ? WHERE name LIKE 'structure:%'",
+                     (repeater_db.STRUCTURE_DAYS * 86400 + 60,))
+    conn.close()
+    rr.clear()
+    download(rr_trunked=True)
+    assert "getCountyInfo" in [m for m, _ in rr]
