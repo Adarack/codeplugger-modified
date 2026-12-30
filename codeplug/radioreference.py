@@ -318,6 +318,11 @@ def _modes(s: Session, cache: dict) -> dict:
     return cache["modes"]
 
 
+def _system_name(system: dict) -> str:
+    """A trunked system's whole name for messages (RadioReference's double spaces made single)."""
+    return re.sub(r"\s+", " ", str(system.get("sName") or "").strip()) or f"System {system.get('sid')}"
+
+
 def _skip(cache: dict, why: str) -> None:
     """Counts a frequency left out, by reason: kept in the download's message on the server, for troubleshooting."""
     skipped = cache.setdefault("skipped", {})
@@ -463,7 +468,7 @@ def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None, center=
     if phase1_only and listed:   # a Phase II system: only its Phase I talkgroups can be heard
         phase1 = [t for t in listed if not _tdma(t)]
         if len(phase1) < len(listed):
-            cache.setdefault("tdma", []).append(f"{re.sub(r'\s+', ' ', str(system.get('sName') or '').strip())}: {len(listed) - len(phase1)}")
+            cache.setdefault("tdma", []).append(f"{_system_name(system)}: {len(listed) - len(phase1)}")
         if not phase1:
             return [], "P25 Phase II, every talkgroup TDMA: WaveX hears Phase I only"
         listed = phase1
@@ -471,7 +476,7 @@ def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None, center=
     if local is not None:
         here = [t for t in listed if t.get("tgCid") in local]
         if len(here) < len(listed):
-            cache.setdefault("far", []).append(f"{re.sub(r'\s+', ' ', str(system.get('sName') or '').strip())}: {len(listed) - len(here)} "
+            cache.setdefault("far", []).append(f"{_system_name(system)}: {len(listed) - len(here)} "
                                                f"talkgroups more than {LOCAL_MILES} miles away")
         if not here:
             return [], f"no talkgroups within {LOCAL_MILES} miles"
@@ -493,7 +498,7 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
     if "types" not in cache:
         cache["types"] = {t.get("sType"): str(t.get("sTypeDescr") or "") for t in s.call("getTrsType", id=0) or []}
     kind_text = cache["types"].get(system.get("sType"), "")
-    full = re.sub(r"\s+", " ", str(system.get("sName") or "").strip()) or f"System {system.get('sid')}"
+    full = _system_name(system)
     if re.search(r"project\s*25|p25|apco", kind_text, re.I):
         mode = "P25"
     elif re.search(r"\bdmr\b|tier\s*(iii|3)", kind_text, re.I):
