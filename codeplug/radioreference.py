@@ -101,6 +101,7 @@ class Session:
             raise RRError("Enter your RadioReference username and password. They're used for this download only "
                           "and never saved.")
         self.spacing, self.max_requests, self.requests, self._last = spacing, max_requests, 0, 0.0
+        self.reused = 0   # answers taken from the store instead of asking RadioReference
 
     # Answers that describe how RadioReference's listings are arranged, never frequencies or talkgroups: a county's
     # and an agency's lists, a state's agencies and systems, a system's talkgroup categories, the system types and
@@ -114,6 +115,7 @@ class Session:
             name = f"{method}:{params.get(self.STRUCTURE[method])}"
             kept = self.store.get(name)
             if kept is not None:
+                self.reused += 1
                 return kept
             answer = self._ask(method, **params)
             self.store.put(name, answer)
@@ -316,10 +318,24 @@ def _modes(s: Session, cache: dict) -> dict:
     return cache["modes"]
 
 
+def _skip(cache: dict, why: str) -> None:
+    """Counts a frequency left out, by reason: kept in the download's message on the server, for troubleshooting."""
+    skipped = cache.setdefault("skipped", {})
+    skipped[why] = skipped.get(why, 0) + 1
+
+
+def _band(mhz) -> str:
+    return f"{int(mhz // 100) * 100} MHz" if mhz else "no frequency"
+
+
 def _freq_row(s: Session, f: dict, where: dict, cache: dict) -> dict | None:
     out_mhz = _number(f.get("out"))
     band = receivable(out_mhz)
-    if not band or int(f.get("enc") or 0) == 2:      # fully encrypted: nothing to hear
+    if not band:
+        _skip(cache, f"outside the radio's bands ({_band(out_mhz)})")
+        return None
+    if int(f.get("enc") or 0) == 2:      # fully encrypted: nothing to hear
+        _skip(cache, "encrypted")
         return None
     mode = str(f.get("mode") or "").strip()
     if mode.isdigit():
@@ -328,6 +344,7 @@ def _freq_row(s: Session, f: dict, where: dict, cache: dict) -> dict | None:
     if band == "air" and kind in ("AM", "FM", "FMN"):
         kind = "AM"
     if not kind or (band == "air") != (kind == "AM"):
+        _skip(cache, f"mode {mode or 'not given'}" + (" on the air band" if band == "air" else ""))
         return None
     tone = tone_of(f.get("tone"))
     tags = _tag_text(s, f.get("tags"), cache)
@@ -446,7 +463,7 @@ def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None, center=
     if phase1_only and listed:   # a Phase II system: only its Phase I talkgroups can be heard
         phase1 = [t for t in listed if not _tdma(t)]
         if len(phase1) < len(listed):
-            cache.setdefault("tdma", []).append(f"{str(system.get('sName') or '').strip()}: {len(listed) - len(phase1)}")
+            cache.setdefault("tdma", []).append(f"{re.sub(r'\s+', ' ', str(system.get('sName') or '').strip())}: {len(listed) - len(phase1)}")
         if not phase1:
             return [], "P25 Phase II, every talkgroup TDMA: WaveX hears Phase I only"
         listed = phase1
@@ -454,7 +471,7 @@ def _talkgroups(s: Session, system: dict, cache: dict, keep: set | None, center=
     if local is not None:
         here = [t for t in listed if t.get("tgCid") in local]
         if len(here) < len(listed):
-            cache.setdefault("far", []).append(f"{str(system.get('sName') or '').strip()}: {len(listed) - len(here)} "
+            cache.setdefault("far", []).append(f"{re.sub(r'\s+', ' ', str(system.get('sName') or '').strip())}: {len(listed) - len(here)} "
                                                f"talkgroups more than {LOCAL_MILES} miles away")
         if not here:
             return [], f"no talkgroups within {LOCAL_MILES} miles"
@@ -476,12 +493,14 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
     if "types" not in cache:
         cache["types"] = {t.get("sType"): str(t.get("sTypeDescr") or "") for t in s.call("getTrsType", id=0) or []}
     kind_text = cache["types"].get(system.get("sType"), "")
+    full = re.sub(r"\s+", " ", str(system.get("sName") or "").strip()) or f"System {system.get('sid')}"
     if re.search(r"project\s*25|p25|apco", kind_text, re.I):
         mode = "P25"
     elif re.search(r"\bdmr\b|tier\s*(iii|3)", kind_text, re.I):
         mode = "DMR"
-    else:
-        return []          # Motorola, EDACS, LTR, NXDN trunking ...: not ones WaveX follows
+    else:              # Motorola, EDACS, LTR, NXDN trunking ...: not ones WaveX follows
+        cache.setdefault("left_out", []).append(f"{full} ({kind_text or 'unknown type'}: WaveX follows P25 and DMR Tier III)")
+        return []
     # The flavor says which P25 phase or which DMR kind (Tier III, Connect Plus, Capacity Plus/Max ...): the type
     # alone doesn't. One request for every flavor, kept with the structure.
     if "flavors" not in cache:
@@ -498,7 +517,7 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
     # DMR: Tier III, standard or not; Capacity Max (Motorola's own, though named "Tier 3") and the rest are left out
     if mode == "DMR" and (not re.search(r"tier\s*(iii|3)", both, re.I) or re.search(r"capacity\s*max", both, re.I)):
         if flavor:   # without the flavor list nothing is known: say nothing rather than guess
-            cache.setdefault("left_out", []).append(f"{name} ({flavor}: WaveX follows DMR Tier III only)")
+            cache.setdefault("left_out", []).append(f"{full} ({flavor}: WaveX follows DMR Tier III only)")
         return []
     # The sites first: a system with no control channel in the radio's bands (800 MHz ...) costs no more requests.
     sites = [x for x in s.call("getTrsSites", sid=system["sid"]) or [] if isinstance(x, dict)]
@@ -514,18 +533,18 @@ def _trunk_rows(s: Session, system: dict, ctid: int, where: dict, cache: dict, k
                 continue
             if receivable(mhz) != "radio":
                 if mhz:
-                    bands.add(f"{int(mhz // 100) * 100} MHz")
+                    bands.add(_band(mhz))
                 continue
             controls.append((site, f, use, mhz))
     if not controls:
         why = (f"control channels on {', '.join(sorted(bands))}: outside the radio's bands" if bands
                else "no control channel listed the radio can use")
-        cache.setdefault("left_out", []).append(f"{name} ({why})")
+        cache.setdefault("left_out", []).append(f"{full} ({why})")
         return []
     center = (where["lat"], where["lon"]) if where.get("lat") and where.get("lon") else None
     talkgroups, why = _talkgroups(s, system, cache, keep, center, where.get("county") or "", phase1_only=phase2)
     if why:
-        cache.setdefault("left_out", []).append(f"{name} ({why})")
+        cache.setdefault("left_out", []).append(f"{full} ({why})")
         return []
     rows = []
     for site, f, use, mhz in controls:

@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -394,15 +395,19 @@ def test_agency_frequencies_in_the_countys_tag_answer_are_named_by_their_agency(
 
 
 
-def test_trunked_systems_bring_their_talkgroups_and_fully_encrypted_ones_are_left_out(rr, two_accounts):
+def test_trunked_systems_bring_their_talkgroups_and_fully_encrypted_ones_are_left_out(rr, two_accounts, capsys):
     r = download(rr_trunked=True)
+    log = capsys.readouterr().out   # the server's log keeps what the page was told
+    assert "radioreference: started for Hampden, Massachusetts" in log and "finished in" in log
+    assert "Feds Secure (every talkgroup is encrypted)" in log and PASSWORD not in log
     text = r.json()["messages"][0]["text"]
-    assert "Trunked systems left out: Feds Secure (every talkgroup is encrypted)" in text
+    assert "Feds Secure (every talkgroup is encrypted)" in text and "[Server log" not in text
     conn = repeater_db.get_connection()   # the server keeps the message, so what was left out can be read later
     kept = conn.execute("SELECT state, ok, message FROM downloads WHERE service = 'radioreference'").fetchall()
     conn.close()
-    assert [(st, ok) for st, ok, _ in kept] == [(text.split(":")[0], 1)] and kept[0][2] in text
-    assert "left out: Feds Secure" in kept[0][2]
+    assert [(st, ok) for st, ok, _ in kept] == [(text.split(":")[0], 1)]
+    assert kept[0][2].startswith(text.split(": ", 1)[1]) and "Feds Secure (every" in kept[0][2]
+    assert re.search(r"\[Server log: \d+ requests to RadioReference, \d+ answers from stored lists, \d+ s", kept[0][2])
     found = search()["frequencies"]
     trunk = [f for f in found if f["kind"] == "trunk"]
     assert trunk and {f["category"] for f in trunk} == {"Mass Fire P25"} and all(f["tg_count"] == 2 for f in trunk)
@@ -614,3 +619,23 @@ def test_a_phase_ii_system_keeps_its_phase_i_talkgroups_and_capacity_max_is_left
     assert radioreference._trunk_rows(s, {"sid": 2, "sName": "Cap Max", "sType": 12, "sFlavor": 46}, 1234, {}, cache) == []
     assert cache["left_out"] == ["Cap Max (Tier 3 Capacity Max: WaveX follows DMR Tier III only)"]
     assert radioreference._trunk_rows(s, {"sid": 3, "sName": "ICE T3", "sType": 12, "sFlavor": 49}, 1234, {}, cache)
+
+
+def test_messages_name_systems_in_full_and_say_what_was_left_out():
+    s = _Stub({"getTrsType": [{"sType": 1, "sTypeDescr": "Motorola Type II Smartnet"},
+                              {"sType": 8, "sTypeDescr": "Project 25"}],
+               "getTrsFlavor": [{"sType": 8, "sFlavor": 33, "sFlavorDescr": "Phase II"}],
+               "getTrsSites": [{"siteNumber": 1, "siteCtid": 1, "tdma_cc": 0,
+                                "siteFreqs": [{"freq": 851.2375, "use": "c"}]}]})
+    cache = {}
+    long = "Commonwealth of Massachusetts Interoperable Radio System  -  Bristol County 5"
+    assert radioreference._trunk_rows(s, {"sid": 1, "sName": "State Police", "sType": 1}, 1, {}, cache) == []
+    assert radioreference._trunk_rows(s, {"sid": 2, "sName": long, "sType": 8, "sFlavor": 33}, 1, {}, cache) == []
+    assert cache["left_out"] == [
+        "State Police (Motorola Type II Smartnet: WaveX follows P25 and DMR Tier III)",
+        "Commonwealth of Massachusetts Interoperable Radio System - Bristol County 5 (control channels on 800 MHz: "
+        "outside the radio's bands)"]
+    for f in ({"out": 851.0, "mode": "FM"}, {"out": 852.0, "mode": "FM"}, {"out": 155.1, "mode": "FM", "enc": 2},
+              {"out": 155.2, "mode": "DE"}, {"out": 155.3, "mode": "FM"}):
+        radioreference._freq_row(s, f, {}, cache)
+    assert cache["skipped"] == {"outside the radio's bands (800 MHz)": 2, "encrypted": 1, "mode DE": 1}

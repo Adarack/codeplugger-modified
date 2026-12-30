@@ -712,6 +712,15 @@ class RRStore:
             conn.close()
 
 
+def _rr_details(session, began: float, asked: int, reused: int) -> str:
+    """For the server's copy of a county's message only (troubleshooting): requests, time, frequencies left out."""
+    skipped = session.__dict__.get("_cache", {}).pop("skipped", {})
+    return (f" [Server log: {session.requests - asked} requests to RadioReference, {session.reused - reused} answers"
+            f" from stored lists, {time.monotonic() - began:.0f} s"
+            + (f"; frequencies left out: {', '.join(f'{n} {why}' for why, n in sorted(skipped.items(), key=lambda x: -x[1]))}"
+               if skipped else "") + "]")
+
+
 def fetch_radioreference(counties: list[dict], username: str, password: str, agencies: bool, trunked: bool,
                          progress=_no_progress, tags: list[int] | None = None, repeaters: bool = True) -> list[dict]:
     """RadioReference's frequencies for these counties, with the user's own login (used here, never saved), into
@@ -726,12 +735,13 @@ def fetch_radioreference(counties: list[dict], username: str, password: str, age
     for i, county in enumerate(counties[:radioreference.MAX_COUNTIES]):
         label = f"{county.get('name') or county['ctid']}, {county['state']}"
         progress(i, total, label)
+        began, asked, reused = time.monotonic(), session.requests, session.reused
         try:
             rows = radioreference.county_rows(session, county, agencies, trunked,
                                               lambda text: progress(i, total, f"{label}: {text}"), tags, repeaters)
         except (radioreference.RRError, httpx.HTTPError) as e:
             text = (str(e) if isinstance(e, radioreference.RRError) else explain("RadioReference", e))
-            _log(uid, "radioreference", label, False, text)
+            _log(uid, "radioreference", label, False, text + _rr_details(session, began, asked, reused))
             out.append({"text": f"{label}: {text}" + (" The counties after it weren't downloaded." if i + 1 < total else ""),
                         "error": True})
             break
@@ -758,7 +768,8 @@ def fetch_radioreference(counties: list[dict], username: str, password: str, age
                 + ". Only you see them; they're deleted after 24 hours.")
         conn = repeater_db.get_connection()
         try:   # the message is kept with the download (systems and counts only), so what was left out can be read later
-            repeater_db.log_download(conn, uid, "radioreference", label, True, message=text)
+            repeater_db.log_download(conn, uid, "radioreference", label, True,
+                                     message=text + _rr_details(session, began, asked, reused))
         finally:
             conn.close()
         out.append({"text": f"{label}: {text}", "error": False})
