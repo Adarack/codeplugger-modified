@@ -1726,6 +1726,10 @@ def fetch_data(service: str, req: FetchInput):
         raise HTTPException(status_code=409, detail="A download is already running.")
     _progress.clear()
     _progress.update(running=True, service=service, done=0, total=0, text="Starting", wait_until=0.0)
+    began = time.monotonic()
+    log_line("DOWNLOAD", service, "started for " + (", ".join(f"{c.name or c.ctid}, {c.state}" for c in req.counties)
+                                                    if service == "radioreference" else
+                                                    ", ".join(chosen or states) or "everything"))
     try:
         if service == "brandmeister":
             messages = fetchers.fetch_brandmeister(_report)
@@ -1750,6 +1754,10 @@ def fetch_data(service: str, req: FetchInput):
         for m in messages:  # logged here too, in case the page was closed before the download ended
             if m.get("error"):
                 log_error(f"download {service}", m["text"])
+            else:
+                log_line("DOWNLOAD", service, m["text"], 1000)
+        log_line("DOWNLOAD", service, f"finished in {time.monotonic() - began:.0f} s, "
+                                      f"{sum(bool(m.get('error')) for m in messages)} failed of {len(messages)}")
         return {"messages": messages}
     except fetchers.FetchError as e:
         log_error(f"download {service}", str(e))
@@ -1772,13 +1780,20 @@ def log_error(where: str, text: str) -> None:
     if len(recent) >= _ERROR_LIMIT:
         return
     _errors_sent[uid] = recent + [now]
+    log_line("ERROR", where or "page", text)
+
+
+def log_line(kind: str, where: str, text: str, limit: int = 400) -> None:
+    """One line in the server's log: KIND [account] where: text, for troubleshooting (read with
+    docker logs ... | grep "^DOWNLOAD"). Never given keys, passwords or a person's own details."""
+    uid = users.user_id()
     conn = repeater_db.get_connection()
     try:
         who = (users.get(conn, uid) or {}).get("username") or f"account {uid}"
     finally:
         conn.close()
     clean = lambda s, n: re.sub(r"[\x00-\x1f\x7f]+", " ", str(s)).strip()[:n]  # one line each, however it was sent
-    print(f"ERROR [{clean(who, 40)}] {clean(where, 40) or 'page'}: {clean(text, 400)}", flush=True)
+    print(f"{kind} [{clean(who, 40)}] {clean(where, 40)}: {clean(text, limit)}", flush=True)
 
 
 class ErrorReport(BaseModel):
@@ -2899,6 +2914,10 @@ def generate(req: GenerateRequest):
     safe_callsign += {"wavex": "_WaveX", "radiofoundry": "_RadioFoundry"}.get(req.firmware, "") + now.strftime("_%Y-%m-%d_%H%M")
     filename = f"codeplug_{safe_callsign}.zip"
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    log_line("GENERATE", req.firmware, f"{len(codeplug.zones)} zones, {len(codeplug.channels)} channels, "
+                                       f"{len(codeplug.contacts)} talk groups, {len(codeplug.address_book)} contacts"
+             + (f"; problems: {' | '.join(problems)}" if problems else "") + (f"; warnings: {len(warnings)}" if warnings else ""),
+             1000)
     if problems:  # shown on the page after the download; ASCII only, as headers must be
         headers["X-Codeplug-Problems"] = json.dumps(problems[:6], ensure_ascii=True)
 
@@ -2948,6 +2967,7 @@ def export_my_data(contacts: bool = True):
     conn = repeater_db.get_connection()
     try:
         transfer.export(conn, uid, Path(name), contacts=contacts)
+        log_line("EXPORT", "move data", f"{os.path.getsize(name) / 1e6:.1f} MB" + ("" if contacts else ", without contacts"))
         who = re.sub(r"[^A-Za-z0-9_-]+", "-", str((users.get(conn, uid) or {}).get("username") or "me"))[:40]
     except Exception:
         os.unlink(name)
@@ -2984,8 +3004,13 @@ async def import_my_data(request: Request):
                     return transfer.import_(conn, uid, Path(name), admin=users.is_admin(uid))
                 finally:
                     conn.close()
-            return await run_in_threadpool(work)
+            result = await run_in_threadpool(work)
+            log_line("IMPORT", "move data", f"{size / 1e6:.1f} MB: "
+                     + ", ".join(f"{k} {v}" for k, v in result["imported"].items())
+                     + (f"; notes: {' | '.join(result['notes'])}" if result["notes"] else ""), 1000)
+            return result
         except transfer.TransferError as e:
+            log_error("import", str(e))
             raise HTTPException(status_code=400, detail=str(e))
         finally:
             _fetching.release()
