@@ -124,7 +124,7 @@ def test_codeplug_uses_each_networks_own_names():
     assert {("NE World", 1, "Group Call"), ("NE Parrot", 9998, "Group Call"), ("NE NewEng", 3181, "Group Call"),
             ("NE MA 3125", 3125, "Group Call"), ("NE SKYWARN", 759, "Group Call")} <= contacts
     assert ("BM Parrot", 9998, "Private Call") in contacts
-    assert [z.name for z in plug.zones] == ["NoHo NE", "Otis BM"]
+    assert [z.name for z in plug.zones] == ["KA1OAN NRT449 NE", "W1BBB OTS4479 BM"]
     ne_zone = next(z for z in plug.zones if z.name.endswith("NE"))
     assert not any("Disc" in ch for ch in ne_zone.channels)            # no BrandMeister disconnect on NEDECN
     assert any("Disc" in ch for ch in plug.zones[1].channels)
@@ -248,4 +248,4 @@ def test_hotspot_talkgroups_carry_their_network_and_share_contacts_with_repeater
     assert "BM N America" in hotspot and not any(n.startswith("HS") for n in hotspot)  # BM, as on repeaters
     ma = [c for c in plug.contacts if c.dmr_id == 3125]
     assert len(ma) == 1 and ma[0].name in hotspot  # the repeater and the hotspot dial one contact
-    assert any(z.name.startswith("Town") for z in plug.zones)
+    assert any(z.name.startswith("W1AAA TWN") for z in plug.zones), [z.name for z in plug.zones]

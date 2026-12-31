@@ -316,6 +316,11 @@ downloaded.
 characters (default 12). The DM-32UV shows 16; shorter names are easier to read. The codeplug makes every name at
 this length, so there is no need to search again after changing it.
 
+**Repeater names.** A repeater with a call sign is named by its call sign, a three-letter town code and its frequency,
+with as many digits as fit: W1TOM in Holyoke on 146.940 is *W1TOM HLY14694* at 14 characters. The town code is the
+town's first letter and the next consonants (Holyoke HLY, Agawam AGW, Worcester WRC; East Longmeadow ELN). DMR zones
+add the network: *N1WW GRD145 NE*. When the name length leaves no room for the town code, it is left out.
+
 **NEDECN.** "Download NEDECN list" reads the New England Digital Emergency Communications Network's public
 repeater sheet and each repeater's page on nedecn.org, about 85 requests spaced out over a minute, at most once a
 day. NEDECN's pages have newer talkgroups than RadioID, so where NEDECN lists a repeater (matched by callsign and
@@ -642,6 +647,11 @@ Everything else in the project stays as you saved it: your call sign and DMR ID,
 settings, Memories, receive lists, repeater and satellite lists and boot picture. Tick
 *Also add the talk groups to the radio's DMR contacts* to add them to the contacts the
 project has (255 at most; the project needs DMR contacts read from the radio).
+
+Zones you made yourself in the WaveX CPS, such as a *Home* zone, are kept with their channels, after the codeplug's
+own zones (untick *Keep the zones you made yourself* to leave them out). A zone counts as yours when no codeplug this
+app made for you had a zone of that name. The page lists WaveX's warnings for those zones: a DMR channel without a talk
+group, a name used twice, the same channel twice in a zone, a name longer than 14 characters.
 
 In the WaveX CPS, choose *Backups › Open file*, open `wavex_project.json`, then *Write
 to radio*. Within WaveX's limits: channel names are cut to 14 characters even when a

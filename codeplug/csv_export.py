@@ -21,6 +21,7 @@ import re
 import unicodedata
 import zipfile
 from collections import Counter
+from .builder import callsign_name
 from .models import Channel, Codeplug, Contact, RXGroup, Zone
 
 
@@ -789,15 +790,53 @@ def wavex_problems(codeplug: Codeplug) -> list[str]:
     return out
 
 
+# Zones this app makes itself: hotspot modes, other digital repeaters by state, loose channels
+_APP_ZONE = re.compile(r"^(HS .+|[A-Z]{2} (P25|NXDN|YSF|D-STAR|M17)\d*|Other)$")
+
+
+def kept_zone_warnings(zones: list[dict], records: list[dict], names: set[str]) -> list[str]:
+    """WaveX's own warnings (wx-core.js check) for the zones the user made: a DMR channel without a talk group,
+    a name used twice, the same channel twice in a zone; and names WaveX cuts to 14 when it reads the file."""
+    out, seen_names = [], {}
+    for i, r in enumerate(records):
+        seen_names.setdefault(str(r.get("name") or ""), []).append(i)
+    for z in zones:
+        if z["name"] not in names:
+            continue
+        same = {}
+        for pos, m in enumerate(z["members"], 1):
+            r = records[m]
+            label = f"{z['name']}, channel {pos} ({r.get('name') or 'no name'})"
+            if len(str(r.get("name") or "")) > WAVEX_CHANNEL_NAME_LEN:
+                out.append(f"{label}: the name is longer than {WAVEX_CHANNEL_NAME_LEN} characters; WaveX cuts it.")
+            if r.get("mode") == 1 and not r.get("tg"):
+                out.append(f"{label}: DMR without a talk group, the radio calls 9.")
+            first = seen_names.get(str(r.get("name") or ""), [m])[0]
+            if first != m:   # as WaveX says it: on the later one
+                where = next((p for p, x in enumerate(z["members"], 1) if x == first), None)
+                out.append(f"{label}: the name is also used by " + (f"channel {where} in this zone." if where
+                                                                    else "a channel in another zone."))
+            key = (r.get("mode"), r.get("rx"), r.get("tx"), r.get("rxTone"), r.get("txTone"), r.get("tg"), r.get("cc"), r.get("ts"))
+            if key in same:
+                out.append(f"{label}: the same as channel {same[key]} in this zone.")
+            else:
+                same[key] = pos
+    return out
+
+
 def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
                         saved: str = "", reflectors: dict | None = None,
                         hotspot_mhz: float = 0.0, hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0,
-                        digital: list[dict] | None = None, power: str = "High") -> tuple[dict, list[str]]:
+                        digital: list[dict] | None = None, power: str = "High",
+                        made_before: set[str] | None = None, kept: dict | None = None) -> tuple[dict, list[str]]:
     """
     The user's project with this codeplug's zones, channels and talk group names in place
     of the ones it had. Everything else (identity, settings, Memories, receive lists,
     repeaters, satellites, the picture ...) is kept as it was saved. With add_dmr_contacts,
     the codeplug's talk groups join the radio's DMR contacts. Returns the project and notes.
+    With made_before (the zone names this app made for the user before), the project's other zones, ones the
+    user made in the WaveX CPS, are kept after this codeplug's, with their channels; `kept` gets their names and
+    WaveX's warnings about them (kept_zone_warnings).
     """
     project, notes = dict(check_wavex_project(project)), []
     contacts = {c.name: c for c in codeplug.contacts}
@@ -866,7 +905,6 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
     unsure: list[str] = []
     for (st, mode), rows in sorted(by_zone.items()):
         label = WAVEX_REPEATER_MODES[mode][1]
-        names_used = Counter((r["callsign"], str(r.get("city") or "").strip()) for r in rows)
         for page, start in enumerate(range(0, len(rows), 64)):
             zone_name = f"{st} {label}" + (str(page + 1) if page else "")
             if len(out_zones) >= WAVEX_ZONES:
@@ -879,8 +917,7 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                 town = str(row.get("city") or "").strip()
                 # one repeater site often has several (a 2 m and a 70 cm module): the frequency tells them apart
                 name = (str(row.get("name") or "").strip()   # the name you gave one of your own
-                        or (f"{row['callsign']} {row['rx_freq']:.3f}" if names_used[(row["callsign"], town)] > 1
-                            else f"{row['callsign']} {town}".strip()))
+                        or callsign_name(row["callsign"], town, row["rx_freq"], WAVEX_CHANNEL_NAME_LEN))
                 rec, why = wavex_repeater_record(row, name, power)
                 if rec is None:
                     unsure.append(f"{row['callsign']} ({label}) left out: {why}")
@@ -895,6 +932,41 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                 notes.append(f"{zone_name}: {len(members)} RepeaterBook repeaters (WaveX 1.7 or newer keeps their "
                              f"{ {'P25': 'NAC', 'NXDN': 'RAN', 'YSF': 'DG-IDs', 'DSTAR': 'repeater call', 'M17': 'CAN'}[mode]}).")
     notes.extend(unsure[:40] + ([f"... and {len(unsure) - 40} more like these."] if len(unsure) > 40 else []))
+    if made_before is not None:   # zones the user made in the WaveX CPS: kept, after this codeplug's
+        yours, left = [], []
+        made = {_wavex_ascii(n, WAVEX_ZONE_NAME_LEN).rstrip() for n in made_before} | {z["name"] for z in out_zones}
+        old_records, moved = project.get("records") or [], {}
+        for z in project.get("zones") or []:
+            name = str(z.get("name") or "") if isinstance(z, dict) else ""
+            if not name or name in made or _APP_ZONE.match(name):
+                continue
+            if len(out_zones) >= WAVEX_ZONES:
+                left.append(name)
+                continue
+            members = []
+            for m in z.get("members") or []:
+                if not isinstance(m, int) or not 0 <= m < len(old_records) or not isinstance(old_records[m], dict):
+                    continue
+                if m not in moved:
+                    if len(records) >= WAVEX_CHANNELS:
+                        continue
+                    moved[m] = len(records)
+                    records.append(dict(old_records[m]))
+                if places >= WAVEX_MEMBERS:
+                    break
+                members.append(moved[m])
+                places += 1
+            out_zones.append({"name": name, "members": members, "x": z.get("x")})
+            yours.append(name)
+        if yours:
+            notes.append(f"Kept from your WaveX project: {', '.join(yours)} (zones you made yourself, with their "
+                         f"channels, after this codeplug's).")
+        if left:
+            notes.append(f"Left out of your own zones: {', '.join(left)}. WaveX holds {WAVEX_ZONES} zones.")
+        if kept is not None:
+            kept["zones"] = yours
+            kept["warnings"] = kept_zone_warnings(out_zones, records, set(yours))
+            notes.extend(kept["warnings"][:20])
     project.update(zones=out_zones, records=records)
 
     # Your NXDN ID from step 1, only where the radio has none: an ID set on the radio stays
@@ -1026,10 +1098,10 @@ def write_wavex_readme(codeplug: Codeplug, project: dict, notes: list[str] = (),
 def write_wavex_zip(codeplug: Codeplug, project: dict, add_dmr_contacts: bool = False,
                     generated: str = "", reflectors: dict | None = None, hotspot_mhz: float = 0.0,
                     hotspot_tx_mhz: float = 0.0, nxdn_id: int = 0, digital: list[dict] | None = None,
-                    power: str = "High") -> bytes:
+                    power: str = "High", made_before: set[str] | None = None, kept: dict | None = None) -> bytes:
     """The user's WaveX project with this codeplug in it, the DMR ID list and a README, with the factory credits."""
     out, notes = build_wavex_project(codeplug, project, add_dmr_contacts, generated[:10], reflectors, hotspot_mhz,
-                                     hotspot_tx_mhz, nxdn_id, digital, power)
+                                     hotspot_tx_mhz, nxdn_id, digital, power, made_before, kept)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         readme = write_wavex_readme(codeplug, out, notes, generated)

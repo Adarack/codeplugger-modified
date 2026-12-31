@@ -41,7 +41,7 @@ from typing import Dict, List, Literal, Optional
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, mygmrs, wpsd, nedecn, places, radiofoundry, radioreference, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, freq_start, make_hotspot_contact_name,
+from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, callsign_name, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
@@ -486,6 +486,7 @@ class GenerateRequest(BaseModel):
     wavex_project: Optional[dict] = None
     wavex_project_file: Optional[int] = None  # or one kept in My files
     wavex_add_dmr_contacts: bool = False  # and add the codeplug's talk groups to the radio's DMR contacts
+    wavex_keep_zones: bool = True   # keep the project's zones the user made in the WaveX CPS (csv_export)
     # WaveX: reflectors ticked in the NXDN, P25, YSF, M17 and D-STAR tabs, by their number (D-STAR: "REF001C");
     # each becomes a hotspot channel
     reflectors: Dict[Literal["nxdn", "p25", "ysf", "m17", "dstar"], List[str]] = Field(default={})
@@ -935,7 +936,8 @@ _freq_start = freq_start
 
 def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
     """
-    Channel names for analog repeaters: "Bridgeport" alone, or "Bridgepor441" when the town has
+    Channel names for analog repeaters: with a call sign, "W1TOM HLY14694" (callsign_name). Without one, the town:
+    "Bridgeport" alone, or "Bridgepor441" when the town has
     several. Repeaters in one town and the same MHz get as many digits as tell them apart
     ("Bridgep441.7"). Two on exactly the same frequency get a letter after it ("Bridgepo146b").
     """
@@ -944,6 +946,15 @@ def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
         by_town.setdefault(e["city"].casefold(), []).append(round(e["rx"], 4))  # "OTIS" is "Otis"
     names, used = [], set()
     for e in raw:
+        if (e.get("callsign") or "").strip():   # "W1TOM HLY14694": call sign, town code, frequency
+            base = callsign_name(e["callsign"], e["city"], e["rx"], width)
+            name, n = base, 2
+            while name in used:
+                name = f"{base[:width - len(str(n))]}{n}"
+                n += 1
+            used.add(name)
+            names.append(name)
+            continue
         abbrev, rx, town = _city_abbrev(e["city"], width), round(e["rx"], 4), by_town[e["city"].casefold()]
         suffix = ""
         if len(town) > 1:
@@ -1008,7 +1019,8 @@ def _same_analog_channels(raw: list[dict], names: list[str]) -> dict:
     for members in clusters:
         keep = min(members, key=lambda i: (len(raw[i]["city"].split()), len(raw[i]["city"]), i))
         for i in members:
-            others[i] = [f"{names[j]} ({raw[j]['callsign']})" if raw[j]["callsign"] else names[j]
+            others[i] = [f"{names[j]} ({raw[j]['callsign']})"
+                         if raw[j]["callsign"] and not names[j].upper().startswith(raw[j]["callsign"].upper()) else names[j]
                          for j in members if j != i]
             if i != keep:
                 unticked.add(i)
@@ -2863,7 +2875,8 @@ def generate(req: GenerateRequest):
             }
             return abbrevs.get(state_full, state_full[:2].upper())
 
-        renamed = iter(_analog_names([{"city": ar.town, "rx": ar.rx_freq} for ar in req.selected_analog if ar.town],
+        renamed = iter(_analog_names([{"city": ar.town, "rx": ar.rx_freq, "callsign": ar.callsign}
+                                      for ar in req.selected_analog if ar.town],
                                      req.name_length))
         for ar in req.selected_analog:
             name = (next(renamed) if ar.town else ar.name.strip())[:req.name_length]
@@ -2936,7 +2949,15 @@ def generate(req: GenerateRequest):
             label = {"P25": "P25", "NXDN": "NXDN", "YSF": "YSF", "DSTAR": "D-STAR", "M17": "M17"}
             codeplug.repeater_details += [_details_line(d.callsign, d.rx_freq, d.city, d.state, d.details, label[d.mode])
                                           for d in req.selected_digital if d.details != RepeaterDetails()]
+        made_before, kept_zones = None, {}
+        if req.wavex_keep_zones:   # zone names this app made for you before: any other zone in the project is yours
+            conn = repeater_db.get_connection()
+            try:
+                made_before = history.zone_names(conn, users.user_id(), "wavex")
+            finally:
+                conn.close()
         write = functools.partial(csv_export.write_wavex_zip, project=req.wavex_project,
+                                  made_before=made_before, kept=kept_zones,
                                   add_dmr_contacts=req.wavex_add_dmr_contacts,
                                   reflectors=_chosen_reflectors(req.reflectors), hotspot_mhz=req.hotspot_freq,
                                   hotspot_tx_mhz=req.hotspot_tx_freq, nxdn_id=req.nxdn_id,
@@ -2951,6 +2972,8 @@ def generate(req: GenerateRequest):
         write = csv_export.write_zip
     zip_bytes = write(
         codeplug, generated=now.strftime("%Y-%m-%d %H:%M"))
+    if req.firmware == "wavex" and kept_zones.get("warnings"):   # your own zones: WaveX's warnings, on the page too
+        problems += kept_zones["warnings"]
 
     import re
     safe_callsign = re.sub(r"[^A-Za-z0-9_-]", "", req.callsign) or "callsign"

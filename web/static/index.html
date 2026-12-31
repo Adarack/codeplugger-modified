@@ -1486,6 +1486,8 @@
           <div id="wavexAddContactsBox" class="hidden">
             <label><input type="checkbox" id="wavexAddContacts"> Also add the talk groups to the radio's
               DMR contacts</label>
+            <label><input type="checkbox" id="wavexKeepZones" checked> Keep the zones you made yourself in the WaveX
+              CPS (such as a Home zone), after this codeplug's</label>
           </div>
           <label class="mt-1"><input type="checkbox" id="keepCopy" checked
             onchange="saveSettings({ keep_copy: this.checked })"> Keep a copy in My files</label>
@@ -2530,6 +2532,7 @@
         include_contacts: qs('#includeContacts').checked,
         continents: savedPicks.continents || pickedContinents('#includeContinents'),
         wavex_add_contacts: qs('#wavexAddContacts').checked,
+        wavex_keep_zones: qs('#wavexKeepZones').checked,
         wavex_kept: savedPicks.wavexKept != null ? savedPicks.wavexKept : (keptProjectId() || null),
         hotspot_modes: hotspotModes,
       };
@@ -2576,6 +2579,7 @@
       if (typeof s.gmrs_simplex === 'boolean') qs('#gmrsSimplex').checked = s.gmrs_simplex;
       if (typeof s.include_contacts === 'boolean') qs('#includeContacts').checked = s.include_contacts;
       if (typeof s.wavex_add_contacts === 'boolean') qs('#wavexAddContacts').checked = s.wavex_add_contacts;
+      if (typeof s.wavex_keep_zones === 'boolean') qs('#wavexKeepZones').checked = s.wavex_keep_zones;
       if (Array.isArray(s.continents) && s.continents.length) savedPicks.continents = s.continents.map(String);
       if (s.wavex_kept != null) savedPicks.wavexKept = s.wavex_kept;
       if (s.hotspot_modes && typeof s.hotspot_modes === 'object') hotspotModes = s.hotspot_modes;
@@ -4022,6 +4026,7 @@
           wavex_project_file: qs('#firmware').value === 'wavex' ? keptProjectId() : null,
           keep_copy: qs('#keepCopy').checked,
           wavex_add_dmr_contacts: qs('#wavexAddContacts').checked,
+          wavex_keep_zones: qs('#wavexKeepZones').checked,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
           reflectors: chosenReflectors(),

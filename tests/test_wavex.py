@@ -94,7 +94,7 @@ def test_wavex_needs_a_project_read_from_a_radio(client):
 
 
 def test_wavex_project(client):
-    resp, zf = wavex(client)
+    resp, zf = wavex(client, wavex_keep_zones=False)
     assert sorted(zf.namelist()) == ["README.txt", "wavex_project.json"]
     assert "_WaveX_" in resp.headers["content-disposition"]
     out = json.loads(zf.read("wavex_project.json"))
@@ -316,3 +316,28 @@ def test_the_nxdn_id_fills_a_project_without_one(client):
     resp, zf = generate(client, firmware="wavex", wavex_project=project(identity=ident), nxdn_id=12345)
     assert json.loads(zf.read("wavex_project.json"))["identity"]["nxdnId"] == 777    # the radio's stays
     assert "NXDN ID 777 is kept" in zf.read("README.txt").decode()
+
+
+def test_zones_you_made_in_the_wavex_cps_are_kept_and_checked(client):
+    from codeplug import history, repeater_db, users
+    fm = {**PROJECT["records"][0]}
+    dmr = {**fm, "name": "N1WW Gardner", "mode": 1, "rx": 145340000, "tx": 144740000, "cc": 3, "tg": 0}
+    home = project(zones=[{"name": "Old zone", "members": [0], "x": None},
+                          {"name": "Home", "members": [1, 2, 3, 3], "x": None}],
+                   records=[fm, {**fm, "name": "2m Calling", "rx": 146550000, "tx": 146550000}, dmr, {**fm, "name": "Old chan"}])
+    conn = repeater_db.get_connection()   # "Old zone" was one of this app's codeplugs: replaced, not kept
+    history.record(conn, users.user_id() or 1, "wavex", {"zones": 1, "zone_names": ["Old zone"]})
+    conn.close()
+    resp, zf = generate(client, firmware="wavex", wavex_project=home)
+    out = json.loads(zf.read("wavex_project.json"))
+    names = [z["name"] for z in out["zones"]]
+    assert names[-1] == "Home" and "Old zone" not in names
+    kept = [out["records"][m] for m in out["zones"][-1]["members"]]
+    assert [r["name"] for r in kept] == ["2m Calling", "N1WW Gardner", "Old chan", "Old chan"]
+    assert kept[2] is not None and out["zones"][-1]["members"][2] == out["zones"][-1]["members"][3]   # one record
+    problems = " ".join(json.loads(resp.headers["X-Codeplug-Problems"]))
+    assert "Home, channel 2 (N1WW Gardner): DMR without a talk group" in problems
+    assert "Home, channel 4 (Old chan): the same as channel 3" in problems
+    assert "Kept from your WaveX project: Home" in zf.read("README.txt").decode()
+    resp, zf = generate(client, firmware="wavex", wavex_project=home, wavex_keep_zones=False)
+    assert "Home" not in [z["name"] for z in json.loads(zf.read("wavex_project.json"))["zones"]]
