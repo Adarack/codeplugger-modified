@@ -55,6 +55,19 @@ def last(conn: sqlite3.Connection, uid: int, firmware: str) -> dict | None:
     return {"at": row[0], **json.loads(row[1])} if row else None
 
 
+def zone_names(conn: sqlite3.Connection, uid: int, firmware: str) -> set[str]:
+    """Every zone name in this account's recorded codeplugs for this firmware: the zones this app made, so that a
+    zone in a WaveX project with none of these names is one the user made (csv_export keeps those)."""
+    out: set[str] = set()
+    for (summary,) in conn.execute("SELECT summary FROM codeplug_history WHERE user_id = ? AND firmware = ?",
+                                   (uid, firmware)):
+        try:
+            out.update(str(n) for n in json.loads(summary).get("zone_names") or [])
+        except (ValueError, AttributeError):
+            continue
+    return out
+
+
 def record(conn: sqlite3.Connection, uid: int, firmware: str, summary: dict) -> dict | None:
     """Save this codeplug's summary and answer how it differs from the last one (None if it is the first)."""
     before = last(conn, uid, firmware)

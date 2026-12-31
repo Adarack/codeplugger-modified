@@ -51,7 +51,7 @@ def test_repeaterbook_upload():
     assert (r["kind"], r["saved"], r["unusable"]) == ("repeaterbook", 3, 1)
     found = analog()
     assert set(found) == {"W1AAA", "W1BBB"}
-    assert (found["W1AAA"]["name"], found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == ("Town", 146.34, "100.0")
+    assert (found["W1AAA"]["name"], found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == ("W1AAA TWN146", 146.34, "100.0")
     assert found["W1BBB"]["ctcss_encode"] == "D073N"
     assert lists()["repeaterbook"]["states"] == ["New Hampshire", "Vermont"]
 
@@ -262,7 +262,7 @@ def test_name_length_is_chosen_by_the_user():
         plug = CodeplugBuilder(req).build(list(reps))
         names = [c.name for c in plug.channels] + [z.name for z in plug.zones] + [c.name for c in plug.contacts]
         assert max(map(len, names)) <= width and len(set(c.name for c in plug.channels)) == len(plug.channels)
-    assert plug.zones[0].name == "GunstockMo442 BM" and plug.channels[0].name.startswith("GunstockMo442")
+    assert plug.zones[0].name == "W1ZZZ GMN4428 BM" and plug.channels[0].name.startswith("GunstockMo442")
     assert _analog_names([{"city": "Bridgeport", "rx": 441.7}, {"city": "Bridgeport", "rx": 146.4}], 16)[0] == "Bridgeport441"
     assert client.put("/api/settings", json={"name_length": 16}).json()["name_length"] == 16
     assert client.put("/api/settings", json={"name_length": 17}).status_code == 422
@@ -292,7 +292,7 @@ def test_towns_match_whatever_their_capitals():
                      color_code=1, network="BrandMeister", status="on-air", talkgroups=[Talkgroup(id=91, timeslot=1)])
             for town, f in (("OTIS", 447.9375), ("Otis", 448.9375), ("Otis", 449.9375))]
     zones = [z.name for z in CodeplugBuilder(CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="")).build(reps).zones]
-    assert zones == ["Otis447 BM", "Otis448 BM", "Otis449 BM"]
+    assert zones == ["N1ATP 447 BM", "N1ATP 448 BM", "N1ATP 449 BM"]   # 12 wide: no room for the town code
     assert _analog_names([{"city": "OTIS", "rx": 146.4}, {"city": "Otis", "rx": 447.1}]) == ["Otis146", "Otis447"]
 
 
@@ -445,6 +445,6 @@ def test_one_repeater_listed_under_two_towns_is_ticked_once():
     conn.close()
     found = analog()
     assert found["W1OBQ"]["selected"] and not found["W1XOJ"]["selected"]  # Hartland stays, East Hartland is unticked
-    assert found["W1XOJ"]["same_channel"] == ["Hartland (W1OBQ)"]
-    assert found["W1OBQ"]["same_channel"] == [f"{found['W1XOJ']['name']} (W1XOJ)"]
+    assert found["W1XOJ"]["same_channel"] == ["W1OBQ HRT448"]   # the call sign is in the name
+    assert found["W1OBQ"]["same_channel"] == [found['W1XOJ']['name']]
     assert all(r["selected"] and not r["same_channel"] for c, r in found.items() if c not in ("W1OBQ", "W1XOJ"))

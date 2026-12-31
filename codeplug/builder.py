@@ -81,6 +81,34 @@ def _city_abbrev(city: str, max_len: int = 9) -> str:
     return clean[:max_len]
 
 
+def town_code(city: str) -> str:
+    """Three capitals for a town (owner's naming, 2026-12-31): the first letter and the next consonants
+    ("Holyoke" HLY, "Agawam" AGW, "Worcester" WRC); several words give their initials first ("East Longmeadow" ELN)."""
+    words = re.findall(r"[A-Za-z]+", city or "")
+    if not words:
+        return ""
+    if len(words) > 1:
+        code = "".join(w[0] for w in words[:3])
+        rest = words[-1][1:]
+    else:
+        code, rest = words[0][0], words[0][1:]
+    code += "".join(c for c in rest if c.lower() not in "aeiou")
+    if len(code) < 3:   # "Ware", "Lee": the rest of the letters
+        code += "".join(c for c in (words[-1][1:]) if c not in code[1:])
+    return code[:3].upper()
+
+
+def callsign_name(callsign: str, city: str, rx: float, width: int = MAX_NAME_LEN, min_digits: int = 3) -> str:
+    """A repeater channel's name: call sign, town code, then as many of the frequency's digits as fit,
+    e.g. "W1TOM HLY14694" for W1TOM in Holyoke on 146.940 (owner's request, 2026-12-31)."""
+    digits = f"{rx:.4f}".replace(".", "").rstrip("0")
+    call = callsign.strip().upper()
+    head = f"{call} {town_code(city)}"
+    if len(head) + min_digits > width:   # too narrow for the town and the digits: the call sign and the frequency
+        head = f"{call} "
+    return (head + digits)[:width]
+
+
 def freq_start(rx: float, places: int) -> str:
     """The frequency cut, not rounded, to this many decimals: 441.325 gives "441", "441.3", "441.32"."""
     text = f"{rx:.4f}"
@@ -391,6 +419,9 @@ class CodeplugBuilder:
                 contact_names.append(cname)
 
         zone_name = make_zone_name(rep.city, freq, rep.network, self.width)
+        if (rep.callsign or "").strip():   # "N1WW GRD145 NE": call sign, town code, frequency, network
+            end = " " + network_prefix(rep.network)
+            zone_name = callsign_name(rep.callsign, rep.city, rep.rx_freq, self.width - len(end), min_digits=2) + end
 
         # --- RX Group (one per repeater, one contact per talkgroup) ---
         # Currently unused: a single shared RX group works fine when GroupCall

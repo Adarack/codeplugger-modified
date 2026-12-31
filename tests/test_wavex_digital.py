@@ -61,7 +61,7 @@ def test_ticked_repeaters_get_a_zone_per_state_and_mode(client):
     resp, zf = generate(client, firmware="wavex", wavex_project=project(), selected_digital=DIGITAL)
     out = json.loads(zf.read("wavex_project.json"))
     zones = {z["name"]: [out["records"][i]["name"] for i in z["members"]] for z in out["zones"]}
-    assert zones["MA P25"] == ["W1P25 Boston"] and zones["CT D-STAR"] == ["W1DST Hartford"]
+    assert zones["MA P25"] == ["W1P25 BST4431"] and zones["CT D-STAR"][0].startswith("W1DST HRT")
     readme = zf.read("README.txt").decode()
     assert "MA P25: 1 RepeaterBook repeaters" in readme and "module C" in readme
     # analog-only export: none
@@ -113,5 +113,5 @@ def test_one_site_with_two_bands_gets_two_names(client):
     resp, zf = generate(client, firmware="wavex", wavex_project=project(), selected_digital=rows)
     out = json.loads(zf.read("wavex_project.json"))
     zone = next(z for z in out["zones"] if z["name"] == "CT D-STAR")
-    assert sorted(out["records"][i]["name"] for i in zone["members"]) == ["W1IXU 145.140", "W1IXU 448.375"]
+    assert sorted(out["records"][i]["name"] for i in zone["members"]) == ["W1IXU BRS14514", "W1IXU BRS44837"]
     assert sorted(out["records"][i]["x"]["s35"][0] for i in zone["members"]) == [2, 3]   # modules B and C
