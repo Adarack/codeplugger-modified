@@ -32,6 +32,7 @@ from .defaults import (
 # Note: RX group names are capped at 11 by a separate CPS bug (see make_rx_group_name).
 MAX_NAME_LEN = 12
 MIN_NAME_LEN, RADIO_NAME_LEN = 8, 16
+ZONE_NAME_LEN = 16   # zone names, in both CPSs and WaveX (owner 2026-12-31: zones use all 16)
 
 # US state abbreviations used in contact names
 _STATE_ABBREV: dict[str, str] = {
@@ -300,6 +301,7 @@ class CodeplugBuilder:
                  dvref_names: dict[str, dict[int, str]] | None = None):
         self.req = request
         self.width = max(MIN_NAME_LEN, min(RADIO_NAME_LEN, request.name_length))
+        self.zone_width = ZONE_NAME_LEN   # zone names: the radio's and WaveX's 16, whatever the channel name length
         self.bm_talkgroups: dict[int, str] = bm_talkgroups or {}
         self.dvref_names = dvref_names or {}  # {dvref.network_key: {talkgroup: name}}
         self._contacts: dict[str, Contact] = {}  # name → Contact (deduplication)
@@ -418,10 +420,10 @@ class CodeplugBuilder:
             if cname not in contact_names:
                 contact_names.append(cname)
 
-        zone_name = make_zone_name(rep.city, freq, rep.network, self.width)
+        zone_name = make_zone_name(rep.city, freq, rep.network, self.zone_width)
         if (rep.callsign or "").strip():   # "N1WW GRD145 NE": call sign, town code, frequency, network
             end = " " + network_prefix(rep.network)
-            zone_name = callsign_name(rep.callsign, rep.city, rep.rx_freq, self.width - len(end), min_digits=2) + end
+            zone_name = callsign_name(rep.callsign, rep.city, rep.rx_freq, self.zone_width - len(end), min_digits=2) + end
 
         # --- RX Group (one per repeater, one contact per talkgroup) ---
         # Currently unused: a single shared RX group works fine when GroupCall
@@ -507,7 +509,7 @@ class CodeplugBuilder:
         base_zone = zone_name
         z_counter = 2
         while zone_name in self._zone_names:
-            zone_name = base_zone[:self.width - len(str(z_counter))] + str(z_counter)
+            zone_name = base_zone[:self.zone_width - len(str(z_counter))] + str(z_counter)
             z_counter += 1
         self._zone_names.add(zone_name)
         self._zones.append(Zone(name=zone_name, channels=channel_names[:64]))

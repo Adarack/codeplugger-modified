@@ -312,14 +312,16 @@ ones or ones named after a mountain, are marked "? mi"; tick "Hide repeaters who
 default) to leave them out. The app never asks a repeater site for nearby repeaters: it filters the states you
 downloaded.
 
-**Name length.** Under the distance limit, choose the longest channel, zone and talkgroup name, from 8 to 16
+**Name length.** Under the distance limit, choose the longest channel and talkgroup name, from 8 to 16
 characters (default 12). The DM-32UV shows 16; shorter names are easier to read. The codeplug makes every name at
-this length, so there is no need to search again after changing it.
+this length, so there is no need to search again after changing it. Zone names always use all 16 characters (the
+radio's and WaveX's limit for zones; WaveX cuts channel names to 14).
 
 **Repeater names.** A repeater with a call sign is named by its call sign, a three-letter town code and its frequency,
 with as many digits as fit: W1TOM in Holyoke on 146.940 is *W1TOM HLY14694* at 14 characters. The town code is the
 town's first letter and the next consonants (Holyoke HLY, Agawam AGW, Worcester WRC; East Longmeadow ELN). DMR zones
-add the network: *N1WW GRD145 NE*. When the name length leaves no room for the town code, it is left out.
+add the network, in 16 characters: *N1WW GRD14534 NE*. When the name length leaves no room for the town code, it is
+left out.
 
 **NEDECN.** "Download NEDECN list" reads the New England Digital Emergency Communications Network's public
 repeater sheet and each repeater's page on nedecn.org, about 85 requests spaced out over a minute, at most once a

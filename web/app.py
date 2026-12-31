@@ -41,7 +41,7 @@ from typing import Dict, List, Literal, Optional
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, mygmrs, wpsd, nedecn, places, radiofoundry, radioreference, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, callsign_name, freq_start, make_hotspot_contact_name,
+from codeplug.builder import (_STATE_ABBREV, ZONE_NAME_LEN, CodeplugBuilder, callsign_name, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
@@ -2504,7 +2504,7 @@ def _add_network_zones(codeplug, req: GenerateRequest) -> int:
         base = f"HS {info['label']}"
         for page_idx, offset in enumerate(range(0, len(members), 63)):
             codeplug.zones.append(Zone(
-                name=_zone_title([base], "" if page_idx == 0 else str(page_idx + 1), req.name_length),
+                name=_zone_title([base], "" if page_idx == 0 else str(page_idx + 1), ZONE_NAME_LEN),
                 channels=members[offset:offset + 63] + [disc]))
         how = f"dialled with {prefix} in front" if prefix is not None else "dialled as they are"
         codeplug.notes.append(f"{base}: {len(members)} {info['label']} talkgroups for the hotspot, {how} "
@@ -2780,7 +2780,7 @@ def generate(req: GenerateRequest):
                     page = page + [disc_ch_name]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
                 codeplug.zones.append(Zone(
-                    name=_zone_title([base, base.removesuffix(" TGs")], suffix, req.name_length),
+                    name=_zone_title([base, base.removesuffix(" TGs")], suffix, ZONE_NAME_LEN),
                     channels=page,
                 ))
 
@@ -2844,7 +2844,7 @@ def generate(req: GenerateRequest):
                 page = new_channels[offset:offset + 63] + [disc_ch_name]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
                 codeplug.zones.append(Zone(
-                    name=_zone_title(["HS Manual TGs", "HS Manual"], suffix, req.name_length),
+                    name=_zone_title(["HS Manual TGs", "HS Manual"], suffix, ZONE_NAME_LEN),
                     channels=page,
                 ))
 
@@ -2913,7 +2913,7 @@ def generate(req: GenerateRequest):
             for page_idx, offset in enumerate(range(0, len(ch_names), 64)):
                 page = ch_names[offset:offset + 64]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
-                zone_name = _zone_title([f"{st} {band} Analog", f"{st} {band} FM"], suffix, req.name_length)
+                zone_name = _zone_title([f"{st} {band} Analog", f"{st} {band} FM"], suffix, ZONE_NAME_LEN)
                 codeplug.zones.append(Zone(name=zone_name, channels=page))
 
     _add_gmrs(codeplug, req)
