@@ -41,7 +41,7 @@ from typing import Dict, List, Literal, Optional
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, mygmrs, wpsd, nedecn, places, radiofoundry, radioreference, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import (_STATE_ABBREV, CodeplugBuilder, callsign_name, freq_start, make_hotspot_contact_name,
+from codeplug.builder import (_STATE_ABBREV, ZONE_NAME_LEN, CodeplugBuilder, callsign_name, freq_start, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
@@ -474,7 +474,7 @@ class GenerateRequest(BaseModel):
     power: str = "High"
     country: str = "United States"
     initials: str = ""  # no longer asked for; old pages still send it
-    name_length: int = Field(default=12, ge=8, le=16)  # characters in channel, zone and talkgroup names
+    name_length: int = Field(default=16, ge=8, le=16)  # ignored: generate sets the firmware's own (NAME_WIDTH)
     include_contacts: bool = False  # add saved contacts for these states
     contact_continents: List[str] = Field(default=[], max_length=6)  # and saved contacts on these continents
     export: Literal["both", "digital", "analog"] = "both"
@@ -972,9 +972,14 @@ def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
     return names
 
 
+# The longest channel name each firmware keeps; zones are always builder.ZONE_NAME_LEN (16) and WaveX's talk group
+# names 12 (csv_export). Every name uses all of it: the old name length setting is no longer read.
+NAME_WIDTH = {"factory": 16, "wavex": csv_export.WAVEX_CHANNEL_NAME_LEN, "radiofoundry": radiofoundry.NAME_LEN}
+
+
 def _saved_name_length() -> int:
     """The analog table shows names at the saved length; the codeplug uses the length sent with it."""
-    return read_settings()["name_length"]
+    return NAME_WIDTH.get(read_settings()["firmware"], 16)
 
 
 def _tone_key(tone: str) -> str:
@@ -2504,7 +2509,7 @@ def _add_network_zones(codeplug, req: GenerateRequest) -> int:
         base = f"HS {info['label']}"
         for page_idx, offset in enumerate(range(0, len(members), 63)):
             codeplug.zones.append(Zone(
-                name=_zone_title([base], "" if page_idx == 0 else str(page_idx + 1), req.name_length),
+                name=_zone_title([base], "" if page_idx == 0 else str(page_idx + 1), ZONE_NAME_LEN),
                 channels=members[offset:offset + 63] + [disc]))
         how = f"dialled with {prefix} in front" if prefix is not None else "dialled as they are"
         codeplug.notes.append(f"{base}: {len(members)} {info['label']} talkgroups for the hotspot, {how} "
@@ -2592,8 +2597,9 @@ def _kept_wavex_project(fid: int) -> dict:
 
 @app.post("/api/generate")
 def generate(req: GenerateRequest):
-    if req.firmware == "wavex":  # WaveX keeps 14 characters of a channel name
-        req.name_length = min(req.name_length, csv_export.WAVEX_CHANNEL_NAME_LEN)
+    # Names use every character the firmware allows (owner, 2026-12-31): WaveX 14 for channels, else 16
+    req.name_length = NAME_WIDTH.get(req.firmware, 16)
+    if req.firmware == "wavex":
         if req.wavex_project is None and req.wavex_project_file is not None:
             req.wavex_project = _kept_wavex_project(req.wavex_project_file)
         if req.wavex_project is None:
@@ -2780,7 +2786,7 @@ def generate(req: GenerateRequest):
                     page = page + [disc_ch_name]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
                 codeplug.zones.append(Zone(
-                    name=_zone_title([base, base.removesuffix(" TGs")], suffix, req.name_length),
+                    name=_zone_title([base, base.removesuffix(" TGs")], suffix, ZONE_NAME_LEN),
                     channels=page,
                 ))
 
@@ -2844,7 +2850,7 @@ def generate(req: GenerateRequest):
                 page = new_channels[offset:offset + 63] + [disc_ch_name]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
                 codeplug.zones.append(Zone(
-                    name=_zone_title(["HS Manual TGs", "HS Manual"], suffix, req.name_length),
+                    name=_zone_title(["HS Manual TGs", "HS Manual"], suffix, ZONE_NAME_LEN),
                     channels=page,
                 ))
 
@@ -2913,7 +2919,7 @@ def generate(req: GenerateRequest):
             for page_idx, offset in enumerate(range(0, len(ch_names), 64)):
                 page = ch_names[offset:offset + 64]
                 suffix = "" if page_idx == 0 else str(page_idx + 1)
-                zone_name = _zone_title([f"{st} {band} Analog", f"{st} {band} FM"], suffix, req.name_length)
+                zone_name = _zone_title([f"{st} {band} Analog", f"{st} {band} FM"], suffix, ZONE_NAME_LEN)
                 codeplug.zones.append(Zone(name=zone_name, channels=page))
 
     _add_gmrs(codeplug, req)

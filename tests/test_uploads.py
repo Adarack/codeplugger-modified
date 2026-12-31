@@ -51,7 +51,7 @@ def test_repeaterbook_upload():
     assert (r["kind"], r["saved"], r["unusable"]) == ("repeaterbook", 3, 1)
     found = analog()
     assert set(found) == {"W1AAA", "W1BBB"}
-    assert (found["W1AAA"]["name"], found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == ("W1AAA TWN146", 146.34, "100.0")
+    assert (found["W1AAA"]["name"], found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == ("W1AAA TWN14694", 146.34, "100.0")   # 16, the factory CPS's own
     assert found["W1BBB"]["ctcss_encode"] == "D073N"
     assert lists()["repeaterbook"]["states"] == ["New Hampshire", "Vermont"]
 
@@ -260,7 +260,8 @@ def test_name_length_is_chosen_by_the_user():
     for width in (8, 12, 16):
         req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=width)
         plug = CodeplugBuilder(req).build(list(reps))
-        names = [c.name for c in plug.channels] + [z.name for z in plug.zones] + [c.name for c in plug.contacts]
+        names = [c.name for c in plug.channels] + [c.name for c in plug.contacts]
+        assert all(len(z.name) <= 16 for z in plug.zones)   # zones always use the radio's 16
         assert max(map(len, names)) <= width and len(set(c.name for c in plug.channels)) == len(plug.channels)
     assert plug.zones[0].name == "W1ZZZ GMN4428 BM" and plug.channels[0].name.startswith("GunstockMo442")
     assert _analog_names([{"city": "Bridgeport", "rx": 441.7}, {"city": "Bridgeport", "rx": 146.4}], 16)[0] == "Bridgeport441"
@@ -292,7 +293,7 @@ def test_towns_match_whatever_their_capitals():
                      color_code=1, network="BrandMeister", status="on-air", talkgroups=[Talkgroup(id=91, timeslot=1)])
             for town, f in (("OTIS", 447.9375), ("Otis", 448.9375), ("Otis", 449.9375))]
     zones = [z.name for z in CodeplugBuilder(CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="")).build(reps).zones]
-    assert zones == ["N1ATP 447 BM", "N1ATP 448 BM", "N1ATP 449 BM"]   # 12 wide: no room for the town code
+    assert zones == ["N1ATP OTS4479 BM", "N1ATP OTS4489 BM", "N1ATP OTS4499 BM"]   # zones are 16 wide
     assert _analog_names([{"city": "OTIS", "rx": 146.4}, {"city": "Otis", "rx": 447.1}]) == ["Otis146", "Otis447"]
 
 

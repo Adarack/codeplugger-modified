@@ -341,3 +341,12 @@ def test_zones_you_made_in_the_wavex_cps_are_kept_and_checked(client):
     assert "Kept from your WaveX project: Home" in zf.read("README.txt").decode()
     resp, zf = generate(client, firmware="wavex", wavex_project=home, wavex_keep_zones=False)
     assert "Home" not in [z["name"] for z in json.loads(zf.read("wavex_project.json"))["zones"]]
+
+
+def test_names_use_every_character_the_firmware_keeps(client):
+    resp, zf = generate(client, name_length=8)    # the old setting is ignored: the factory CPS keeps 16
+    names = [r["Channel Name"] for r in rows(zf, "channels.csv")]
+    assert max(map(len, names)) > 8 and all(len(n) <= 16 for n in names)
+    resp, zf = wavex(client, name_length=8)       # WaveX keeps 14
+    out = json.loads(zf.read("wavex_project.json"))
+    assert 8 < max(len(r["name"]) for r in out["records"]) <= 14
