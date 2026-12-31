@@ -474,7 +474,7 @@ class GenerateRequest(BaseModel):
     power: str = "High"
     country: str = "United States"
     initials: str = ""  # no longer asked for; old pages still send it
-    name_length: int = Field(default=12, ge=8, le=16)  # characters in channel, zone and talkgroup names
+    name_length: int = Field(default=16, ge=8, le=16)  # ignored: generate sets the firmware's own (NAME_WIDTH)
     include_contacts: bool = False  # add saved contacts for these states
     contact_continents: List[str] = Field(default=[], max_length=6)  # and saved contacts on these continents
     export: Literal["both", "digital", "analog"] = "both"
@@ -972,9 +972,14 @@ def _analog_names(raw: list[dict], width: int = 12) -> list[str]:
     return names
 
 
+# The longest channel name each firmware keeps; zones are always builder.ZONE_NAME_LEN (16) and WaveX's talk group
+# names 12 (csv_export). Every name uses all of it: the old name length setting is no longer read.
+NAME_WIDTH = {"factory": 16, "wavex": csv_export.WAVEX_CHANNEL_NAME_LEN, "radiofoundry": radiofoundry.NAME_LEN}
+
+
 def _saved_name_length() -> int:
     """The analog table shows names at the saved length; the codeplug uses the length sent with it."""
-    return read_settings()["name_length"]
+    return NAME_WIDTH.get(read_settings()["firmware"], 16)
 
 
 def _tone_key(tone: str) -> str:
@@ -2592,8 +2597,9 @@ def _kept_wavex_project(fid: int) -> dict:
 
 @app.post("/api/generate")
 def generate(req: GenerateRequest):
-    if req.firmware == "wavex":  # WaveX keeps 14 characters of a channel name
-        req.name_length = min(req.name_length, csv_export.WAVEX_CHANNEL_NAME_LEN)
+    # Names use every character the firmware allows (owner, 2026-12-31): WaveX 14 for channels, else 16
+    req.name_length = NAME_WIDTH.get(req.firmware, 16)
+    if req.firmware == "wavex":
         if req.wavex_project is None and req.wavex_project_file is not None:
             req.wavex_project = _kept_wavex_project(req.wavex_project_file)
         if req.wavex_project is None:

@@ -51,7 +51,7 @@ def test_repeaterbook_upload():
     assert (r["kind"], r["saved"], r["unusable"]) == ("repeaterbook", 3, 1)
     found = analog()
     assert set(found) == {"W1AAA", "W1BBB"}
-    assert (found["W1AAA"]["name"], found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == ("W1AAA TWN146", 146.34, "100.0")
+    assert (found["W1AAA"]["name"], found["W1AAA"]["tx_freq"], found["W1AAA"]["ctcss_encode"]) == ("W1AAA TWN14694", 146.34, "100.0")   # 16, the factory CPS's own
     assert found["W1BBB"]["ctcss_encode"] == "D073N"
     assert lists()["repeaterbook"]["states"] == ["New Hampshire", "Vermont"]
 

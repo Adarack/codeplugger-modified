@@ -861,12 +861,6 @@
         </div>
         <label class="mt-1"><input type="checkbox" id="hideUnknown" checked onchange="saveDistance()">
           Hide repeaters whose distance is unknown (portable, mobile, or named after a mountain)</label>
-        <div class="row mt-1">
-          <div><label for="nameLength">Name length (characters)</label>
-            <input type="number" id="nameLength" min="8" max="16" step="1" value="12" onchange="saveNameLength()"></div>
-          <div style="flex:2"><p class="muted" style="margin-top:1.4rem">Longest channel and talkgroup name, 8 to 16.
-            The DM-32UV shows 16; 12 is easier to read. The codeplug uses it; searches don't. Zone names always use 16.</p></div>
-        </div>
         <p class="muted">Distances are measured from the centre of each repeater's town, using US Census data that is downloaded once
           (about 3 MB), or from the repeater's own location when its list has one. Repeaters that can't be placed are still shown,
           marked "? mi", unless you tick the box above.</p>
@@ -1639,14 +1633,10 @@
                hide_unknown: qs('#hideUnknown').checked };
     }
     function saveDistance() { showMiles(); saveSettings(distanceLimit()); }
-    function nameLength() {
-      const n = parseInt(qs('#nameLength').value, 10);
-      return Number.isInteger(n) ? Math.min(16, Math.max(8, n)) : 12;
-    }
-    function saveNameLength() {
-      qs('#nameLength').value = nameLength();
-      document.querySelectorAll('.manual-tg-name').forEach(el => { el.maxLength = nameLength(); el.value = el.value.slice(0, nameLength()); });
-      saveSettings({ name_length: nameLength() });
+    // Names use every character the firmware keeps: WaveX 14 for channels, the factory CPS and RadioFoundry 16
+    function nameLength() { return qs('#firmware').value === 'wavex' ? 14 : 16; }
+    function fitManualNames() {
+      document.querySelectorAll('.manual-tg-name').forEach(el => { el.maxLength = nameLength(); });   // names typed stay as typed
     }
     // The WaveX project the user saved from their radio. It stays in this page only, until it is reloaded.
     let wavexProject = null;
@@ -1703,6 +1693,7 @@
 
     function saveFirmware() {
       showFirmware();
+      fitManualNames();
       updateSummary();  // the other modes count only in the WaveX export
       saveSettings({ firmware: qs('#firmware').value });
     }
@@ -1868,7 +1859,6 @@
       showMiles();
       qs('#maxMiles').value = saved.max_miles || '';
       qs('#hideUnknown').checked = saved.hide_unknown !== false;
-      qs('#nameLength').value = Number.isInteger(saved.name_length) ? saved.name_length : 12;
       qs('#firmware').value = ['wavex', 'radiofoundry'].includes(saved.firmware) ? saved.firmware : 'factory';
       qs('#keepCopy').checked = saved.keep_copy !== false;
       qs('#wpsdUrl').value = saved.wpsd_url || '';
