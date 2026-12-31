@@ -2491,6 +2491,7 @@
       const el = e.target;
       if (el.classList.contains('tg-cb')) noteTg(el);
       else if (['rep-cb', 'analog-cb', 'other-cb', 'gmrs-cb', 'scanner-cb'].some(c => el.classList.contains(c))) noteRow(el);
+      if (el.classList.contains('scanner-cb')) tickWholeSystem(el);
       if (el.closest('main') && !el.closest('#agreeBox')) saveSelectionsSoon();
     });
     document.addEventListener('input', e => { if (e.target.closest('#manualTgList, #hsFreq, #hsTxFreq')) saveSelectionsSoon(); });
@@ -3254,7 +3255,7 @@
         const tr = document.createElement('tr');
         tr.innerHTML = `
           <td><input type="checkbox" class="scanner-cb" data-idx="${idx}" ${usable && chosenOr(scannerChoice, r.key, true) ? 'checked' : ''}
-                     ${usable ? '' : 'disabled title="WaveX only"'} aria-label="Include ${escapeHtml(r.alpha || r.descr)}"></td>
+                     ${usable ? (r.kind === 'trunk' ? 'title="Ticks or unticks all of this system\'s control channels"' : '') : 'disabled title="WaveX only"'} aria-label="Include ${escapeHtml(r.alpha || r.descr)}"></td>
           <td><strong>${escapeHtml(r.alpha || r.descr)}</strong>${r.enc === 1 ? '<span class="badge badge-warn">partly encrypted</span>' : ''}
             ${usable ? '' : '<span class="badge">WaveX only</span>'}
             ${r.descr && r.descr !== r.alpha ? `<span class="rb-detail muted">${escapeHtml(r.descr)}</span>` : ''}</td>
@@ -3265,6 +3266,26 @@
           <td class="hide-mobile">${escapeHtml([r.county, r.source !== r.county && r.source, r.category].filter(Boolean).join(' · '))}</td>
           ${milesCell(r)}`;
         tbody.appendChild(tr);
+      });
+      // a system ticked anywhere is ticked everywhere (saved choices from before kept only some of its control channels)
+      const ticked = new Set([...qsa('#scannerTbody .scanner-cb:checked')].map(cb => scannerData[cb.dataset.idx])
+        .filter(r => r && r.kind === 'trunk' && r.sid).map(r => r.sid));
+      qsa('#scannerTbody .scanner-cb:not(:checked):not(:disabled)').forEach(cb => {
+        const r = scannerData[cb.dataset.idx];
+        if (r && r.kind === 'trunk' && ticked.has(r.sid)) { cb.checked = true; noteRow(cb); }
+      });
+      qs('#selectAllScanner').checked = scannerData.every(r => !scannerUsable(r) || chosenOr(scannerChoice, r.key, true));
+      updateSummary();
+    }
+    // A trunked system's control channels go together: the radio needs whichever one is on the air (alternates too)
+    function tickWholeSystem(cb) {
+      const r = scannerData[cb.dataset.idx];
+      if (!r || r.kind !== 'trunk' || !r.sid) return;
+      qsa('#scannerTbody .scanner-cb:not(:disabled)').forEach(other => {
+        const o = scannerData[other.dataset.idx];
+        if (other !== cb && o && o.kind === 'trunk' && o.sid === r.sid && other.checked !== cb.checked) {
+          other.checked = cb.checked; noteRow(other);
+        }
       });
       qs('#selectAllScanner').checked = scannerData.every(r => !scannerUsable(r) || chosenOr(scannerChoice, r.key, true));
       updateSummary();

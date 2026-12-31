@@ -1450,14 +1450,14 @@ def _rr_repeaters(states: list[str], kind: str) -> list[dict]:
 
 
 def _same_listed(rx: float, callsign: str, tone: str, others) -> bool:
-    """A RadioReference repeater another list already has: the same output and, when both have one, callsign;
-    else the same tone."""
+    """A RadioReference repeater another list already has: the same output and callsign, or the same output and
+    tone. Lists often name one machine by different callsigns (owner and trustee: RepeaterBook's N1ZUZ is
+    RadioReference's N1KJB on 146.655 74.4), so a matching tone counts even when the callsigns differ."""
     for o_rx, o_call, o_tone in others:
         if abs(o_rx - rx) < 0.0006:
-            if callsign and o_call:
-                if callsign.upper() == o_call.upper():
-                    return True
-            elif (tone or "None") == (o_tone or "None"):
+            if callsign and o_call and callsign.upper() == o_call.upper():
+                return True
+            if (tone or "None") == (o_tone or "None") and ((tone or "None") != "None" or not (callsign and o_call)):
                 return True
     return False
 
@@ -1874,6 +1874,26 @@ def _county_short(county: str) -> str:
     return re.sub(r"\s+(county|parish|borough|census area|city and borough)$", "", county.strip(), flags=re.I)
 
 
+def _system_talkgroups(req: "GenerateRequest") -> dict:
+    """sid -> (system name, "P25"/"DMR", talkgroups) for the ticked trunked control channels (encrypted ones were
+    left out at download)."""
+    sids = list(dict.fromkeys(f.sid for f in req.selected_scanner if f.kind == "trunk" and f.sid))
+    if not sids:
+        return {}
+    conn = repeater_db.get_connection()
+    try:
+        rows = conn.execute(f"SELECT sid, category, mode, talkgroups FROM rr_freqs WHERE added_by IS ? AND kind = 'trunk' "
+                            f"AND sid IN ({','.join('?' * len(sids))}) ORDER BY id", (users.user_id(), *sids)).fetchall()
+    finally:
+        conn.close()
+    out = {}
+    for r in rows:
+        if r["sid"] not in out:
+            kind, top = ("P25", 65535) if r["mode"] == "P25" else ("DMR", 16777215)
+            out[r["sid"]] = (r["category"], kind, [t for t in _rr_talkgroups(dict(r)) if 1 <= t[0] <= top])
+    return out
+
+
 def _add_scanner(codeplug, req: "GenerateRequest") -> None:
     """The ticked RadioReference frequencies as receive-only channels, in zones "<County> <Law|Fire|EMS ...>" and, for
     WaveX, "<System> TRS" for trunked control channels. FM and DMR go into every export; P25, NXDN, the air band and
@@ -1885,6 +1905,7 @@ def _add_scanner(codeplug, req: "GenerateRequest") -> None:
     contacts = {c.dmr_id: c.name for c in codeplug.contacts if c.call_type == "Group Call"}
     zones: dict[str, list[str]] = {}
     left: dict[str, int] = {}
+    systems = _system_talkgroups(req) if wavex else {}
     for f in req.selected_scanner:
         plain = f.mode in ("FM", "FMN", "DMR") and f.kind == "conv" and radioreference.receivable(f.rx_freq) == "radio"
         if not wavex and not plain:
@@ -1903,10 +1924,14 @@ def _add_scanner(codeplug, req: "GenerateRequest") -> None:
         if f.mode == "DMR":
             ch.color_code = int(f.color_code) if f.color_code.isdigit() and int(f.color_code) <= 15 else 1
             ch.timeslot = 2 if f.slot.strip() == "2" else 1
+            first = next((t for t in systems.get(f.sid, ("", "", []))[2] if t[0] <= 16776415), None) \
+                if f.kind == "trunk" and not f.tg.strip() else None
+            if first:   # a Tier III control channel: the system's first talk group, so it doesn't call 9
+                f = f.model_copy(update={"tg": str(first[0])})
             if f.tg.isdigit() and 1 <= int(f.tg) <= 16776415:
                 number = int(f.tg)
                 if number not in contacts:
-                    contacts[number] = f"TG {number}"
+                    contacts[number] = (first[1] or f"TG {number}")[:16] if first else f"TG {number}"
                     if contacts[number] not in {c.name for c in codeplug.contacts}:
                         codeplug.contacts.append(Contact(name=contacts[number], dmr_id=number, call_type="Group Call"))
                 ch.tx_contact = contacts[number]
@@ -1944,27 +1969,12 @@ def _add_scanner(codeplug, req: "GenerateRequest") -> None:
     if left:
         codeplug.notes.append("RadioReference: left out, because this firmware can't receive them (WaveX can): "
                               + ", ".join(f"{n} {k}" for k, n in left.items()) + ".")
-    sids = list(dict.fromkeys(f.sid for f in req.selected_scanner if f.kind == "trunk" and f.sid))
-    if wavex and sids:   # each trunked system's talkgroups (encrypted ones were left out at download): names for WaveX
-        conn = repeater_db.get_connection()
-        try:
-            marks = ",".join("?" * len(sids))
-            rows = conn.execute(f"SELECT sid, category, mode, talkgroups FROM rr_freqs WHERE added_by IS ? AND kind = 'trunk' "
-                                f"AND sid IN ({marks}) ORDER BY id", (users.user_id(), *sids)).fetchall()
-        finally:
-            conn.close()
-        done = set()
-        for r in rows:
-            if r["sid"] in done:
-                continue
-            done.add(r["sid"])
-            kind, top = ("P25", 65535) if r["mode"] == "P25" else ("DMR", 16777215)
-            tgs = [t for t in _rr_talkgroups(dict(r)) if 1 <= t[0] <= top]
-            codeplug.tg_names += [{"type": kind, "number": t[0], "name": t[1]} for t in tgs]
-            if tgs:
-                codeplug.notes.append(f"{r['category']}: {len(tgs)} {kind} talk group names from RadioReference"
-                                      + (f" ({sum(t[2] for t in tgs)} partly encrypted)" if any(t[2] for t in tgs) else "")
-                                      + "; fully encrypted ones were left out.")
+    for category, kind, tgs in systems.values():   # each trunked system's talkgroups: names for WaveX
+        codeplug.tg_names += [{"type": kind, "number": t[0], "name": t[1]} for t in tgs]
+        if tgs:
+            codeplug.notes.append(f"{category}: {len(tgs)} {kind} talk group names from RadioReference"
+                                  + (f" ({sum(t[2] for t in tgs)} partly encrypted)" if any(t[2] for t in tgs) else "")
+                                  + "; fully encrypted ones were left out.")
     if wavex and any(f.kind == "trunk" for f in req.selected_scanner):
         codeplug.notes.append("Trunked systems: the TRS zones hold each site's control channels. On the radio, tune "
                               "one and turn trunking on (P25: the P25 trunking app; DMR Tier III: Settings > DMR & "

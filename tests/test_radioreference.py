@@ -639,3 +639,27 @@ def test_messages_name_systems_in_full_and_say_what_was_left_out():
               {"out": 155.2, "mode": "DE"}, {"out": 155.3, "mode": "FM"}):
         radioreference._freq_row(s, f, {}, cache)
     assert cache["skipped"] == {"outside the radio's bands (800 MHz)": 2, "encrypted": 1, "mode DE": 1}
+
+
+def test_a_dmr_control_channel_gets_its_systems_first_talk_group(rr, two_accounts):
+    download(rr_trunked=True)
+    conn = repeater_db.get_connection()   # the same system as a DMR Tier III one, for this test
+    with conn:
+        conn.execute("UPDATE rr_freqs SET mode = 'DMR', talkgroups = ? WHERE kind = 'trunk'",
+                     (json.dumps([[0, "Zero", 0], [7101, "Cataldo Ops", 0], [7102, "Dispatch", 0]]),))
+    conn.close()
+    rows = [{**r, "mode": "DMR", "tg": ""} for r in scanner_rows() if r["kind"] == "trunk"]
+    g = generate(rows, scanner_listen_only=True, firmware="wavex", wavex_project=project())
+    assert g.status_code == 200, g.text
+    proj = json.loads(zipfile.ZipFile(io.BytesIO(g.content)).read("wavex_project.json"))
+    trs = [z for z in proj["zones"] if z["name"].endswith("TRS")][0]
+    assert {proj["records"][m]["tg"] for m in trs["members"]} == {7101}     # not 0: WaveX would call 9
+
+
+def test_a_repeater_listed_under_another_callsign_with_the_same_output_and_tone_is_not_added_twice():
+    from web.app import _same_listed
+    listed = [(146.655, "N1ZUZ", "74.4"), (147.0, "W1AW", "None")]
+    assert _same_listed(146.655, "N1KJB", "74.4", listed)          # owner and trustee: one machine
+    assert not _same_listed(146.655, "N1KJB", "100.0", listed)     # another tone: another repeater
+    assert not _same_listed(147.0, "K1ABC", "None", listed)        # no tone and other callsigns: can't tell
+    assert _same_listed(147.0, "", "None", listed) and _same_listed(147.0, "w1aw", "123.0", listed)
