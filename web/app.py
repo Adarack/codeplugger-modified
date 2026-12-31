@@ -464,6 +464,7 @@ class GenerateRequest(BaseModel):
     # GMRS repeaters from the user's myGMRS exports, in "GMRS" zones. They need gmrs_listen_only: the page's warning
     # that the radio isn't certified for GMRS, so the channels are for listening, confirmed by the user
     selected_gmrs: List[GmrsInput] = Field(default=[], max_length=1000)
+    gmrs_simplex: bool = False   # the 22 standard GMRS/FRS channels, zone "GMRS Simplex" (one tick box on the page)
     gmrs_listen_only: bool = False
     # RadioReference frequencies, receive-only channels. They need scanner_listen_only: the page's own warning.
     selected_scanner: List[ScannerInput] = Field(default=[], max_length=4000)
@@ -1820,8 +1821,36 @@ def fetch_progress():
 _LIMIT_WORDS = re.compile(r"left out|holds|show as numbers|more than", re.I)
 
 
+# The 22 standard GMRS/FRS channels (47 CFR 95.1763): 1-7 and 15-22 on 462 MHz, 8-14 on 467 MHz (narrow, FRS only)
+GMRS_SIMPLEX = tuple([round(462.5625 + 0.025 * n, 4) for n in range(7)] + [round(467.5625 + 0.025 * n, 4) for n in range(7)]
+                     + [round(462.550 + 0.025 * n, 4) for n in range(8)])
+
+
+def _add_gmrs_simplex(codeplug, req: "GenerateRequest") -> None:
+    """The standard GMRS channels, simplex and without tones, in zone "GMRS Simplex" in channel order."""
+    taken = {c.name for c in codeplug.channels}
+    names = []
+    for number, mhz in enumerate(GMRS_SIMPLEX, 1):
+        base = f"GMRS {number}"[:req.name_length]
+        name, n = base, 2
+        while name in taken:
+            name = f"{base[:req.name_length - len(str(n)) - 1]}-{n}"
+            n += 1
+        taken.add(name)
+        names.append(name)
+        codeplug.channels.append(Channel(
+            name=name, channel_type="Analog", rx_freq=mhz, tx_freq=mhz, color_code=0, timeslot=1, tx_contact="None",
+            rx_group="None", power="Low", dmr_id=req.callsign, narrow=8 <= number <= 14))
+    codeplug.zones.append(Zone(name="GMRS Simplex", channels=names))
+    codeplug.notes.append("GMRS: the 22 standard GMRS/FRS channels in zone GMRS Simplex (GMRS 1-22, no tones; 8-14 "
+                          "narrow, FRS only). LISTEN ONLY: the DM-32UV isn't certified for GMRS or FRS (FCC Part 95), so "
+                          "don't transmit on these channels.")
+
+
 def _add_gmrs(codeplug, req: "GenerateRequest") -> None:
     """The ticked GMRS repeaters, in the order listed, as full channels in zones GMRS, GMRS2 ... of 64."""
+    if req.gmrs_simplex:
+        _add_gmrs_simplex(codeplug, req)
     if not req.selected_gmrs:
         return
     taken = {c.name for c in codeplug.channels}
@@ -2567,7 +2596,8 @@ def generate(req: GenerateRequest):
     if req.export == "digital":
         req.selected_analog = []
         req.selected_gmrs = []
-    if req.selected_gmrs and not req.gmrs_listen_only:
+        req.gmrs_simplex = False
+    if (req.selected_gmrs or req.gmrs_simplex) and not req.gmrs_listen_only:
         raise HTTPException(status_code=400, detail="GMRS channels are added only after you confirm the warning that "
                                                     "they are for listening: the DM-32UV isn't certified for GMRS.")
     if req.selected_scanner and not req.scanner_listen_only:
@@ -2603,7 +2633,7 @@ def generate(req: GenerateRequest):
     ]
 
     other_digital = req.firmware == "wavex" and req.export != "analog" and bool(req.selected_digital)
-    if (not repeaters and not req.selected_analog and not req.selected_gmrs and not req.selected_scanner
+    if (not repeaters and not req.selected_analog and not req.selected_gmrs and not req.gmrs_simplex and not req.selected_scanner
             and not req.hotspot_tg_ids
             and not req.manual_hotspot_tgs
             and not any(req.network_tgs.values()) and not other_digital):
