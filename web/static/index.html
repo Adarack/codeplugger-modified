@@ -1162,7 +1162,7 @@
             shown here: nearest first when a location is set. Each channel gets the repeater's output and input
             (+5 MHz) and both tones myGMRS lists.</p>
           <label class="mb-1" style="display:block"><input type="checkbox" id="gmrsSimplex" onchange="updateSummary()">
-            The 22 standard GMRS channels (simplex, no tones), in zone <em>GMRS Simplex</em></label>
+            The 30 standard GMRS channels (1-22 simplex and the repeater channels 15R-22R, no tones), in zone <em>GMRS Channels</em></label>
           <button onclick="searchGmrs()" id="btnGmrs">Search GMRS repeaters</button>
           <div id="gmrsResults" class="hidden">
             <div class="table-toolbar">
@@ -3803,7 +3803,7 @@
       if (!getSelectedStates().length) b.push('Add at least one state');
       const mode = qs('#exportMode').value;
       const digital = qsa('.rep-cb:checked').length + [...hotspotChosen].filter(id => tgKnown(id)).length + getManualTgs().length;
-      const analog = qsa('.analog-cb:checked').length + qsa('.gmrs-cb:checked').length + (qs('#gmrsSimplex').checked ? 22 : 0);
+      const analog = qsa('.analog-cb:checked').length + qsa('.gmrs-cb:checked').length + (qs('#gmrsSimplex').checked ? 30 : 0);
       if (mode !== 'analog' && !qsa('.net-cb:checked').length) b.push('Select at least one network');
       if (mode === 'digital' && !digital) b.push('Select at least one DMR repeater or talkgroup');
       else if (mode === 'analog' && !analog) b.push('Select at least one analog repeater');
@@ -3857,11 +3857,11 @@
       zones += Math.ceil(anaChecked.length / 64);
       const gmrsChecked = mode === 'digital' ? 0 : qsa('.gmrs-cb:checked').length;
       const gmrsSimplex = mode !== 'digital' && qs('#gmrsSimplex').checked;
-      channels += gmrsChecked + (gmrsSimplex ? 22 : 0);
+      channels += gmrsChecked + (gmrsSimplex ? 30 : 0);
       zones += Math.ceil(gmrsChecked / 64) + (gmrsSimplex ? 1 : 0);
       qs('#gmrsCount').textContent = `${qsa('.gmrs-cb:checked').length} of ${gmrsData.length} selected`;
       set('sumGmrs', gmrsChecked || gmrsSimplex
-        ? [gmrsChecked && `${gmrsChecked} of ${gmrsData.length} repeaters`, gmrsSimplex && '22 simplex channels'].filter(Boolean).join(' + ') + ' (listen only)'
+        ? [gmrsChecked && `${gmrsChecked} of ${gmrsData.length} repeaters`, gmrsSimplex && '30 standard channels'].filter(Boolean).join(' + ') + ' (listen only)'
         : '—', gmrsChecked > 0 || gmrsSimplex);
       const scannerChecked = getSelectedScanner().length;
       channels += scannerChecked;
@@ -3987,7 +3987,7 @@
       if (warnings.length && !confirm(warnings.join('\n\n') + '\n\nGenerate anyway?')) return;
       const gmrs = getSelectedGmrs();
       const gmrsSimplex = qs('#exportMode').value !== 'digital' && qs('#gmrsSimplex').checked;
-      const gmrsCount = gmrs.length + (gmrsSimplex ? 22 : 0);
+      const gmrsCount = gmrs.length + (gmrsSimplex ? 30 : 0);
       if (gmrsCount && !await confirmGmrs(gmrsCount)) return;   // its own warning, every time: listen only
       const scanner = getSelectedScanner();
       if (scanner.length && !await confirmScanner(scanner.length)) return;   // and RadioReference's: receive only

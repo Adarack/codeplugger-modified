@@ -464,7 +464,7 @@ class GenerateRequest(BaseModel):
     # GMRS repeaters from the user's myGMRS exports, in "GMRS" zones. They need gmrs_listen_only: the page's warning
     # that the radio isn't certified for GMRS, so the channels are for listening, confirmed by the user
     selected_gmrs: List[GmrsInput] = Field(default=[], max_length=1000)
-    gmrs_simplex: bool = False   # the 22 standard GMRS/FRS channels, zone "GMRS Simplex" (one tick box on the page)
+    gmrs_simplex: bool = False   # the 30 standard GMRS channels (22 simplex + 8 repeater), zone "GMRS Channels" (one tick box on the page)
     gmrs_listen_only: bool = False
     # RadioReference frequencies, receive-only channels. They need scanner_listen_only: the page's own warning.
     selected_scanner: List[ScannerInput] = Field(default=[], max_length=4000)
@@ -1821,16 +1821,19 @@ def fetch_progress():
 _LIMIT_WORDS = re.compile(r"left out|holds|show as numbers|more than", re.I)
 
 
-# The 22 standard GMRS/FRS channels (47 CFR 95.1763): 1-7 and 15-22 on 462 MHz, 8-14 on 467 MHz (narrow, FRS only)
-GMRS_SIMPLEX = tuple([round(462.5625 + 0.025 * n, 4) for n in range(7)] + [round(467.5625 + 0.025 * n, 4) for n in range(7)]
-                     + [round(462.550 + 0.025 * n, 4) for n in range(8)])
+# The 30 standard GMRS channels (47 CFR 95.1763): name, receive, transmit. 1-7 and 15-22 on 462 MHz, 8-14 on 467 MHz
+# (narrow, FRS only), and the repeater channels 15R-22R (receive 462.550-462.725, transmit +5 MHz)
+GMRS_SIMPLEX = tuple([(str(n + 1), round(462.5625 + 0.025 * n, 4), round(462.5625 + 0.025 * n, 4)) for n in range(7)]
+                     + [(str(n + 8), round(467.5625 + 0.025 * n, 4), round(467.5625 + 0.025 * n, 4)) for n in range(7)]
+                     + [(str(n + 15), round(462.550 + 0.025 * n, 4), round(462.550 + 0.025 * n, 4)) for n in range(8)]
+                     + [(f"{n + 15}R", round(462.550 + 0.025 * n, 4), round(467.550 + 0.025 * n, 4)) for n in range(8)])
 
 
 def _add_gmrs_simplex(codeplug, req: "GenerateRequest") -> None:
-    """The standard GMRS channels, simplex and without tones, in zone "GMRS Simplex" in channel order."""
+    """The 30 standard GMRS channels, without tones, in zone "GMRS Channels" in channel order (repeaters last)."""
     taken = {c.name for c in codeplug.channels}
     names = []
-    for number, mhz in enumerate(GMRS_SIMPLEX, 1):
+    for number, rx, tx in GMRS_SIMPLEX:
         base = f"GMRS {number}"[:req.name_length]
         name, n = base, 2
         while name in taken:
@@ -1839,11 +1842,11 @@ def _add_gmrs_simplex(codeplug, req: "GenerateRequest") -> None:
         taken.add(name)
         names.append(name)
         codeplug.channels.append(Channel(
-            name=name, channel_type="Analog", rx_freq=mhz, tx_freq=mhz, color_code=0, timeslot=1, tx_contact="None",
-            rx_group="None", power="Low", dmr_id=req.callsign, narrow=8 <= number <= 14))
-    codeplug.zones.append(Zone(name="GMRS Simplex", channels=names))
-    codeplug.notes.append("GMRS: the 22 standard GMRS/FRS channels in zone GMRS Simplex (GMRS 1-22, no tones; 8-14 "
-                          "narrow, FRS only). LISTEN ONLY: the DM-32UV isn't certified for GMRS or FRS (FCC Part 95), so "
+            name=name, channel_type="Analog", rx_freq=rx, tx_freq=tx, color_code=0, timeslot=1, tx_contact="None",
+            rx_group="None", power="Low", dmr_id=req.callsign, narrow=number.isdigit() and 8 <= int(number) <= 14))
+    codeplug.zones.append(Zone(name="GMRS Channels", channels=names))
+    codeplug.notes.append("GMRS: the 30 standard GMRS channels in zone GMRS Channels (GMRS 1-22 simplex, 8-14 narrow, "
+                          "FRS only; GMRS 15R-22R the repeater channels, input +5 MHz; no tones). LISTEN ONLY: the DM-32UV isn't certified for GMRS or FRS (FCC Part 95), so "
                           "don't transmit on these channels.")
 
 

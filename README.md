@@ -52,8 +52,8 @@ RadioReference application key (apply at https://www.radioreference.com/account/
 **GMRS repeaters, for listening only**, from your own [myGMRS.com](https://mygmrs.com/reports) KML exports (one file a
 state; only you see them). Every chosen state goes into one list, zones *GMRS*, *GMRS2* … of 64, in the order the page
 shows: nearest first when a location is set. Each channel gets the repeater's output and input (+5 MHz) and both tones.
-One tick box in the GMRS tab adds the 22 standard GMRS channels too (GMRS 1-22, simplex, no tones; 8-14 narrow),
-in zone *GMRS Simplex*.
+One tick box in the GMRS tab adds the 30 standard GMRS channels too, in zone *GMRS Channels*: GMRS 1-22 simplex (8-14
+narrow) and the repeater channels 15R-22R (input +5 MHz), with no tones.
 GMRS is not an amateur band: transmitting on it needs an FCC GMRS licence and a radio certified for GMRS (Part 95E), and
 the DM-32UV is sold as an amateur radio. So before a codeplug with GMRS channels is made, the page shows a separate
 warning that they are for monitoring, which you must confirm.
