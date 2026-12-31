@@ -158,3 +158,34 @@ def test_digital_only_export_leaves_gmrs_out(two_accounts):
     assert r.status_code == 200
     z = zipfile.ZipFile(io.BytesIO(r.content))
     assert not any("Near Hill" in z.read(n).decode(errors="replace") for n in z.namelist())
+
+
+@pytest.mark.parametrize("firmware", ["factory", "wavex", "radiofoundry"])
+def test_the_standard_gmrs_channels_come_with_one_tick_box(two_accounts, firmware):
+    more = {"wavex_project": _project()} if firmware == "wavex" else {}
+    r = generate([], gmrs_simplex=True, firmware=firmware, **more)
+    assert r.status_code == 400 and "listening" in r.json()["detail"]   # the same listen-only confirmation
+    r = generate([], gmrs_simplex=True, gmrs_listen_only=True, firmware=firmware, **more)
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    readme = next(z.read(n).decode() for n in z.namelist() if n.lower().startswith("readme"))
+    assert "30 standard GMRS channels in zone GMRS Channels" in readme and "LISTEN ONLY" in readme
+    if firmware == "wavex":
+        import json
+        proj = json.loads(z.read("wavex_project.json"))
+        zone = next(zn for zn in proj["zones"] if zn["name"] == "GMRS Channels")
+        recs = [proj["records"][m] for m in zone["members"]]
+        assert [r["name"] for r in recs] == [f"GMRS {n}" for n in range(1, 23)] + [f"GMRS {n}R" for n in range(15, 23)]
+        assert [r["rx"] for r in recs][:2] == [462562500, 462587500] and recs[7]["rx"] == 467562500
+        assert recs[14]["rx"] == 462550000 and recs[21]["rx"] == 462725000
+        assert all(r["rx"] == r["tx"] for r in recs[:22]) and all(r["rxTone"] == 0 and r["txTone"] == 0 for r in recs)
+        assert all(r["tx"] - r["rx"] == 5000000 for r in recs[22:]) and recs[22]["rx"] == 462550000
+        assert [r["wide"] for r in recs] == [True] * 7 + [False] * 7 + [True] * 16
+    r = generate([], gmrs_simplex=True, gmrs_listen_only=True, export="digital", hotspot_tg_ids=[91], firmware=firmware, **more)
+    assert r.status_code == 200 and not any(b"GMRS Channels" in z2 for z2 in
+                                            (zipfile.ZipFile(io.BytesIO(r.content)).read(n) for n in zipfile.ZipFile(io.BytesIO(r.content)).namelist()))
+
+
+def _project():
+    from tests.test_radioreference import project
+    return project()
