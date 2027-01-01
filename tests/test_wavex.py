@@ -340,6 +340,16 @@ def test_zones_you_made_in_the_wavex_cps_are_kept_and_checked(client):
     assert "Home, channel 4 (Old chan): the same as channel 3" in problems
     assert "Kept from your WaveX project: Home" in zf.read("README.txt").decode()
     resp, zf = generate(client, firmware="wavex", wavex_project=home, wavex_keep_zones=False)
+    made = json.loads(zf.read("wavex_project.json"))["records"][0]   # a channel this codeplug makes
+    home = project(zones=[{"name": "Home", "members": [0, 1, 2], "x": None}],
+                   records=[{**made, "name": "Old name"}, {**made, "name": "Other old"}, {**fm, "name": "Mine"}])
+    resp, zf = generate(client, firmware="wavex", wavex_project=home)
+    out = json.loads(zf.read("wavex_project.json"))
+    kept = [out["records"][m] for m in out["zones"][-1]["members"]]
+    assert [r["name"] for r in kept] == [made["name"], "Mine"]   # the codeplug's own channel, once, with its name
+    assert out["zones"][-1]["members"][0] < len(out["records"]) - 1 and "another zone" not in resp.headers.get("X-Codeplug-Problems", "")
+    assert "2 of their channels are set like this codeplug's own" in zf.read("README.txt").decode()
+    resp, zf = generate(client, firmware="wavex", wavex_project=home, wavex_keep_zones=False)
     assert "Home" not in [z["name"] for z in json.loads(zf.read("wavex_project.json"))["zones"]]
 
 
