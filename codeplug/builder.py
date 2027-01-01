@@ -110,6 +110,17 @@ def callsign_name(callsign: str, city: str, rx: float, width: int = MAX_NAME_LEN
     return (head + digits)[:width]
 
 
+def dmr_channel_name(callsign: str, site: str, tg: str, width: int = MAX_NAME_LEN) -> str:
+    """A DMR repeater channel: call sign, town code (or the frequency, when the call sign has several repeaters in
+    the town) and talk group: "N1WW GRD MA", "N1WW GRD TAC310"; squeezed to "N1WW GRDSKYWARN" and then
+    "N1WW SKYWARN" when it doesn't fit (owner's choice, 2026-12-31)."""
+    call = callsign.strip().upper()
+    for name in ([f"{call} {site} {tg}", f"{call} {site}{tg}"] if site else []) + [f"{call} {tg}"]:
+        if len(name) <= width:
+            return name
+    return f"{call} {tg}"[:width]
+
+
 def freq_start(rx: float, places: int) -> str:
     """The frequency cut, not rounded, to this many decimals: 441.325 gives "441", "441.3", "441.32"."""
     text = f"{rx:.4f}"
@@ -327,10 +338,17 @@ class CodeplugBuilder:
         for r in repeaters_sorted:
             town_freqs.setdefault(r.city.casefold(), []).append(r.rx_freq)
 
+        # One call sign with several repeaters in a town (N1ATP Otis 447, 448, 449): its channels name the frequency
+        call_freqs: dict[tuple, list[float]] = {}
+        for r in repeaters_sorted:
+            call_freqs.setdefault(((r.callsign or "").upper(), r.city.casefold()), []).append(r.rx_freq)
+
         for rep in repeaters_sorted:
             town = rep.city.casefold()
             freq = freq_label(rep.rx_freq, town_freqs[town]) if city_counts[town] > 1 else ""
-            self._process_repeater(rep, freq)
+            same = call_freqs[((rep.callsign or "").upper(), town)]
+            site = freq_label(rep.rx_freq, same).replace(".", "") if len(same) > 1 else town_code(rep.city)
+            self._process_repeater(rep, freq, site)
 
         if self.req.include_hotspot and self.req.hotspot_talkgroup_ids:
             self._build_hotspot_zone()
@@ -391,7 +409,7 @@ class CodeplugBuilder:
             return tg.description or from_dvref or bm_name
         return from_dvref or tg.description or bm_name
 
-    def _process_repeater(self, rep: Repeater, freq: str) -> None:
+    def _process_repeater(self, rep: Repeater, freq: str, site: str = "") -> None:
         """Build contacts, RX group, channels, and zone for one repeater."""
         prefix = network_prefix(rep.network)
         # Networks with their own numbering (NEDECN, CT-ARES...) keep their own talkgroup names,
@@ -443,7 +461,9 @@ class CodeplugBuilder:
         for tg in tgs:
             desc = self._tg_desc(rep, tg, own)
             cname = self._contact_name(prefix, tg.id, desc, own)
-            ch_name = make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc, self.width, own)
+            ch_name = (dmr_channel_name(rep.callsign, site, tg_abbrev(tg.id, desc, own), self.width)
+                       if (rep.callsign or "").strip()
+                       else make_channel_name(rep.city, freq, tg.id, tg.timeslot, desc, self.width, own))
 
             # Disambiguate duplicate channel names (shouldn't happen normally)
             base = ch_name
@@ -482,7 +502,9 @@ class CodeplugBuilder:
                     dmr_id=DISCONNECT_TG,
                     call_type="Group Call",
                 )
-            disc_ch_name = make_channel_name(rep.city, freq, DISCONNECT_TG, 2, "Disconnect", self.width)
+            disc_ch_name = (dmr_channel_name(rep.callsign, site, tg_abbrev(DISCONNECT_TG, "Disconnect"), self.width)
+                            if (rep.callsign or "").strip()
+                            else make_channel_name(rep.city, freq, DISCONNECT_TG, 2, "Disconnect", self.width))
             # Disambiguate
             base = disc_ch_name
             counter = 2

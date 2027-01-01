@@ -318,7 +318,10 @@ for channels, zones and talk groups; WaveX 14 for channels, 16 for zones and 12 
 **Repeater names.** A repeater with a call sign is named by its call sign, a three-letter town code and its frequency,
 with as many digits as fit: W1TOM in Holyoke on 146.940 is *W1TOM HLY14694* at 14 characters. The town code is the
 town's first letter and the next consonants (Holyoke HLY, Agawam AGW, Worcester WRC; East Longmeadow ELN). DMR zones
-add the network, in 16 characters: *N1WW GRD14534 NE*. When there is no room for the town code, it is left out.
+add the network, in 16 characters: *N1WW GRD14534 NE*. DMR channels are call sign, town code and talk group:
+*N1WW GRD MA*, squeezed to *N1WW GRDTAC310* or *N1WW SKYWARN* when it doesn't fit; when one call sign has several
+repeaters in a town, the frequency takes the town code's place (*N1ATP 447 WW*, *N1ATP 448 WW*). Hotspot channels keep
+their network prefix (*BM WW 91*). When there is no room for the town code, it is left out.
 
 **NEDECN.** "Download NEDECN list" reads the New England Digital Emergency Communications Network's public
 repeater sheet and each repeater's page on nedecn.org, about 85 requests spaced out over a minute, at most once a

@@ -249,3 +249,18 @@ def test_hotspot_talkgroups_carry_their_network_and_share_contacts_with_repeater
     ma = [c for c in plug.contacts if c.dmr_id == 3125]
     assert len(ma) == 1 and ma[0].name in hotspot  # the repeater and the hotspot dial one contact
     assert any(z.name.startswith("W1AAA TWN") for z in plug.zones), [z.name for z in plug.zones]
+
+
+def test_dmr_channels_are_named_call_sign_town_code_talk_group():
+    from codeplug.builder import CodeplugBuilder, dmr_channel_name
+    from codeplug.models import CodeplugRequest
+    assert dmr_channel_name("n1ww", "GRD", "MA", 14) == "N1WW GRD MA"
+    assert dmr_channel_name("N1WW", "GRD", "TAC310", 14) == "N1WW GRDTAC310"      # squeezed to fit
+    assert dmr_channel_name("N1WW", "GRD", "TAC310", 16) == "N1WW GRD TAC310"
+    assert dmr_channel_name("N1WW", "GRD", "SKYWARN", 14) == "N1WW SKYWARN"      # no room for the town
+    req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", name_length=14)
+    reps = [Repeater("N1ATP", "Otis", "Massachusetts", "United States", f, 5.0, 1, "BrandMeister", "on-air",
+                     talkgroups=[Talkgroup(91, 1, "Worldwide")]) for f in (447.9375, 448.9375)]
+    plug = CodeplugBuilder(req).build(reps)
+    names = [c.name for c in plug.channels]
+    assert "N1ATP 447 WW" in names and "N1ATP 448 WW" in names   # one call sign, two sites: the frequency tells them apart
