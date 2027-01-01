@@ -263,7 +263,7 @@ def test_name_length_is_chosen_by_the_user():
         names = [c.name for c in plug.channels] + [c.name for c in plug.contacts]
         assert all(len(z.name) <= 16 for z in plug.zones)   # zones always use the radio's 16
         assert max(map(len, names)) <= width and len(set(c.name for c in plug.channels)) == len(plug.channels)
-    assert plug.zones[0].name == "W1ZZZ GMN4428 BM" and plug.channels[0].name.startswith("GunstockMo442")
+    assert plug.zones[0].name == "W1ZZZ GMN4428 BM" and plug.channels[0].name.startswith("W1ZZZ 442")   # two sites: the frequency
     assert _analog_names([{"city": "Bridgeport", "rx": 441.7}, {"city": "Bridgeport", "rx": 146.4}], 16)[0] == "Bridgeport441"
     assert client.put("/api/settings", json={"name_length": 16}).json()["name_length"] == 16
     assert client.put("/api/settings", json={"name_length": 17}).status_code == 422
