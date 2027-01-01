@@ -936,6 +936,14 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
         yours, left = [], []
         made = {_wavex_ascii(n, WAVEX_ZONE_NAME_LEN).rstrip() for n in made_before} | {z["name"] for z in out_zones}
         old_records, moved = project.get("records") or [], {}
+        # A kept channel set exactly like one this codeplug makes (the name aside) uses the codeplug's own, with its
+        # current name: a copy would repeat the name in another zone (WaveX warns) and keep an old name.
+        def same(r: dict) -> str:
+            return json.dumps({k: v for k, v in r.items() if k != "name"}, sort_keys=True, default=str)
+        made_here: dict[str, int] = {}
+        for i, r in enumerate(records):
+            made_here.setdefault(same(r), i)
+        reused = 0
         for z in project.get("zones") or []:
             name = str(z.get("name") or "") if isinstance(z, dict) else ""
             if not name or name in made or _APP_ZONE.match(name):
@@ -948,10 +956,16 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
                 if not isinstance(m, int) or not 0 <= m < len(old_records) or not isinstance(old_records[m], dict):
                     continue
                 if m not in moved:
-                    if len(records) >= WAVEX_CHANNELS:
+                    if (i := made_here.get(same(old_records[m]))) is not None:
+                        moved[m] = i
+                        reused += 1
+                    elif len(records) >= WAVEX_CHANNELS:
                         continue
-                    moved[m] = len(records)
-                    records.append(dict(old_records[m]))
+                    else:
+                        moved[m] = len(records)
+                        records.append(dict(old_records[m]))
+                if moved[m] in members and moved[m] in made_here.values():   # two kept channels became this
+                    continue                                                  # codeplug's one: listed once
                 if places >= WAVEX_MEMBERS:
                     break
                 members.append(moved[m])
@@ -960,7 +974,9 @@ def build_wavex_project(codeplug: Codeplug, project: dict, add_dmr_contacts: boo
             yours.append(name)
         if yours:
             notes.append(f"Kept from your WaveX project: {', '.join(yours)} (zones you made yourself, with their "
-                         f"channels, after this codeplug's).")
+                         f"channels, after this codeplug's)."
+                         + (f" {reused} of their channels are set like this codeplug's own, so they use those, with "
+                            f"this codeplug's names." if reused else ""))
         if left:
             notes.append(f"Left out of your own zones: {', '.join(left)}. WaveX holds {WAVEX_ZONES} zones.")
         if kept is not None:
