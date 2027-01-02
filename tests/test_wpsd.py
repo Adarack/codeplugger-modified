@@ -64,6 +64,36 @@ def test_loopback_and_metadata_are_refused(host):
         wpsd._check_host(f"https://{host}")
 
 
+# WPSD's managers, as the real hotspot answers them (made-up device)
+BM = {"network": "bm", "device_id": "310000001", "slots": [1, 2],
+      "static": [{"tg": 93, "slot": 1, "name": "North America", "linked": True},
+                 {"tg": 3125, "slot": 2, "name": "Massachusetts", "linked": True},
+                 {"tg": 3181, "slot": 1, "name": "POTA"}, {"tg": 3181, "slot": 2, "name": "POTA"},
+                 {"tg": 9990, "slot": 2, "name": "Parrot"}, {"tg": "x", "slot": 1}],
+      "dynamic": [{"tg": 91, "slot": 2, "name": "Worldwide", "linked": True}]}
+TGIF = {"network": "tgif", "static": [], "dynamic": [{"tg": 4000, "slot": 1}, {"tg": 31665, "slot": 1}]}
+
+
+def test_the_hotspots_talkgroups_are_read_with_their_slots():
+    got = wpsd.talkgroups({"bm": BM, "tgif": TGIF, "systemx": None})
+    assert [(t["network"], t["tg"], t["slot"], t["static"]) for t in got] == [
+        ("bm", 93, 1, True), ("bm", 3125, 2, True), ("bm", 3181, 1, True), ("bm", 3181, 2, True),
+        ("bm", 91, 2, False), ("tgif", 31665, 1, False)]   # no parrot, unlink or bad rows
+    assert got[0]["name"] == "North America"
+
+
+def test_a_duplex_hotspot_uses_the_slot_the_hotspot_carries_each_talkgroup_on():
+    from codeplug.builder import CodeplugBuilder
+    from codeplug.models import CodeplugRequest
+    def slots(tx):
+        req = CodeplugRequest(dmr_id=1, callsign="W1ZZZ", city="", state="", include_hotspot=True, hotspot_freq=439.755,
+                              hotspot_tx_freq=tx, hotspot_talkgroup_ids=[93, 3125], hotspot_slots={93: 1})
+        return {c.tx_contact: c.timeslot for c in CodeplugBuilder(req).build([]).channels}
+    duplex = slots(434.755)
+    assert duplex[[n for n in duplex if "93" in n][0]] == 1 and duplex[[n for n in duplex if "3125" in n or "MA" in n][0]] == 2
+    assert set(slots(0).values()) == {2}   # simplex: slot 2 always
+
+
 @pytest.fixture
 def hotspot(monkeypatch):
     seen = []
@@ -72,8 +102,11 @@ def hotspot(monkeypatch):
         seen.append(request)
         if request.headers.get("Authorization") != "Bearer good-token":
             return httpx.Response(401)
+        if request.url.path == "/api/v1/manage/systemx":
+            return httpx.Response(404)   # an older WPSD, or a network that's off: no talkgroups from it
         return httpx.Response(200, json={"/api/v1/dashboard/modes": MODES, "/api/v1/config/mmdvmhost": MMDVMHOST,
-                                         "/api/v1/config/dmrgateway": DMRGATEWAY}[request.url.path])
+                                         "/api/v1/config/dmrgateway": DMRGATEWAY, "/api/v1/manage/bm": BM,
+                                         "/api/v1/manage/tgif": TGIF}[request.url.path])
     monkeypatch.setattr(wpsd.httpx, "Client", functools.partial(httpx.Client, transport=httpx.MockTransport(answer)))
     monkeypatch.setattr(wpsd, "_check_host", lambda url: None)
     yield seen
@@ -87,6 +120,7 @@ def test_read_with_the_users_token_and_save_the_address(hotspot):
     client.put("/api/keys/wpsd", json={"key": "good-token"})
     got = client.post("/api/wpsd/read", json={"url": "10.0.0.9"}).json()
     assert got["radio_rx_mhz"] == 439.755 and got["prefixes"] == {"tgif": 5, "systemx": 4}
+    assert [(t["network"], t["tg"], t["slot"]) for t in got["talkgroups"]][:2] == [("bm", 93, 1), ("bm", 3125, 2)]
     assert {r.method for r in hotspot} == {"GET"} and hotspot[-1].url.host == "10.0.0.9"
     assert client.get("/api/settings").json()["wpsd_url"] == "https://10.0.0.9"
     assert client.post("/api/wpsd/read", json={}).status_code == 200                # the saved address

@@ -110,6 +110,13 @@ def callsign_name(callsign: str, city: str, rx: float, width: int = MAX_NAME_LEN
     return (head + digits)[:width]
 
 
+def hotspot_slot(req, tg_id: int, slots: dict | None = None) -> int:
+    """The slot a hotspot channel uses: 2, or on a duplex hotspot the one the hotspot carries the talkgroup on."""
+    duplex = req.hotspot_tx_freq and req.hotspot_tx_freq != req.hotspot_freq
+    slot = (req.hotspot_slots if slots is None else slots).get(tg_id, 2) if duplex else 2
+    return slot if slot in (1, 2) else 2
+
+
 def dmr_channel_name(callsign: str, site: str, tg: str, width: int = MAX_NAME_LEN) -> str:
     """A DMR repeater channel: call sign, town code (or the frequency, when the call sign has several repeaters in
     the town) and talk group: "N1WW GRD MA", "N1WW GRD TAC310"; squeezed to "N1WW GRDSKYWARN" and then
@@ -569,7 +576,7 @@ class CodeplugBuilder:
                     rx_freq=rx_freq,
                     tx_freq=tx_freq,
                     color_code=1,
-                    timeslot=2,
+                    timeslot=hotspot_slot(self.req, tg_id),
                     tx_contact=cname,
                     rx_group="None",
                     power="Low",

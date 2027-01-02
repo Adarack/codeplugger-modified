@@ -969,7 +969,9 @@
             <div class="dl-col"><button onclick="readWpsd(this)" id="btnWpsd">Read hotspot settings</button></div>
           </div>
           <p class="muted">Fills step 8's hotspot frequencies, the TGIF and SystemX dial prefixes and your NXDN ID from your own
-            <a href="https://wpsd.radio/">WPSD</a> hotspot, and warns when a codeplug has channels for a mode that is off on it.
+            <a href="https://wpsd.radio/">WPSD</a> hotspot, ticks the talkgroups linked on it (BrandMeister, TGIF, SystemX) in
+            step 6, with each one on the hotspot's slot when it is duplex, and warns when a codeplug has channels for a mode
+            that is off on it.
             Make a token in the WPSD dashboard. The server asks the hotspot, so it must be able to reach it on your network;
             WPSD's self-signed certificate is accepted. Only its settings are read; nothing on the hotspot is changed.</p>
         </div>
@@ -2525,6 +2527,7 @@
         wavex_keep_zones: qs('#wavexKeepZones').checked,
         wavex_kept: savedPicks.wavexKept != null ? savedPicks.wavexKept : (keptProjectId() || null),
         hotspot_modes: hotspotModes,
+        hotspot_slots: hotspotSlots,
       };
     }
     function saveSelectionsSoon() {
@@ -2573,6 +2576,7 @@
       if (Array.isArray(s.continents) && s.continents.length) savedPicks.continents = s.continents.map(String);
       if (s.wavex_kept != null) savedPicks.wavexKept = s.wavex_kept;
       if (s.hotspot_modes && typeof s.hotspot_modes === 'object') hotspotModes = s.hotspot_modes;
+      if (s.hotspot_slots && typeof s.hotspot_slots === 'object') hotspotSlots = s.hotspot_slots;
       selectionsReady = true;
       if (qs('#tgContainer').children.length) renderTalkgroups(qs('#tgSearch').value);
       updateSummary();
@@ -3902,6 +3906,39 @@
     // -------------------------------------------------------------------------
     // Read the user's WPSD hotspot (their own token, saved under "Data downloads") and fill the hotspot boxes
     let hotspotModes = null;
+    let hotspotSlots = {};   // "bm:93" -> 1: the slot a duplex hotspot carries each talkgroup on (read from WPSD)
+
+    // The hotspot's own talkgroups (WPSD's BrandMeister, TGIF and SystemX managers): ticked here, with their slots.
+    // BrandMeister ones in the catalog are ticked there, others become manual talkgroups; TGIF and SystemX ones are
+    // ticked in their tabs. Nothing is unticked. Returns what to say.
+    function useHotspotTalkgroups(list) {
+      const slots = {}, added = { bm: [], tgif: [], systemx: [] };
+      for (const t of list || []) {
+        const key = `${t.network}:${t.tg}`;
+        slots[key] = slots[key] === 2 || t.slot === 2 ? 2 : 1;   // on both slots: 2, as on a simplex hotspot
+        if (added[t.network].includes(t.tg)) continue;
+        added[t.network].push(t.tg);
+        if (t.network === 'bm') {
+          if (tgKnown(t.tg)) {
+            hotspotChosen.add(t.tg);
+            qsa(`.tg-cb[value="${t.tg}"]`).forEach(cb => { cb.checked = true; });
+          } else if (!getManualTgs().some(m => m.tg_id === t.tg)) {
+            addManualTg((t.name || `TG ${t.tg}`).slice(0, nameLength()), String(t.tg));
+          }
+        } else if (networkChosen[t.network]) {
+          networkChosen[t.network].add(t.tg);
+          qsa(`.net-tg-cb[data-net="${t.network}"][value="${t.tg}"]`).forEach(cb => { cb.checked = true; });
+          networkCount(t.network);
+        }
+      }
+      hotspotSlots = slots;
+      const names = { bm: 'BrandMeister', tgif: 'TGIF', systemx: 'SystemX' };
+      const said = Object.entries(added).filter(([, l]) => l.length).map(([net, l]) => {
+        const bySlot = [1, 2].map(n => l.filter(tg => slots[`${net}:${tg}`] === n)).map((tgs, i) => tgs.length ? `slot ${i + 1}: ${tgs.join(', ')}` : '').filter(Boolean);
+        return `${names[net]} ${l.length} (${bySlot.join('; ')})`;
+      });
+      return said.length ? `talkgroups on the hotspot ticked in step 6: ${said.join(', ')}` : 'no talkgroups linked on the hotspot';
+    }
     async function readWpsd(button) {
       const note = qs('#wpsdNote'), say = (text, isError) => listMessage(text, isError, '#sourceMessages');
       const label = button.textContent;
@@ -3928,6 +3965,7 @@
           `modes on: ${on.join(', ') || 'none'}`];
         const prefixes = Object.entries(got.prefixes || {}).map(([n, p]) => `${n === 'tgif' ? 'TGIF' : 'SystemX'} ${p}`);
         if (prefixes.length) said.push(`dial prefixes ${prefixes.join(', ')}`);
+        if (Array.isArray(got.talkgroups)) said.push(useHotspotTalkgroups(got.talkgroups) + (got.duplex ? ' (each channel on its slot)' : ''));
         if (got.callsign && userCallsign && got.callsign.toUpperCase() !== userCallsign.toUpperCase()) said.push(`the hotspot is set up for ${got.callsign}, not ${userCallsign}`);
         note.textContent = said.join('; ') + '.' + (got.notes && got.notes.length ? ' ' + got.notes.join(' ') : '');
         show(note);
@@ -4019,6 +4057,7 @@
           wavex_keep_zones: qs('#wavexKeepZones').checked,
           hotspot_tg_ids: hotspotTgs,
           manual_hotspot_tgs: getManualTgs(),
+          hotspot_slots: hotspotSlots,
           reflectors: chosenReflectors(),
           network_tgs: chosenNetworkTgs(),
           network_prefix: networkPrefixes(),

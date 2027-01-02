@@ -41,7 +41,7 @@ from typing import Dict, List, Literal, Optional
 from codeplug import radioid, csv_export, brandmeister
 from codeplug import auth, continents, dmr_networks, dvref, fetchers, history, keys, mygmrs, wpsd, nedecn, places, radiofoundry, radioreference, repeater_db, user_files, user_lists, users
 from codeplug import bm_talkgroups as bm_catalog_mod
-from codeplug.builder import (_STATE_ABBREV, ZONE_NAME_LEN, CodeplugBuilder, callsign_name, freq_start, make_hotspot_contact_name,
+from codeplug.builder import (_STATE_ABBREV, ZONE_NAME_LEN, CodeplugBuilder, callsign_name, freq_start, hotspot_slot, make_hotspot_contact_name,
                               make_hotspot_full_name, town_name)
 from codeplug.defaults import network_groups
 from codeplug.models import Channel, CodeplugRequest, Contact, Repeater, Talkgroup, Zone
@@ -458,6 +458,9 @@ class GenerateRequest(BaseModel):
     selected_repeaters: List[str]  # RepeaterInfo.key values to include
     hotspot_tg_ids: List[int]
     manual_hotspot_tgs: List[ManualTG] = []
+    # A duplex hotspot's slot for each talkgroup, read from WPSD: "bm:93" -> 1 ("tgif:…", "systemx:…" for those zones).
+    # Simplex hotspots use slot 2 whatever this says.
+    hotspot_slots: Dict[str, int] = {}
     selected_analog: List[AnalogRepeaterInput] = []
     # WaveX: RepeaterBook's P25, NXDN, YSF, D-STAR and M17 repeaters ticked in step 5, a zone per state and mode
     selected_digital: List[DigitalRepeaterInput] = Field(default=[], max_length=2000)
@@ -2442,6 +2445,16 @@ def _zone_title(choices: list[str], suffix: str, width: int) -> str:
 # My files: each account's generated codeplugs and uploaded radio files
 # ---------------------------------------------------------------------------
 
+def _slots(req, network: str) -> dict[int, int]:
+    """The request's hotspot slots for one network, by talkgroup number ("bm:93" -> {93: 1})."""
+    out = {}
+    for key, slot in (getattr(req, "hotspot_slots", None) or {}).items():
+        net, _, number = str(key).partition(":")
+        if net == network and number.isdigit() and slot in (1, 2):
+            out[int(number)] = slot
+    return out
+
+
 def _add_network_zones(codeplug, req: GenerateRequest) -> int:
     """
     An "HS TGIF" / "HS SystemX" zone for the talkgroups ticked on each other network: hotspot channels like the
@@ -2460,7 +2473,7 @@ def _add_network_zones(codeplug, req: GenerateRequest) -> int:
     numbers = {c.dmr_id: c.name for c in codeplug.contacts}
     left_out = 0
 
-    def channel(name: str, number: int) -> None:
+    def channel(name: str, number: int, slot: int = 2) -> None:
         if name not in contacts:
             codeplug.contacts.append(Contact(name=name, dmr_id=number, call_type="Group Call"))
             contacts.add(name)
@@ -2468,7 +2481,7 @@ def _add_network_zones(codeplug, req: GenerateRequest) -> int:
         if name not in channels:
             codeplug.channels.append(Channel(
                 name=name, channel_type="Digital", rx_freq=req.hotspot_freq,
-                tx_freq=req.hotspot_tx_freq or req.hotspot_freq, color_code=1, timeslot=2, tx_contact=name,
+                tx_freq=req.hotspot_tx_freq or req.hotspot_freq, color_code=1, timeslot=slot, tx_contact=name,
                 rx_group="None", power="Low", tx_admit="Allow TX", dmr_id=req.callsign))
             channels.add(name)
 
@@ -2497,7 +2510,7 @@ def _add_network_zones(codeplug, req: GenerateRequest) -> int:
             listed = re.sub(r"^the\s+", "", listed.replace(" - ", " "), flags=re.I)
             name = numbers.get(number) or unique(make_hotspot_full_name(tg, listed, req.name_length, short, us=True),
                                                  number)
-            channel(name, number)
+            channel(name, number, hotspot_slot(req, tg, _slots(req, net)))
             if name not in members:
                 members.append(name)
         if not members:
@@ -2716,6 +2729,7 @@ def generate(req: GenerateRequest):
         hotspot_freq=req.hotspot_freq,
         hotspot_tx_freq=req.hotspot_tx_freq,
         hotspot_talkgroup_ids=req.hotspot_tg_ids,
+        hotspot_slots=_slots(req, "bm"),
         name_length=req.name_length,
     )
 
@@ -2812,7 +2826,7 @@ def generate(req: GenerateRequest):
                     rx_freq=req.hotspot_freq,
                     tx_freq=req.hotspot_tx_freq or req.hotspot_freq,
                     color_code=1,
-                    timeslot=2,
+                    timeslot=hotspot_slot(req, mtg.tg_id, _slots(req, "bm")),
                     tx_contact=name,
                     rx_group="None",
                     power="Low",
