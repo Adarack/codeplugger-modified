@@ -97,6 +97,7 @@ class CodeplugRequest:
     def hotspot_tx(self) -> float:
         return self.hotspot_tx_freq or self.hotspot_freq
     hotspot_talkgroup_ids: list[int] = field(default_factory=list)
+    hotspot_slots: dict[int, int] = field(default_factory=dict)   # a duplex hotspot's slot per talkgroup (WPSD)
     name_length: int = 12  # characters in channel, zone and talkgroup names (8-16)
 
 

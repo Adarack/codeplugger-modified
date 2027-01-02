@@ -18,6 +18,10 @@ import httpx
 
 PATHS = {"modes": "/api/v1/dashboard/modes", "mmdvmhost": "/api/v1/config/mmdvmhost",
          "dmrgateway": "/api/v1/config/dmrgateway"}
+# The talkgroups each network has on the hotspot (static and dynamic, per slot), from WPSD's managers. Optional: an
+# older WPSD without them, or a network that's off, just gives none.
+MANAGERS = {"bm": "/api/v1/manage/bm", "tgif": "/api/v1/manage/tgif", "systemx": "/api/v1/manage/systemx"}
+NOT_TALKGROUPS = {4000, 9990}   # unlink and parrot: the codeplug makes its own
 TIMEOUT = 10.0
 NETWORKS = (("tgif", re.compile(r"(?i)tgif")), ("systemx", re.compile(r"(?i)system[ _-]?x")),
             ("brandmeister", re.compile(r"(?i)^bm[_ ]|brandmeister")), ("freedmr", re.compile(r"(?i)freedmr")))
@@ -110,6 +114,28 @@ def parse(modes: dict, mmdvmhost: list, dmrgateway: list) -> dict:
     return out
 
 
+def talkgroups(managers: dict) -> list[dict]:
+    """[{network, tg, slot, name, static}] from the managers' answers: each talkgroup once a slot."""
+    out, seen = [], set()
+    for network, answer in managers.items():
+        if not isinstance(answer, dict):
+            continue
+        for kind in ("static", "dynamic"):
+            for t in answer.get(kind) or []:
+                if not isinstance(t, dict):
+                    continue
+                try:
+                    tg, slot = int(t.get("tg")), int(t.get("slot") or 2)
+                except (TypeError, ValueError):
+                    continue
+                if not 1 <= tg <= 16_777_215 or tg in NOT_TALKGROUPS or slot not in (1, 2) or (network, tg, slot) in seen:
+                    continue
+                seen.add((network, tg, slot))
+                out.append({"network": network, "tg": tg, "slot": slot, "name": str(t.get("name") or "").strip()[:48],
+                            "static": kind == "static"})
+    return out
+
+
 def read(url: str, token: str) -> dict:
     """Ask the hotspot. Raises WpsdError with a message for the user."""
     url = base_url(url)
@@ -138,6 +164,14 @@ def read(url: str, token: str) -> dict:
                     answers[name] = r.json()
                 except ValueError:
                     raise WpsdError(f"That doesn't look like a WPSD hotspot's API: {path} didn't send JSON.")
+            managers = {}
+            for network, path in MANAGERS.items():
+                r = client.get(url + path)
+                if r.status_code == 200:
+                    try:
+                        managers[network] = r.json()
+                    except ValueError:
+                        pass
     except httpx.TimeoutException:
         raise WpsdError("The hotspot didn't answer in time. The server must be able to reach it on your network.")
     except httpx.HTTPError as e:
@@ -145,7 +179,9 @@ def read(url: str, token: str) -> dict:
         raise WpsdError(f"The server couldn't connect to the hotspot: {_connect_reason(e)}. "
                         "It must be on a network the server can reach.")
     try:
-        return parse(answers["modes"], answers["mmdvmhost"], answers["dmrgateway"])
+        out = parse(answers["modes"], answers["mmdvmhost"], answers["dmrgateway"])
+        out["talkgroups"] = talkgroups(managers)
+        return out
     except (KeyError, TypeError, AttributeError, ValueError) as e:
         raise WpsdError(f"The hotspot's settings are in a layout this app doesn't expect ({type(e).__name__}: {e}). "
                         "Is WPSD up to date?")
