@@ -98,7 +98,8 @@ def _mode_channels(reflectors: dict | None, hotspot_mhz: float, hotspot_tx_mhz: 
             if not 1 <= number <= 65535:
                 skipped += 1
                 continue
-            rows.append((_name(f"{number} {str(refl.get('name') or '').strip()}"), number))
+            mode = "NX" if kind == "nxdn" else "P25"   # NXDN and P25 reflectors share numbers and names
+            rows.append((_name(f"{mode} {number} {str(refl.get('name') or '').strip()}"), number))
         if rows and hotspot_mhz:
             out.append((label, rows, settings, skipped))
     return out

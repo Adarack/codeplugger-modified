@@ -661,7 +661,8 @@ def wavex_mode_record(kind: str, refl: dict, hz: int, tx_hz: int = 0) -> dict | 
     if kind in ("p25", "nxdn"):
         if not 1 <= number <= 65535:
             return None
-        rec.update(tg=number, name=f"{number} {name}")
+        # The mode first: NXDN and P25 reflectors share numbers and names (97 URF097), owner's request 2026-12-31
+        rec.update(tg=number, name=f"{'NX' if kind == 'nxdn' else 'P25'} {number} {name}")
     elif kind == "ysf":
         if not 0 <= number <= 99999:
             return None

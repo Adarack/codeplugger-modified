@@ -360,3 +360,12 @@ def test_names_use_every_character_the_firmware_keeps(client):
     resp, zf = wavex(client, name_length=8)       # WaveX keeps 14
     out = json.loads(zf.read("wavex_project.json"))
     assert 8 < max(len(r["name"]) for r in out["records"]) <= 14
+
+
+def test_nxdn_and_p25_reflector_names_start_with_the_mode():
+    refl = {"designator": "97", "name": "URF097"}
+    assert csv_export.wavex_mode_record("nxdn", refl, 439755000)["name"] == "NX 97 URF097"
+    assert csv_export.wavex_mode_record("p25", refl, 439755000)["name"] == "P25 97 URF097"
+    from codeplug import radiofoundry
+    names = [n for _, rows, _, _ in radiofoundry._mode_channels({"p25": [refl], "nxdn": [refl]}, 439.755, 0) for n, _ in rows]
+    assert names == ["P25 97 URF097", "NX 97 URF097"]

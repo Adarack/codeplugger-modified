@@ -267,7 +267,8 @@ The page runs top to bottom in one column:
    The NXDN, P25, YSF and M17 tabs list
    DVRef's reflectors, and FreeSTAR's, once downloaded: each one you tick becomes a hotspot channel in an "HS NXDN", "HS P25",
    "HS YSF" or "HS M17" zone, in the WaveX export only (Baofeng's CPS has no such modes). On P25 and NXDN the channel's
-   talk group is the reflector's number; a YSF room and an M17 reflector are WaveX 1.7 channel settings.
+   talk group is the reflector's number, and its name starts with the mode (*NX 97 URF097*, *P25 97 URF097*), as the two
+   modes share reflector numbers and names; a YSF room and an M17 reflector are WaveX 1.7 channel settings.
    The **D-STAR** tab lists DSTARInfo's REF reflector modules and what each is used for, once downloaded. Each one you
    tick becomes a channel in an "HS D-STAR" zone (WaveX 1.7 or newer) with the reflector, such as REF030C, kept in the
    channel and linked through the hotspot's module B, the usual one in WPSD and Pi-Star: turn D-Star on there, with RPT1
